@@ -50,38 +50,62 @@
 
 {# ── Discover ─────────────────────────────────────────────────────────────── #}
 <section class="acq-panel" id="acq-panel-discover" hidden>
-  <p class="empty" style="font-size:13px;padding:0 0 10px;text-align:left">Browse an artist's full MusicBrainz discography and acquire missing albums.</p>
-  {# Two discovery modes share one input slot + result area: artist name search
-     and genre/tag browse ("I don't know what I want, surprise me"). #}
-  <div id="disco-modes" style="display:flex;gap:6px;margin-bottom:8px">
-    <button type="button" class="btn btn-sm disco-mode active" data-mode="artist" style="font-size:12px">Artist</button>
-    <button type="button" class="btn btn-sm btn-ghost disco-mode" data-mode="genre" style="font-size:12px">Genre / tag</button>
+  <div id="disco-modes" aria-label="Discover by" role="group">
+    <button type="button" class="btn btn-sm disco-mode" data-mode="artist">Artist</button>
+    <button type="button" class="btn btn-sm disco-mode" data-mode="album">Album</button>
+    <button type="button" class="btn btn-sm disco-mode" data-mode="genre">Genre / tag</button>
   </div>
-  <input id="disco-q" name="q" type="search"
-         placeholder="Search artist (e.g. Radiohead, Daft Punk)…"
-         inputmode="search" enterkeyhint="search" autocomplete="off"
-         value="{{ disco_q|default('') }}"
-         style="width:100%;margin-bottom:10px"
-         hx-get="/discography/search"
-         hx-trigger="input changed delay:400ms, keyup[key=='Enter']{% if disco_q %}, load{% endif %}"
-         hx-target="#artist-candidates">
-  <input id="disco-genre-q" name="q" type="search" hidden
-         placeholder="Browse by genre or tag (e.g. shoegaze, jazz, synthwave)…"
-         inputmode="search" enterkeyhint="search" autocomplete="off"
-         style="width:100%;margin-bottom:10px"
-         hx-get="/discography/genre-search"
-         hx-trigger="input changed delay:500ms, keyup[key=='Enter']"
-         hx-target="#artist-candidates">
-  <div id="artist-candidates"></div>
-  {% if disco_preload_url %}
-  {# Deep link to one artist's discography (bookmark / refresh / artist page) #}
-  <div id="disco-detail" style="margin-top:8px"
-       hx-get="{{ disco_preload_url }}" hx-trigger="load" hx-swap="innerHTML">
-    <span class="muted" style="font-size:12px"><span class="spinner" style="width:10px;height:10px"></span> Loading…</span>
+  <div id="disco-artist-browser">
+    <input id="disco-q" name="q" type="search"
+           placeholder="Search artist (e.g. Radiohead, Daft Punk)…"
+           aria-label="Search artists"
+           inputmode="search" enterkeyhint="search" autocomplete="off"
+           value="{{ disco_q|default('') }}"
+           style="width:100%;margin-bottom:10px"
+           hx-get="/discography/search"
+           hx-trigger="input changed delay:400ms, keyup[key=='Enter']{% if disco_q %}, load{% endif %}"
+           hx-target="#artist-candidates">
+    <input id="disco-genre-q" name="q" type="search" hidden
+           placeholder="Browse by genre or tag (e.g. shoegaze, jazz, synthwave)…"
+           aria-label="Browse by genre or tag"
+           inputmode="search" enterkeyhint="search" autocomplete="off"
+           style="width:100%;margin-bottom:10px"
+           hx-get="/discography/genre-search"
+           hx-trigger="input changed delay:500ms, keyup[key=='Enter']"
+           hx-target="#artist-candidates">
+    <div id="artist-candidates"></div>
+    {% if disco_preload_url %}
+    {# Deep link to one artist's discography (bookmark / refresh / artist page) #}
+    <div id="disco-detail" style="margin-top:8px"
+         hx-get="{{ disco_preload_url }}" hx-trigger="load" hx-swap="innerHTML">
+      <span class="muted" style="font-size:12px"><span class="spinner" style="width:10px;height:10px"></span> Loading…</span>
+    </div>
+    {% else %}
+    <div id="disco-detail" style="margin-top:8px"></div>
+    {% endif %}
   </div>
-  {% else %}
-  <div id="disco-detail" style="margin-top:8px"></div>
-  {% endif %}
+  <div id="disco-album-browser" hidden>
+    <form id="disco-album-form" class="search-bar disco-album-search"
+          action="/discography" method="get"
+          hx-get="/discography/album-search"
+          hx-trigger="submit{% if disco_album_q %}, load{% endif %}"
+          hx-sync="this:replace" hx-target="#disco-album-results"
+          hx-indicator="#disco-album-spin">
+      <input id="disco-album-q" name="album" type="search"
+             aria-label="Album title" placeholder="Album title…"
+             value="{{ disco_album_q|default('') }}"
+             enterkeyhint="search" autocomplete="off" required>
+      <input id="disco-album-artist" name="artist" type="search"
+             aria-label="Artist (optional)" placeholder="Artist (optional)"
+             value="{{ disco_album_artist|default('') }}"
+             enterkeyhint="search" autocomplete="off">
+      <button type="submit" class="btn">
+        Search
+        <span id="disco-album-spin" class="htmx-indicator"><span class="spinner"></span></span>
+      </button>
+    </form>
+    <div id="disco-album-results" aria-live="polite"></div>
+  </div>
   {# "For you" suggestions: built from MB caches + library DB, so it loads
      lazily the first time the Discover tab is actually shown (custom event
      fired by the tab JS below) — never on plain page loads of other tabs. #}
@@ -154,6 +178,33 @@
   var tabs = document.querySelectorAll('#acq-tabs .acq-tab');
   var serverHint = {{ active_section|default('')|tojson }};
   var railFired = false;
+  var modeBtns = document.querySelectorAll('#disco-modes .disco-mode');
+  var albumForm = document.getElementById('disco-album-form');
+  var discoInputs = {
+    artist: document.getElementById('disco-q'),
+    album: document.getElementById('disco-album-q'),
+    genre: document.getElementById('disco-genre-q')
+  };
+  var discoMode = {{ ('album' if disco_album_q else 'artist')|tojson }};
+  var albumPath = discoMode === 'album' ? location.pathname + location.search : '/discography';
+
+  function setDiscoMode(mode) {
+    discoMode = mode;
+    modeBtns.forEach(function (button) {
+      var on = button.dataset.mode === mode;
+      button.classList.toggle('active', on);
+      button.classList.toggle('btn-ghost', !on);
+      button.setAttribute('aria-pressed', String(on));
+    });
+    document.getElementById('disco-artist-browser').hidden = mode === 'album';
+    document.getElementById('disco-album-browser').hidden = mode !== 'album';
+    discoInputs.artist.hidden = mode === 'genre';
+    discoInputs.genre.hidden = mode !== 'genre';
+  }
+
+  function replaceUrl(path) {
+    try { history.replaceState(null, '', path); } catch (err) {}
+  }
 
   function show(name) {
     tabs.forEach(function (t) {
@@ -191,7 +242,8 @@
     }
     // Focus the tab's main input on desktop (skip on touch to avoid keyboard pop)
     if (!('ontouchstart' in window)) {
-      var input = document.querySelector('#acq-panel-' + name + ' input[type=search], #acq-panel-' + name + ' input[type=url]');
+      var input = name === 'discover' ? discoInputs[discoMode] :
+        document.querySelector('#acq-panel-' + name + ' input[type=search], #acq-panel-' + name + ' input[type=url]');
       if (input) input.focus();
     }
   }
@@ -200,28 +252,30 @@
     t.addEventListener('click', function (e) {
       e.preventDefault();  // client-side switch; the href stays a real deep link
       show(t.dataset.tab);
-      try { history.replaceState(null, '', t.getAttribute('href')); } catch (err) {}
+      replaceUrl(t.dataset.tab === 'discover' && discoMode === 'album' ? albumPath : t.getAttribute('href'));
     });
   });
 
-  // Discover: artist-name vs genre/tag mode toggle (one input slot, one result area)
-  var modeBtns = document.querySelectorAll('#disco-modes .disco-mode');
   modeBtns.forEach(function (b) {
     b.addEventListener('click', function () {
-      modeBtns.forEach(function (x) {
-        var on = x === b;
-        x.classList.toggle('active', on);
-        x.classList.toggle('btn-ghost', !on);
-      });
-      var artist = document.getElementById('disco-q');
-      var genre = document.getElementById('disco-genre-q');
-      var genreMode = b.dataset.mode === 'genre';
-      artist.hidden = genreMode;
-      genre.hidden = !genreMode;
-      if (!('ontouchstart' in window)) (genreMode ? genre : artist).focus();
+      var wasAlbum = discoMode === 'album';
+      setDiscoMode(b.dataset.mode);
+      if (discoMode === 'album') replaceUrl(albumPath);
+      else if (wasAlbum) replaceUrl('/discography');
+      if (!('ontouchstart' in window)) discoInputs[discoMode].focus();
     });
   });
+  albumForm.addEventListener('submit', function (e) {
+    var album = discoInputs.album.value.trim();
+    if (!album) { e.preventDefault(); return; }
+    var params = new URLSearchParams({ album: album });
+    var artist = document.getElementById('disco-album-artist').value.trim();
+    if (artist) params.set('artist', artist);
+    albumPath = '/discography?' + params;
+    replaceUrl(albumPath);
+  });
 
+  setDiscoMode(discoMode);
   var initial = 'search';
   if (serverHint) initial = serverHint;
   else { try { initial = localStorage.getItem(KEY) || 'search'; } catch (e) {} }

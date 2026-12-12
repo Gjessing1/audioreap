@@ -1355,6 +1355,13 @@ input::placeholder { color: var(--t4); }
 .acq-tab:hover { color: var(--t1); }
 .acq-tab.active { color: var(--t1); border-bottom-color: var(--primary); }
 .acq-panel { padding: 2px 0 4px; }
+#disco-modes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.disco-album-search.search-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  margin-bottom: 10px;
+}
+.disco-album-tracks:not(:empty) { padding: 0 8px 12px; }
 
 /* ── Post-approval placed feedback ───────────────────────────────────────── */
 @keyframes jobPlacedFade {
@@ -1959,6 +1966,9 @@ body:has(#jump-palette:not(.hidden)) { overflow: hidden; }
   .jump-kind { max-width: 64px; text-align: right; white-space: normal; }
   .acquisition-receipt { flex-wrap: wrap; }
   .acquisition-receipt__link { min-height: 44px; margin-left: auto; }
+  .disco-album-search.search-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .disco-album-search.search-bar input[type="search"] { font-size: 16px; }
+  #disco-album-q { grid-column: 1 / -1; }
   .disco-release-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: start; }
   .disco-release-card .card-actions { grid-column: 1 / -1; justify-content: flex-end; }
   .release-tracklist table, .release-tracklist tbody { display: block; width: 100%; }

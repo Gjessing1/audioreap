@@ -46,11 +46,13 @@ def _yt_search_best(
 
 @router.get("", response_class=HTMLResponse)
 async def discography_page(
-    request: Request, q: str = "", session: AsyncSession = Depends(get_session)
+    request: Request, q: str = "", session: AsyncSession = Depends(get_session),
+    album: str = "", artist: str = "",
 ) -> HTMLResponse:
     ctx = await _acquire_ctx(request, "", "discover", session)
-    # ?q= prefills the artist search and runs it on load (artist-page deep link).
-    ctx["disco_q"] = q.strip()
+    ctx["disco_album_q"] = album.strip()
+    ctx["disco_album_artist"] = artist.strip()
+    ctx["disco_q"] = "" if ctx["disco_album_q"] else q.strip()
     return templates.TemplateResponse(request, "acquire.html", ctx)
 
 
@@ -69,6 +71,21 @@ async def discography_search(
     )
     return templates.TemplateResponse(
         request, "partials/artist_candidates.html", {"artists": artists, "q": q}
+    )
+
+
+@router.get("/album-search", response_class=HTMLResponse)
+async def discography_album_search(request: Request, album: str = "", artist: str = "") -> HTMLResponse:
+    from service.metadata.musicbrainz import search_release_groups
+
+    album, artist = album.strip(), artist.strip()
+    if not album:
+        return HTMLResponse("")
+    results = await asyncio.to_thread(
+        search_release_groups, artist, album, 12, settings.cache_dir, albums_only=True
+    )
+    return templates.TemplateResponse(
+        request, "partials/discover_album_results.html", {"results": results, "album": album}
     )
 
 
@@ -187,6 +204,8 @@ async def discography_tracklist(
         get_release_group_tracks, release_group_id, settings.cache_dir
     )
     album_title, release_id, tracks = rel.album_title, rel.release_id, rel.tracks
+    if artist_mbid == "album":
+        artist = rel.artist or artist
 
     # Check which tracks are already in local library by MB recording ID
     from service.library.cohesion import get_owned_recording_ids
@@ -201,12 +220,12 @@ async def discography_tracklist(
     local_album_tracks = (await session.execute(
         select(Track).join(Track.album).where(Album.mb_release_group_id == release_group_id)
     )).scalars().all()
-    if not local_album_tracks and album_title:
+    if not local_album_tracks and album_title and artist.strip():
         # Fall back: find artist + album by name similarity
         from service.core.normalize import normalize as _norm
         from service.search.matcher import title_similarity as _tsim
         local_artists = (await session.execute(
-            select(Artist).where(Artist.name.ilike(f"%{artist.split()[0]}%")) if artist else select(Artist).where(False)
+            select(Artist).where(Artist.name.ilike(f"%{artist.split()[0]}%"))
         )).scalars().all()
         best_album: Album | None = None
         best_score = 0.0

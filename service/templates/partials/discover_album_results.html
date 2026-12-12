@@ -1,0 +1,29 @@
+{% if results %}
+<div class="section-title">Albums matching “{{ album }}”</div>
+{% for release in results %}
+<div data-discover-release="{{ release.release_group_id }}">
+  <div class="card disco-release-card">
+    <img class="result-thumb" loading="lazy" alt=""
+         src="https://coverartarchive.org/release-group/{{ release.release_group_id|urlencode }}/front-250"
+         onerror="this.style.visibility='hidden'">
+    <div class="card-info">
+      <div class="card-title">{{ release.title }}</div>
+      <div class="card-sub">
+        {{ release.artist_credit or release.artist or 'Unknown artist' }}{% if release.year %} · {{ release.year }}{% endif %}{% if release.disambiguation %} · {{ release.disambiguation }}{% endif %}
+      </div>
+    </div>
+    <div class="card-actions">
+      <button type="button" class="btn btn-sm btn-ghost"
+              hx-get="/discography/album/{{ release.release_group_id|urlencode }}/tracks?artist={{ release.artist|urlencode }}"
+              hx-target="#album-tracks-{{ release.release_group_id }}" hx-disabled-elt="this"
+              aria-controls="album-tracks-{{ release.release_group_id }}">
+        Show tracks
+      </button>
+    </div>
+  </div>
+  <div id="album-tracks-{{ release.release_group_id }}" class="disco-album-tracks"></div>
+</div>
+{% endfor %}
+{% else %}
+<p class="empty">No albums found on MusicBrainz for “{{ album }}”.</p>
+{% endif %}

@@ -348,18 +348,21 @@ window.selectAlbumChecks = function(groupId) {
     return el ? el.value : '';
   }
 
-  function acquireSnapshot() {
+  function acquireSnapshot(link) {
     const active = document.querySelector('#acq-tabs .acq-tab.active');
     const tab = active ? active.dataset.tab : 'search';
+    const activeMode = document.querySelector('#disco-modes .disco-mode.active');
+    const discoMode = activeMode?.dataset.mode || 'artist';
+    const release = link.closest('[data-discover-release]');
     const values = {
       q: value('#q'),
       discoQ: value('#disco-q'),
       genreQ: value('#disco-genre-q'),
+      discoRelease: release?.dataset.discoverRelease || '',
       discoFilter: value('#search-disco-filter') || value('#disco-search'),
       searchArtist: (document.getElementById('search-discography') || {}).dataset?.artistMbid || '',
       playlistUrl: value('#playlist-form input[name="url"]')
     };
-    const genreButton = document.querySelector('#disco-modes [data-mode="genre"]');
     const innerScrolls = {};
     document.querySelectorAll('[data-acquire-scroll][id]').forEach(function (el) {
       innerScrolls[el.id] = el.scrollTop;
@@ -371,9 +374,8 @@ window.selectAlbumChecks = function(groupId) {
       if (values.searchArtist) path += (values.q ? '&' : '?') + 'artist=' + encodeURIComponent(values.searchArtist);
     } else if (tab === 'playlists') {
       path = '/playlists' + (values.playlistUrl ? '?url=' + encodeURIComponent(values.playlistUrl) : '');
-    } else if (!/^\/discography\/[^/]+/.test(location.pathname)) {
-      const discoverQ = genreButton && genreButton.classList.contains('active')
-        ? values.genreQ : values.discoQ;
+    } else if (discoMode !== 'album' && !/^\/discography\/[^/]+/.test(location.pathname)) {
+      const discoverQ = discoMode === 'genre' ? values.genreQ : values.discoQ;
       path = '/discography' + (discoverQ ? '?q=' + encodeURIComponent(discoverQ) : '');
     }
     return {
@@ -381,7 +383,7 @@ window.selectAlbumChecks = function(groupId) {
       savedAt: Date.now(),
       path: path,
       tab: tab,
-      discoMode: genreButton && genreButton.classList.contains('active') ? 'genre' : 'artist',
+      discoMode: discoMode,
       values: values,
       scrollY: window.scrollY,
       innerScrolls: innerScrolls
@@ -401,7 +403,7 @@ window.selectAlbumChecks = function(groupId) {
   document.body.addEventListener('click', function (e) {
     const link = e.target.closest('[data-acquire-jobs-link]');
     if (!link || !document.getElementById('acq-tabs')) return;
-    try { sessionStorage.setItem(KEY, JSON.stringify(acquireSnapshot())); } catch (err) {}
+    try { sessionStorage.setItem(KEY, JSON.stringify(acquireSnapshot(link))); } catch (err) {}
   });
 
   const state = readSnapshot();
@@ -433,6 +435,18 @@ window.selectAlbumChecks = function(groupId) {
   if (state.discoMode === 'genre') {
     const genre = document.querySelector('#disco-modes [data-mode="genre"]');
     if (genre && !genre.classList.contains('active')) genre.click();
+  }
+
+  if (state.tab === 'discover' && state.discoMode === 'album' && state.values.discoRelease) {
+    function reopenAlbum(event) {
+      if (event.detail.target?.id !== 'disco-album-results') return;
+      document.body.removeEventListener('htmx:afterSettle', reopenAlbum);
+      const result = document.getElementById('album-tracks-' + state.values.discoRelease);
+      if (result && result.getClientRects().length) {
+        result.parentElement.querySelector('button').click();
+      }
+    }
+    document.body.addEventListener('htmx:afterSettle', reopenAlbum);
   }
 
   function restoreDynamicState() {

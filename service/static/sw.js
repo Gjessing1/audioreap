@@ -1,4 +1,4 @@
-const CACHE = "audioreap-shell-v5";
+const CACHE = "audioreap-shell-v6";
 const SHELL = [
   "/",
   "/static/app.css",
@@ -7,6 +7,7 @@ const SHELL = [
   "/static/htmx.min.js",
   "/static/manifest.webmanifest",
   "/static/icons/icon.svg",
+  "/static/icons/icon-512.png",
 ];
 
 self.addEventListener("install", (e) => {

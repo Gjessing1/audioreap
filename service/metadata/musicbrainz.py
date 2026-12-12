@@ -172,6 +172,7 @@ class MBReleaseGroupMatch:
     release_type: str
     year: str  # "" when MB has no first-release-date
     disambiguation: str
+    artist_credit: str = ""
 
 
 @dataclass
@@ -768,14 +769,21 @@ def search_release_groups(
     album: str,
     limit: int = 8,
     cache_dir: Path | None = None,
+    *,
+    albums_only: bool = False,
 ) -> list[MBReleaseGroupMatch]:
-    """Search MB for release groups matching artist + album title."""
-    key = f"rg_search:{_cache_key(artist + '|' + album, '')}"
+    """Search MB by release title, optionally narrowing by artist and type."""
+    key = f"rg_search:{limit}:{albums_only}:{_cache_key(album, artist)}"
     raw = _load_cache(cache_dir, key) if cache_dir else None
     if raw is None:
+        fields = {"releasegroup": album}
+        if artist:
+            fields["artist"] = artist
+        if albums_only:
+            fields["primarytype"] = "album"
         try:
             result = _mb_call("MB release-group search", lambda: musicbrainzngs.search_release_groups(
-                releasegroup=album, artist=artist, limit=limit
+                limit=limit, **fields
             ))
             raw = dict(result)
             if cache_dir:
@@ -788,20 +796,17 @@ def search_release_groups(
     for rg in (raw.get("release-group-list") or []):
         if not isinstance(rg, dict):
             continue
-        artist_name = ""
-        for ac in (rg.get("artist-credit") or []):
-            if isinstance(ac, dict) and ac.get("artist"):
-                artist_name = str(ac["artist"].get("name", ""))
-                break
+        credit = parse_artist_credit(rg.get("artist-credit"))
         # year from first-release-date
         frd = str(rg.get("first-release-date") or "")
         out.append(MBReleaseGroupMatch(
             release_group_id=str(rg.get("id", "")),
             title=str(rg.get("title", "")),
-            artist=artist_name,
+            artist=credit.primary,
             release_type=str(rg.get("type") or rg.get("primary-type") or ""),
             year=frd[:4] if frd else "",
             disambiguation=str(rg.get("disambiguation") or ""),
+            artist_credit=credit.full,
         ))
     return out
 

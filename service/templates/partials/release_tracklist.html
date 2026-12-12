@@ -1,6 +1,4 @@
-{% set missing_tracks = tracks | rejectattr('recording_id', 'none') | selectattr('recording_id') | list %}
-{% set missing_count = tracks | selectattr('recording_id') | rejectattr('recording_id', 'in', owned_recording_ids) | list | length %}
-{% set unowned_count = tracks | length - (owned_recording_ids | length if owned_recording_ids else 0) %}
+{% set tracklist_prefix = 'album-' ~ release_group_id ~ '-' if artist_mbid == 'album' else '' %}
 <div class="release-tracklist">
   <div style="font-weight:600;margin-bottom:8px">{{ album_title }}</div>
   {% if tracks %}
@@ -12,7 +10,8 @@
     <tr><td colspan="5" style="padding:{% if loop.first %}2px{% else %}10px{% endif %} 0 4px;font-size:10px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Disc {{ t.disc }}</td></tr>
     {% endif %}
     {% set is_owned = (t.recording_id and t.recording_id in owned_recording_ids) or (t.title|lower|trim in owned_titles) %}
-    <tr class="disco-track-row" id="disco-track-{{ t.recording_id or loop.index }}"
+    {% set row_id = tracklist_prefix ~ (t.recording_id or loop.index) %}
+    <tr class="disco-track-row" id="disco-track-{{ row_id }}"
         style="border-bottom:1px solid var(--border)">
       <td style="padding:4px 6px 4px 0;width:20px;text-align:center;font-weight:700;font-size:13px;color:{% if is_owned %}var(--success){% else %}var(--danger){% endif %}">
         {% if is_owned %}✓{% else %}✕{% endif %}
@@ -28,15 +27,15 @@
         {% elif t.recording_id %}
         <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;padding:2px 6px"
                 title="Preview which YouTube source “Get” would download, with its match score — no download happens"
-                hx-get="/discography/{{ artist_mbid }}/{{ release_group_id }}/source-preview?title={{ t.title|urlencode }}&artist={{ artist|urlencode }}{% if t.duration_seconds %}&duration_seconds={{ t.duration_seconds }}{% endif %}&row_id={{ t.recording_id }}"
-                hx-target="#ytsrc-{{ t.recording_id }}"
+                hx-get="/discography/{{ artist_mbid }}/{{ release_group_id }}/source-preview?title={{ t.title|urlencode }}&amp;artist={{ (t.artist or artist)|urlencode }}{% if t.duration_seconds %}&amp;duration_seconds={{ t.duration_seconds }}{% endif %}&amp;row_id={{ row_id|urlencode }}"
+                hx-target="#ytsrc-{{ row_id }}"
                 hx-swap="outerHTML"
-                hx-indicator="#ytsrc-ind-{{ t.recording_id }}">
-          Check source<span id="ytsrc-ind-{{ t.recording_id }}" class="htmx-indicator"><span class="spinner" style="width:9px;height:9px"></span></span>
+                hx-indicator="#ytsrc-ind-{{ row_id }}">
+          Check source<span id="ytsrc-ind-{{ row_id }}" class="htmx-indicator"><span class="spinner" style="width:9px;height:9px"></span></span>
         </button>
         <form style="display:inline"
               hx-post="/discography/{{ artist_mbid }}/{{ release_group_id }}/acquire-track"
-              hx-target="#disco-track-{{ t.recording_id }} td:last-child"
+              hx-target="closest td"
               hx-swap="innerHTML"
               hx-disabled-elt="find button">
           <input type="hidden" name="recording_id" value="{{ t.recording_id }}">
@@ -56,7 +55,7 @@
     </tr>
     {% if not is_owned and t.recording_id %}
     {# Placeholder the source-preview response swaps in over (repeat clicks replace, never stack) #}
-    <tr id="ytsrc-{{ t.recording_id }}" style="display:none"></tr>
+    <tr id="ytsrc-{{ row_id }}" style="display:none"></tr>
     {% endif %}
     {% endfor %}
   </table>
@@ -70,13 +69,11 @@
         hx-post="/discography/{{ artist_mbid }}/{{ release_group_id }}/acquire"
         hx-target="closest .release-tracklist"
         hx-swap="innerHTML"
-        hx-disabled-elt="find button"
-        hx-indicator="#disco-spinner-{{ release_group_id }}">
+        hx-disabled-elt="find button">
     <input type="hidden" name="artist" value="{{ artist }}">
     <input type="hidden" name="album_title" value="{{ album_title|e }}">
     <button type="submit" class="btn btn-sm">
       Acquire {% if n_missing < tracks|length %}{{ n_missing }} missing{% else %}all {{ n_missing }}{% endif %}
-      <span id="disco-spinner-{{ release_group_id }}" class="htmx-indicator"><span class="spinner"></span></span>
     </button>
   </form>
   {% else %}

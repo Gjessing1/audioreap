@@ -6,20 +6,24 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.requests import Request
 
 from service.acquisition.jobs import create_or_get_active_job
+from service.api.routes import discography
 from service.api.routes.discography import discography_acquire_missing
 from service.api.routes.jobs import _job_list_ctx
 from service.api.routes.playlists import acquire_playlist, retry_failed_playlist
 from service.api.shared import _acquisition_batch_receipt
 from service.core.models import TrackCandidate
 from service.db.schema import AcquisitionJobRow, Base
+from service.db.session import get_session
 from service.main import acquire
+from service.metadata.musicbrainz import MBReleaseTracks, MBTrack
 
 
 def _request(path: str = "/api/acquire") -> Request:
@@ -199,6 +203,63 @@ async def test_acquire_endpoint_returns_receipt_and_does_not_enqueue_twice() -> 
     assert "Already requested" in second.body.decode()
     assert "jobsChanged" in first.headers["HX-Trigger"]
     redis.enqueue_job.assert_awaited_once()
+
+
+async def test_discover_album_search_and_acquire_with_an_empty_library(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(discography.settings, "cache_dir", tmp_path)
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    async def session_dep():
+        async with sessions() as session:
+            yield session
+
+    app = FastAPI()
+    app.include_router(discography.router)
+    app.dependency_overrides[get_session] = session_dep
+    release_id = "4d46800d-5712-4d58-abf8-a818357a61e8"
+    album_url = f"/discography/album/{release_id}"
+    search_response = {"release-group-list": [{
+        "id": release_id, "title": "Title by an Unowned Artist", "primary-type": "Album",
+        "artist-credit": [{"artist": {"name": "New Artist"}}, " & ", {"artist": {"name": "Guest"}}],
+    }]}
+    release = MBReleaseTracks(
+        "Title by an Unowned Artist", "release-id", 2024,
+        [MBTrack(number=1, title="Opening Track", duration_seconds=120, recording_id="track-id")],
+        artist="New Artist",
+    )
+    redis = AsyncMock()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        with (
+            patch("musicbrainzngs.search_release_groups", return_value=search_response) as search,
+            patch("service.metadata.musicbrainz.get_release_group_tracks", return_value=release),
+            patch("arq.create_pool", AsyncMock(return_value=redis)),
+        ):
+            results = await client.get("/discography/album-search", params={"album": " Title by an Unowned Artist "})
+            assert results.status_code == 200
+            assert "New Artist &amp; Guest" in results.text
+            assert f'{album_url}/tracks?artist=New%20Artist' in results.text
+            search.assert_called_once_with(limit=12, releasegroup="Title by an Unowned Artist", primarytype="album")
+            await client.get("/discography/album-search", params={"album": "Title by an Unowned Artist", "artist": "New Artist"})
+            assert search.call_args.kwargs["artist"] == "New Artist"
+
+            tracklist = await client.get(f"{album_url}/tracks")
+            assert tracklist.status_code == 200
+            assert "Opening Track" in tracklist.text
+            assert f'hx-post="{album_url}/acquire"' in tracklist.text
+            assert 'name="artist" value="New Artist"' in tracklist.text
+
+            receipt = await client.post(f"{album_url}/acquire", data={
+                "artist": "New Artist", "album_title": "Title by an Unowned Artist",
+            })
+            assert receipt.status_code == 200
+            assert 'href="/jobs#album-' in receipt.text
+            redis.enqueue_job.assert_awaited_once()
+            assert redis.enqueue_job.await_args.kwargs["release_group_id"] == release_id
+
+    await engine.dispose()
 
 
 async def test_queue_failure_marks_job_failed_so_next_request_can_retry() -> None:
