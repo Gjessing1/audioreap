@@ -58,6 +58,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- The package installer's answer to an update; only AppUpdater's PendingIntent reaches it. -->
+        <receiver
+            android:name=".AppUpdateReceiver"
+            android:exported="false" />
     </application>
 
     <!-- Permissions -->
@@ -86,6 +90,8 @@
       only option is the APK's origin, which it rejects (MainActivity.enableWebAuthentication).
     -->
     <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
+    <!-- In-app updates: the shell installs the APK its own server publishes. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!--
       Deliberately absent: FOREGROUND_SERVICE, because nothing runs indefinitely, and
       REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, because the check uses setAndAllowWhileIdle
