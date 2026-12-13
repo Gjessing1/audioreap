@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the Android launcher, splash, and notification artwork.
 
-The launcher uses the headphone artwork from service/static/icons/icon.svg.
+The launcher, splash, and notification share the headphone artwork from service/static/icons/icon.svg.
 The generator writes vector drawables and legacy launcher PNGs with the standard
 library.
 
@@ -27,33 +27,19 @@ HEADBAND_RADIUS = 130
 HEADBAND_WIDTH = 26
 HEADBAND_END = 258
 LAUNCHER_INK = (0xF1, 0xE8, 0xF4)
-LAUNCHER_SHAPES = (
+EAR_CUPS = (
     (108, 246, 54, 112, 25, LAUNCHER_INK),
     (350, 246, 54, 112, 25, LAUNCHER_INK),
+)
+LAUNCHER_SHAPES = (
+    *EAR_CUPS,
     (190, 220, 28, 104, 14, LAUNCHER_INK),
     (238, 174, 36, 196, 18, LAUNCHER_INK),
     (294, 211, 28, 122, 14, LAUNCHER_INK),
 )
 
-# ── Splash and notification geometry in 512×512 space ─────────────────────
-PANEL = (96, 128, 320, 256, 32, (0x1D, 0x4E, 0xD8))   # x, y, w, h, radius, rgb
-BARS = (
-    (128, 252, 36, 104, 18, (0xFF, 0xFF, 0xFF)),
-    (184, 196, 36, 160, 18, (0xFF, 0xFF, 0xFF)),
-    (240, 156, 36, 200, 18, (0x93, 0xC5, 0xFD)),
-    (296, 212, 36, 144, 18, (0xFF, 0xFF, 0xFF)),
-    (352, 180, 36, 176, 18, (0xFF, 0xFF, 0xFF)),
-)
-FOREGROUND_SHAPES = (PANEL, *BARS)
-# Everything the foreground draws, as one box: the panel's bounds.
-FOREGROUND_BOX = (PANEL[0], PANEL[1], PANEL[2], PANEL[3])
-# Just the bars, as one box — what the notification silhouette is drawn from.
-BARS_BOX = (
-    BARS[0][0],
-    min(bar[1] for bar in BARS),
-    BARS[-1][0] + BARS[-1][2] - BARS[0][0],
-    max(bar[1] + bar[3] for bar in BARS) - min(bar[1] for bar in BARS),
-)
+# Bounds of the band and ear cups in the 512-unit drawing, including the stroke.
+HEADPHONE_BOX = (108, 77.5, 296, 280.5)
 
 # Legacy launcher icons are 48dp.
 DENSITIES = (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4))
@@ -174,11 +160,6 @@ def _rounded_rect_path(x: float, y: float, w: float, h: float, r: float) -> str:
     )
 
 
-def _vector_drawable(size_dp: int, shapes: tuple, scale: float,
-                     offset: tuple[float, float]) -> str:
-    return _vector_xml(size_dp, _vector_paths(shapes, scale, offset))
-
-
 def _vector_paths(shapes: tuple, scale: float, offset: tuple[float, float]) -> str:
     paths = []
     for x, y, w, h, r, rgb in shapes:
@@ -192,13 +173,13 @@ def _vector_paths(shapes: tuple, scale: float, offset: tuple[float, float]) -> s
     return "\n".join(paths)
 
 
-def _launcher_vector(monochrome: bool = False) -> str:
-    scale = (ADAPTIVE_SIZE - 2 * ADAPTIVE_INSET) / LAUNCHER_CANVAS
+def _headphone_paths(shapes: tuple, scale: float, offset: tuple[float, float],
+                     *, monochrome: bool = False) -> str:
     cx, cy = HEADBAND_CENTER
-    left = (cx - HEADBAND_RADIUS) * scale + ADAPTIVE_INSET
-    right = (cx + HEADBAND_RADIUS) * scale + ADAPTIVE_INSET
-    top = cy * scale + ADAPTIVE_INSET
-    bottom = HEADBAND_END * scale + ADAPTIVE_INSET
+    left = (cx - HEADBAND_RADIUS) * scale + offset[0]
+    right = (cx + HEADBAND_RADIUS) * scale + offset[0]
+    top = cy * scale + offset[1]
+    bottom = HEADBAND_END * scale + offset[1]
     radius = HEADBAND_RADIUS * scale
     arc = f"M{left:.4f},{bottom:.4f}V{top:.4f}A{radius:.4f},{radius:.4f} 0 0 1 {right:.4f},{top:.4f}V{bottom:.4f}"
     band_colour = "#FFFFFF" if monochrome else "#{:02X}{:02X}{:02X}".format(*HEADBAND_COLOUR)
@@ -207,12 +188,20 @@ def _launcher_vector(monochrome: bool = False) -> str:
         f'        android:strokeWidth="{HEADBAND_WIDTH * scale:.4f}"\n'
         f'        android:pathData="{arc}" />'
     )
-    shapes = tuple((*shape[:5], (255, 255, 255)) for shape in LAUNCHER_SHAPES) if monochrome else LAUNCHER_SHAPES
-    paths = _vector_paths(shapes, scale, (ADAPTIVE_INSET, ADAPTIVE_INSET))
-    return _vector_xml(ADAPTIVE_SIZE, headband + "\n" + paths)
+    if monochrome:
+        shapes = tuple((*shape[:5], (255, 255, 255)) for shape in shapes)
+    return headband + "\n" + _vector_paths(shapes, scale, offset)
 
 
-def _vector_xml(size_dp: int, body: str) -> str:
+def _launcher_vector(monochrome: bool = False) -> str:
+    scale = (ADAPTIVE_SIZE - 2 * ADAPTIVE_INSET) / LAUNCHER_CANVAS
+    paths = _headphone_paths(LAUNCHER_SHAPES, scale, (ADAPTIVE_INSET, ADAPTIVE_INSET),
+                             monochrome=monochrome)
+    return _vector_xml(ADAPTIVE_SIZE, paths)
+
+
+def _vector_xml(size_dp: int, body: str, *, tint: str | None = None) -> str:
+    tint_attribute = f'\n    android:tint="{tint}"' if tint else ''
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         f"<!-- {GENERATED} -->\n"
@@ -220,7 +209,7 @@ def _vector_xml(size_dp: int, body: str) -> str:
         f'    android:width="{size_dp}dp"\n'
         f'    android:height="{size_dp}dp"\n'
         f'    android:viewportWidth="{size_dp}"\n'
-        f'    android:viewportHeight="{size_dp}">\n'
+        f'    android:viewportHeight="{size_dp}"{tint_attribute}>\n'
         f"{body}\n"
         "</vector>\n"
     )
@@ -256,25 +245,21 @@ def main() -> None:
     )
 
     print("Notification icon")
-    # Android renders a notification's small icon as a silhouette: every non-transparent
-    # pixel is painted in the system tint, so only the shape survives. The bars alone say
-    # audioreap at 24dp; the panel behind them would flatten the whole mark into a block,
-    # which is also why the launcher icon cannot serve here.
-    bars_white = tuple((*bar[:5], (0xFF, 0xFF, 0xFF)) for bar in BARS)
-    scale, offset = _fit(BARS_BOX, 24, 0.85)
-    (drawable / "ic_notification.xml").write_text(_vector_drawable(
-        24, bars_white, scale, offset,
-    ).replace(
-        'android:viewportHeight="24">',
-        'android:viewportHeight="24"\n    android:tint="#FFFFFFFF">',
-    ), encoding="utf-8")
+    # The band and cups read as headphones in the small, system-tinted silhouette.
+    scale, offset = _fit(HEADPHONE_BOX, 24, 0.85)
+    notification = _headphone_paths(EAR_CUPS, scale, offset, monochrome=True)
+    (drawable / "ic_notification.xml").write_text(
+        _vector_xml(24, notification, tint="#FFFFFFFF"), encoding="utf-8",
+    )
     print("  res/drawable/ic_notification.xml")
 
     print("Splash mark")
-    scale, offset = _fit(FOREGROUND_BOX, 160, 1.0)
-    (drawable / "ic_splash_logo.xml").write_text(_vector_drawable(
-        160, FOREGROUND_SHAPES, scale, offset,
-    ), encoding="utf-8")
+    # Keep the plum tile so the light artwork has contrast in either window theme.
+    scale = 160 / LAUNCHER_CANVAS
+    offset = (0, 0)
+    tile = (0, 0, LAUNCHER_CANVAS, LAUNCHER_CANVAS, 112, LAUNCHER_BACKGROUND)
+    splash = _vector_paths((tile,), scale, offset) + "\n" + _headphone_paths(LAUNCHER_SHAPES, scale, offset)
+    (drawable / "ic_splash_logo.xml").write_text(_vector_xml(160, splash), encoding="utf-8")
     print("  res/drawable/ic_splash_logo.xml")
 
 
