@@ -2416,6 +2416,8 @@ body:has(#player-bar:not(.hidden)) .set-savebar { bottom: calc(var(--player-h) +
 }
 .set-state--ok  { background: var(--success-bg); color: var(--success); }
 .set-state--off { background: var(--s3); color: var(--t3); }
+/* The Android shell's in-app update download (Settings → Android app). */
+.set-progress { width: 100%; margin-top: 8px; accent-color: var(--primary); }
 
 .set-version {
   padding: 3px 8px;

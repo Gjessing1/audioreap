@@ -170,6 +170,44 @@
     });
   };
 
+  /* ── In-app update ──────────────────────────────────────────────────────
+   * The newer shell installs in place: the shell downloads it with this WebView's cookie,
+   * refuses it unless its size and SHA-256 match /api/app/version, and hands it to
+   * Android's installer, which only asks the user to confirm. The state machine is
+   * static/app-updater.js, the same logic every shell app carries. An APK older than the
+   * installer has no installUpdate, so Update falls back to the browser download.
+   */
+  var updater;   // undefined until first asked; null in a browser
+
+  window.audioreapAppUpdater = function () {
+    if (updater !== undefined) return updater;
+    var plugin = nativePlugin();
+    var lib = window.AppUpdaterLib;
+    if (!plugin || !lib) {
+      updater = null;
+      return updater;
+    }
+    updater = new lib.AppUpdater({
+      shell: plugin,
+      installedVersionCode: function () {
+        return plugin.getInfo().then(function (info) { return info.versionCode; });
+      },
+      fetchRelease: function () {
+        return fetch('/api/app/version', { cache: 'no-store' }).then(function (response) {
+          if (response.status === 404) return null;
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return response.json().then(function (body) {
+            return lib.parseRelease(body, window.location.origin);
+          });
+        });
+      },
+      legacyDownload: function (release) {
+        return window.audioreapOpenExternal(release.apkUrl);
+      },
+    });
+    return updater;
+  };
+
   /* ── Background notifications ─────────────────────────────────────────────
    * Only the shell can post a notification while audioreap is closed, and only the
    * page can mint the credential it needs — the poll runs in a broadcast receiver,

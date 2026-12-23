@@ -319,11 +319,15 @@
         <span class="set-row__label" id="android-app-label">Android app</span>
         <p class="set-row__desc" id="android-app-desc"></p>
         <p class="set-row__meta set-row__meta--always" id="android-app-meta" hidden></p>
+        <progress class="set-progress" id="android-app-progress" max="100" hidden></progress>
       </div>
       <div class="set-row__control set-row__control--stack">
         <span class="set-state" id="android-app-state" hidden></span>
         <code class="set-version" id="android-app-version" hidden></code>
         <button type="button" class="btn btn-sm" id="android-app-download" hidden>Download APK</button>
+        <button type="button" class="btn btn-sm" id="android-app-check" hidden>Check for updates</button>
+        <button type="button" class="btn btn-sm" id="android-app-install" hidden>Update</button>
+        <button type="button" class="btn btn-sm" id="android-app-allow" hidden>Allow installing</button>
       </div>
     </div>
 
@@ -390,8 +394,8 @@
         show(badge, 'None published');
         badge.classList.add('set-state--off');
       } else if (updateAvailable) {
-        desc.textContent = 'A newer shell is available. Downloading opens it outside the app — ' +
-          'Android installs it over this one, and the server address is kept.';
+        desc.textContent = 'A newer shell is available. Update installs it over this one, ' +
+          'and the server address is kept.';
         show(badge, 'Update available');
         badge.classList.add('set-state--ok');
         show(meta, release.versionName + ' · ' + Math.round(release.bytes / 1024 / 1024 * 10) / 10 + ' MB');
@@ -408,7 +412,10 @@
         show(meta, Math.round(release.bytes / 1024 / 1024 * 10) / 10 + ' MB · sha256 ' + release.sha256.slice(0, 12) + '…');
       }
 
-      if (downloadUrl && (!installed || updateAvailable)) {
+      const updater = window.audioreapAppUpdater && window.audioreapAppUpdater();
+      if (updater && updater.installsInApp) {
+        paintInAppUpdate(updater, { desc, meta, badge });
+      } else if (downloadUrl && (!installed || updateAvailable)) {
         download.textContent = updateAvailable ? 'Download update' : 'Download APK';
         download.hidden = false;
         download.addEventListener('click', function () {
@@ -418,6 +425,42 @@
 
       section.hidden = false;
     });
+
+    /* Inside an APK with the in-app installer: "Check for updates", then Update downloads,
+       verifies and installs the shell in place. The status line is the shared wording from
+       static/app-updater.js; the row's description and badge give way to it once the
+       update is moving. */
+    function paintInAppUpdate(updater, row) {
+      const lib = window.AppUpdaterLib;
+      const check = document.getElementById('android-app-check');
+      const install = document.getElementById('android-app-install');
+      const allow = document.getElementById('android-app-allow');
+      const progress = document.getElementById('android-app-progress');
+      check.hidden = false;
+      check.addEventListener('click', function () { updater.check(true); });
+      install.addEventListener('click', function () { updater.install(); });
+      allow.addEventListener('click', function () { updater.openInstallSettings(); });
+
+      function paint(state) {
+        const text = lib.describeUpdate(state, 'audioreap');
+        if (text) {
+          row.meta.textContent = text;
+          row.meta.hidden = false;
+        }
+        if (state.phase === 'upToDate') {
+          row.badge.textContent = 'Up to date';
+          row.badge.hidden = false;
+        }
+        check.disabled = lib.isBusy(state);
+        install.hidden = state.phase !== 'available' && state.phase !== 'failed';
+        allow.hidden = state.phase !== 'needsPermission';
+        progress.hidden = state.phase !== 'downloading';
+        if (state.phase === 'downloading') progress.value = state.percent;
+      }
+      updater.subscribe(paint);
+      // Opening Settings is the moment to look, so the check answers either way.
+      updater.check(true);
+    }
 
     /* The notification switch. Every path re-reads the shell's own answer rather than
        trusting the checkbox: the user can decline Android's permission prompt, and can
