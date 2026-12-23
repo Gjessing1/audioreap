@@ -201,7 +201,8 @@ def test_artist_release_groups_paginates_and_sorts() -> None:
         "release-group-count": 2,
     }
     with patch("musicbrainzngs.get_artist_by_id", return_value=artist_resp), \
-         patch("musicbrainzngs.browse_release_groups", side_effect=[page1, page2]) as mock_browse:
+         patch("musicbrainzngs.browse_release_groups", side_effect=[page1, page2]) as mock_browse, \
+         patch("service.metadata.musicbrainz._browse_albums", return_value=page2):
         name, groups = get_artist_release_groups("artist-1")
 
     assert name == "Radiohead"

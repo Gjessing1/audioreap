@@ -91,6 +91,7 @@ def call_with_backoff(
     fn: Callable[[], T],
     *,
     is_transient: Callable[[Exception], bool],
+    asked_delay: Callable[[Exception], float | None] = lambda exc: None,
     retries: int = MAX_RETRIES,
     label: str = "",
 ) -> T:
@@ -98,7 +99,9 @@ def call_with_backoff(
 
     Retries ``fn`` while ``is_transient(exc)`` is true; any other exception —
     and the last transient one once retries are exhausted — propagates to the
-    caller unchanged. Blocking (``time.sleep``) — call from a worker thread
+    caller unchanged. ``asked_delay`` reads how long the server asked us to wait;
+    more than ``BACKOFF_CAP`` ends the attempts, since asking sooner would ignore
+    it. Blocking (``time.sleep``) — call from a worker thread
     (``asyncio.to_thread``), never on the event loop.
     """
     for attempt in range(retries + 1):
@@ -107,7 +110,10 @@ def call_with_backoff(
         except Exception as exc:
             if attempt >= retries or not is_transient(exc):
                 raise
-            delay = backoff_delay(attempt)
+            asked = asked_delay(exc)
+            if asked is not None and asked > BACKOFF_CAP:
+                raise
+            delay = backoff_delay(attempt) if asked is None else asked
             logger.debug(
                 "%s transient (%s); retry %d in %.1fs", label, exc, attempt + 1, delay
             )

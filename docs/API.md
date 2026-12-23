@@ -48,7 +48,8 @@ tracks. Navidrome's `musicBrainzId` on an artist is the same ID.
 | `GET /me` | `{user}` — is the sign-in good, is audioreap up |
 | `GET /search?q=` | `{artists, albums}` from all of MusicBrainz |
 | `GET /artists/lookup?name=` | `{id, name}` — for artists that only have a name, such as Navidrome's similar artists; 404 if unknown |
-| `GET /artists/{id}` | the artist and every release, oldest first |
+| `GET /artists/{id}` | the artist and every release, oldest first; `complete` is false when more of them are still to be looked up |
+| `GET /artists/{id}?early=true` | the same, but for an artist nobody asked for before it answers as soon as the official albums and EPs are known. Show them, then ask again without `early` for the rest |
 | `GET /artists/{id}/related` | `{artists}` — members, side projects, collaborations, each with a `relation` |
 | `GET /albums/{id}` | the track list, with `in_library` and any unfinished `job` per track |
 | `GET /discover` | `{artists}` we don't have, connected to ours, each with `reasons`; slow the first time |

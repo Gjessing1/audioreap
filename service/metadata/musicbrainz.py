@@ -1,12 +1,14 @@
 """MusicBrainz lookup with on-disk JSON response cache.
 
-Rate limiting is handled by musicbrainzngs internally (1 req/sec by default).
+Rate limiting is handled by musicbrainzngs internally (1 req/sec by default); retrying
+is not, see ``_mb_call``.
 Disk cache TTL is 24 h. Pass cache_dir=None to bypass cache (tests only).
 The browse lookups also take ``max_age``: the JSON API serves a cached answer of any
 age (ANY_AGE) and refreshes it in the background — see ``metadata/revalidate.py``.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -33,28 +35,53 @@ musicbrainzngs.set_useragent("audioreap", "0.1", "https://github.com/Gjessing1/a
 # practice this covers exactly the libraries that can't be configured directly.
 socket.setdefaulttimeout(30)
 
+# musicbrainzngs retries by itself: up to 8 times, 2 to 14 s apart whatever Retry-After
+# says, and holding the lock every other lookup waits for. On a busy evening one unlucky
+# request kept all of them waiting for minutes. One attempt each; _mb_call does the rest.
+musicbrainzngs.musicbrainz._safe_read = functools.partial(
+    musicbrainzngs.musicbrainz._safe_read, max_retries=1
+)
+
+# MusicBrainz turns away a good part of all requests when it is busy, mostly asking for
+# one second, so this many attempts is seconds then and a minute when it is really down.
+_MB_RETRIES = 6
+
 _CACHE_TTL = 86400  # 24 hours
 ANY_AGE = float("inf")  # max_age that accepts a cached answer however old it is
 
 
 def _mb_transient(exc: Exception) -> bool:
     """Retryable musicbrainzngs failures: network errors and 429/5xx responses."""
-    if isinstance(exc, musicbrainzngs.NetworkError):
-        return True
-    if isinstance(exc, musicbrainzngs.ResponseError):
-        code = getattr(getattr(exc, "cause", None), "code", None)
-        return code == 429 or (isinstance(code, int) and code >= 500)
-    return False
+    # Either class can carry the HTTP error, depending on the code.
+    code = getattr(getattr(exc, "cause", None), "code", None)
+    if isinstance(code, int):
+        return code == 429 or code >= 500
+    return isinstance(exc, musicbrainzngs.NetworkError)
+
+
+def _mb_asked_delay(exc: Exception) -> float | None:
+    """The seconds in MusicBrainz' ``Retry-After``, when it sent one."""
+    headers = getattr(getattr(exc, "cause", None), "headers", None)
+    try:
+        return float(headers["Retry-After"])
+    except (KeyError, TypeError, ValueError):
+        return None  # none, or in HTTP-date form
 
 
 def _mb_call(label, fn):
-    """Run a musicbrainzngs call with the shared transient-retry backoff.
+    """Run a musicbrainzngs call, waiting as long as MusicBrainz asks between attempts.
 
-    musicbrainzngs already throttles to 1 req/s and handles 503 rate-limit
-    retries internally; this adds the other 5xx/429 codes and network blips,
-    so a momentary outage doesn't become a "no match" that callers cache.
+    The waiting happens outside musicbrainzngs, so other lookups go on meanwhile (each
+    attempt still takes its turn at 1 req/s), and a momentary outage doesn't become a
+    "no match" that callers cache.
     """
-    return call_with_backoff(fn, is_transient=_mb_transient, label=label)
+    return call_with_backoff(
+        fn,
+        is_transient=_mb_transient,
+        asked_delay=_mb_asked_delay,
+        retries=_MB_RETRIES,
+        label=label,
+    )
 
 
 # MusicBrainz' special-purpose artist that every various-artists compilation is
@@ -820,6 +847,89 @@ def search_release_groups(
     return out
 
 
+_PAGE_SIZE = 100  # the most MusicBrainz gives at a time
+
+
+def _release_groups_key(artist_mbid: str) -> str:
+    return f"artist_rg_v2:{artist_mbid}"
+
+
+def _progress_key(artist_mbid: str) -> str:
+    return f"artist_rg_progress:{artist_mbid}"
+
+
+def _browse_albums(artist_mbid: str, offset: int) -> dict:
+    """A page of the official albums and EPs. musicbrainzngs has no argument for the
+    status, without which bootlegs outnumber them (Nirvana: 452 instead of 21)."""
+    return musicbrainzngs.musicbrainz._do_mb_query("release-group", "", [], {
+        "artist": artist_mbid,
+        "type": "album|ep",
+        "release-group-status": "website-default",
+        "limit": _PAGE_SIZE,
+        "offset": offset,
+    })
+
+
+def _browse_all(artist_mbid: str, offset: int) -> dict:
+    return musicbrainzngs.browse_release_groups(
+        artist=artist_mbid, limit=_PAGE_SIZE, offset=offset
+    )
+
+
+def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str, list[dict]]:
+    """Every release group, a page at a time, going on where an earlier attempt stopped.
+
+    An artist with more than one page gets the official albums and EPs next, so there is
+    something worth showing early (``get_early_release_groups``).
+    """
+    progress = _load_cache(cache_dir, _progress_key(artist_mbid)) if cache_dir else None
+    if progress is None:
+        try:
+            result = _mb_call("MB artist fetch", lambda: musicbrainzngs.get_artist_by_id(artist_mbid))
+        except Exception as exc:
+            logger.warning("MB artist fetch failed for %s: %s", artist_mbid, exc)
+            return "Unknown Artist", []
+        progress = {
+            "artist_name": str(result.get("artist", {}).get("name") or "Unknown Artist"),
+            "found": {},  # by id, because the two lists overlap
+            "all": {"offset": 0, "done": False},
+            "albums": {"offset": 0, "done": False},
+        }
+
+    found: dict[str, dict] = progress["found"]
+
+    def fetch_page(name, browse) -> None:
+        state = progress[name]
+        page = _mb_call(
+            f"MB browse release-groups ({name})", lambda: browse(artist_mbid, state["offset"])
+        )
+        groups = page.get("release-group-list") or []
+        for group in groups:
+            found[str(group.get("id", ""))] = group
+        state["offset"] += len(groups)
+        state["done"] = not groups or state["offset"] >= int(page.get("release-group-count") or 0)
+        if cache_dir is not None:
+            _save_cache(cache_dir, _progress_key(artist_mbid), progress)
+
+    try:
+        if not progress["all"]["offset"]:
+            fetch_page("all", _browse_all)
+        while not progress["all"]["done"] and not progress["albums"]["done"]:
+            fetch_page("albums", _browse_albums)
+        while not progress["all"]["done"]:
+            fetch_page("all", _browse_all)
+    except Exception as exc:
+        # What we have is shown but not cached as the answer; the next attempt goes on.
+        logger.warning("MB browse_release_groups stopped for %s: %s", artist_mbid, exc)
+    else:
+        if cache_dir is not None:
+            _save_cache(cache_dir, _release_groups_key(artist_mbid), {
+                "artist_name": progress["artist_name"], "release_groups": list(found.values()),
+            })
+            _cache_path(cache_dir, _progress_key(artist_mbid)).unlink(missing_ok=True)
+    return progress["artist_name"], list(found.values())
+
+
 def get_artist_release_groups(
     artist_mbid: str,
     cache_dir: Path | None = None,
@@ -828,53 +938,35 @@ def get_artist_release_groups(
 ) -> tuple[str, list[MBReleaseGroup]]:
     """Get artist name and all release groups from MusicBrainz.
 
-    Returns (artist_name, release_groups). Fetches all pages so prolific
-    artists (>25 release groups) are fully represented.
+    Returns (artist_name, release_groups), oldest first.
     """
-    key = f"artist_rg_v2:{artist_mbid}"
-
-    cached: dict[str, object] | None = None
-    if cache_dir is not None:
-        cached = _load_cache(cache_dir, key, max_age)
-
+    cached = (
+        _load_cache(cache_dir, _release_groups_key(artist_mbid), max_age) if cache_dir else None
+    )
     if cached is not None:
         artist_name = str(cached.get("artist_name") or "Unknown Artist")
-        raw_rgs: list[dict] = cached.get("release_groups") or []  # type: ignore[assignment]
-    else:
-        # Fetch artist name (fast call, no includes).
-        try:
-            artist_result = _mb_call("MB artist fetch", lambda: musicbrainzngs.get_artist_by_id(artist_mbid))
-            artist_name = str(artist_result.get("artist", {}).get("name") or "Unknown Artist")
-        except Exception as exc:
-            logger.warning("MB artist fetch failed for %s: %s", artist_mbid, exc)
-            return "Unknown Artist", []
+        return artist_name, _parse_release_groups(cached.get("release_groups") or [])
 
-        # Paginate browse_release_groups (limit 100) to get every release group.
-        raw_rgs = []
-        limit = 100
-        offset = 0
-        complete = True
-        while True:
-            try:
-                page = _mb_call("MB browse release-groups", lambda: musicbrainzngs.browse_release_groups(
-                    artist=artist_mbid, limit=limit, offset=offset
-                ))
-            except Exception as exc:
-                logger.warning("MB browse_release_groups failed for %s offset %d: %s", artist_mbid, offset, exc)
-                complete = False
-                break
-            page_list: list[dict] = page.get("release-group-list") or []
-            raw_rgs.extend(page_list)
-            total = int(page.get("release-group-count") or 0)
-            offset += len(page_list)
-            if offset >= total or not page_list:
-                break
+    artist_name, raw_rgs = _fetch_release_groups(artist_mbid, cache_dir)
+    return artist_name, _parse_release_groups(raw_rgs)
 
-        # Only cache complete discographies — a pagination failure would
-        # otherwise pin a truncated release list for 24h.
-        if cache_dir is not None and complete:
-            _save_cache(cache_dir, key, {"artist_name": artist_name, "release_groups": raw_rgs})
 
+def get_early_release_groups(
+    artist_mbid: str, cache_dir: Path
+) -> tuple[str, list[MBReleaseGroup]] | None:
+    """What a running lookup has found, once every official album and EP is in it."""
+    progress = _load_cache(cache_dir, _progress_key(artist_mbid))
+    if progress is None or not progress["albums"]["done"]:
+        return None
+    return progress["artist_name"], _parse_release_groups(list(progress["found"].values()))
+
+
+def knows_all_release_groups(artist_mbid: str, cache_dir: Path) -> bool:
+    """False while a lookup is running, and after one that stopped halfway."""
+    return _cache_path(cache_dir, _release_groups_key(artist_mbid)).exists()
+
+
+def _parse_release_groups(raw_rgs: list[dict]) -> list[MBReleaseGroup]:
     groups: list[MBReleaseGroup] = []
     for rg in raw_rgs:
         if not isinstance(rg, dict):
@@ -895,7 +987,7 @@ def get_artist_release_groups(
         ))
 
     groups.sort(key=lambda g: (g.year or 0, g.title))
-    return artist_name, groups
+    return groups
 
 
 @dataclass

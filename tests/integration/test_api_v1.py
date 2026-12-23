@@ -314,6 +314,41 @@ async def test_a_slow_first_lookup_answers_and_carries_on(client, monkeypatch) -
     assert (await client.get(page, headers=OWNER)).status_code == 200
 
 
+async def test_albums_can_be_had_before_the_rest(client, tmp_path, monkeypatch) -> None:
+    import threading
+
+    release = threading.Event()
+    single = MBReleaseGroup("33333333-3333-4333-8333-333333333333", "Lithium", 1992, "Single")
+    album = MBReleaseGroup(WANTED, "In Utero", 1993, "Album")
+
+    def slow(mbid, cache_dir, max_age):
+        release.wait(10)
+        musicbrainz._save_cache(cache_dir, musicbrainz._release_groups_key(mbid), {})
+        return "Nirvana", [single, album]
+
+    monkeypatch.setattr(settings, "cache_dir", tmp_path)
+    monkeypatch.setattr(discovery, "get_artist_release_groups", slow)
+    monkeypatch.setattr(discovery, "get_early_release_groups", lambda *a: ("Nirvana", [album]))
+    monkeypatch.setattr(discovery, "EARLY_LOOK_INTERVAL", 0.05)
+    page = f"/api/v1/artists/{ARTIST}"
+
+    early = (await client.get(f"{page}?early=true", headers=OWNER)).json()
+    assert [a["title"] for a in early["albums"]] == ["In Utero"]
+    assert early["complete"] is False
+
+    # Without albums to show there is nothing better than "try again".
+    monkeypatch.setattr(discovery, "get_early_release_groups", lambda *a: None)
+    monkeypatch.setattr(revalidate, "FIRST_LOOKUP_WAIT", 0.1)
+    waiting = await client.get(f"{page}?early=true", headers=OWNER)
+    assert waiting.status_code == 503 and waiting.headers["retry-after"] == "5"
+
+    release.set()
+    monkeypatch.setattr(revalidate, "FIRST_LOOKUP_WAIT", 5)
+    rest = (await client.get(page, headers=OWNER)).json()
+    assert [a["title"] for a in rest["albums"]] == ["Lithium", "In Utero"]
+    assert rest["complete"] is True
+
+
 # ── Downloads ─────────────────────────────────────────────────────────────────
 
 async def _album_jobs(factory) -> int:

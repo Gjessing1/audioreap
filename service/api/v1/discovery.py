@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
@@ -24,19 +25,25 @@ from service.library.ownership import (
     owned_track_keys,
 )
 from service.library.visibility import artist_is_private
+from service.metadata import revalidate
 from service.metadata.musicbrainz import (
     MBArtist,
+    MBReleaseGroup,
     MBReleaseTracks,
     get_artist_release_groups,
+    get_early_release_groups,
     get_related_artists,
     get_release_group_tracks,
+    knows_all_release_groups,
     search_artists,
     search_artists_by_tag,
     search_release_groups,
 )
-from service.metadata.revalidate import bounded_lookup, cached_lookup
+from service.metadata.revalidate import StillLookingUpError, bounded_lookup, cached_lookup
 
 router = APIRouter()
+
+EARLY_LOOK_INTERVAL = 0.5  # seconds between looks at what a running lookup has found
 
 SearchText = Annotated[str, Query(min_length=2, max_length=200)]
 
@@ -128,10 +135,34 @@ async def lookup_artist(
     raise HTTPException(404, "MusicBrainz has no artist by this name")
 
 
+async def _releases_so_far(artist_id: str) -> tuple[str, list[MBReleaseGroup]]:
+    """Every release, or else the official albums as soon as those are known."""
+    give_up = time.monotonic() + revalidate.FIRST_LOOKUP_WAIT
+    while True:
+        try:
+            return await cached_lookup(
+                get_artist_release_groups, artist_id, wait=EARLY_LOOK_INTERVAL
+            )
+        except StillLookingUpError:
+            found = get_early_release_groups(artist_id, settings.cache_dir)
+            if found is not None:
+                return found
+            if time.monotonic() >= give_up:
+                raise
+
+
 @router.get("/artists/{artist_id}")
-async def artist_page(artist_id: Mbid, user: User, session: Session) -> dict[str, object]:
-    """Every release by an artist, oldest first, each with where it stands."""
-    name, releases = await cached_lookup(get_artist_release_groups, artist_id)
+async def artist_page(
+    artist_id: Mbid, user: User, session: Session, early: bool = False
+) -> dict[str, object]:
+    """Every release by an artist, oldest first, each with where it stands.
+
+    ``early`` is for callers that can take the albums first and ask again for the rest.
+    """
+    if early:
+        name, releases = await _releases_so_far(artist_id)
+    else:
+        name, releases = await cached_lookup(get_artist_release_groups, artist_id)
     if not releases and name == "Unknown Artist":
         raise HTTPException(503, "MusicBrainz can't be reached")
 
@@ -145,6 +176,7 @@ async def artist_page(artist_id: Mbid, user: User, session: Session) -> dict[str
         "id": artist_id,
         "name": name,
         "in_library": bool(have),
+        "complete": knows_all_release_groups(artist_id, settings.cache_dir),
         "image_url": artist_image_url(name),
         "albums": [
             {

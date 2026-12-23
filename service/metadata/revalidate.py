@@ -33,24 +33,26 @@ class StillLookingUpError(Exception):
     """Not known yet. The lookup continues, so asking again soon will find it."""
 
 
-async def bounded_lookup[T](key: tuple[str, ...], call: Callable[[], T]) -> T:
+async def bounded_lookup[T](
+    key: tuple[str, ...], call: Callable[[], T], wait: float | None = None
+) -> T:
     """Run a blocking lookup once per key, and give up waiting — not looking — in time
     to answer the caller. ``call`` must cache its own result for the next attempt."""
     try:
         result = await asyncio.wait_for(
-            asyncio.shield(_run_once(key, call)), FIRST_LOOKUP_WAIT
+            asyncio.shield(_run_once(key, call)), FIRST_LOOKUP_WAIT if wait is None else wait
         )
     except TimeoutError as exc:
         raise StillLookingUpError from exc
     return cast(T, result)
 
 
-async def cached_lookup[T](fn: Callable[..., T], mbid: str) -> T:
+async def cached_lookup[T](fn: Callable[..., T], mbid: str, wait: float | None = None) -> T:
     """``fn(mbid, cache_dir, max_age=…)`` from cache at any age, else fetched now."""
     def lookup(max_age: float) -> T:
         return fn(mbid, settings.cache_dir, max_age=max_age)
 
-    result = await bounded_lookup(("read", fn.__name__, mbid), lambda: lookup(ANY_AGE))
+    result = await bounded_lookup(("read", fn.__name__, mbid), lambda: lookup(ANY_AGE), wait)
     # Kept apart from the read: nobody waits on a refresh, or sees one fail. When the
     # answer is still fresh this is only a disk read.
     _run_once(("refresh", fn.__name__, mbid), lambda: lookup(REFRESH_AFTER))
