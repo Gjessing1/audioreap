@@ -1085,14 +1085,16 @@ async def backfill_replaygain(ctx: dict[str, object], full: bool = False) -> Non
     )
 
 
-async def fetch_missing_lyrics(ctx: dict[str, object], upgrade_plain: bool = False) -> None:
+async def fetch_missing_lyrics(
+    ctx: dict[str, object], upgrade_plain: bool = False, add_word_timing: bool = False
+) -> None:
     """arq job: fetch lyrics from LRCLIB and write .lrc sidecars.
 
     Writes a synced (or plain) .lrc next to each audio file — Navidrome serves
     these over the Subsonic API. Audio file tags are never modified. Paces
     requests to stay polite to LRCLIB.
 
-    Two modes:
+    Three modes:
 
     * default — fetch lyrics for every track *missing* a sidecar; skips files
       that already have one.
@@ -1101,6 +1103,9 @@ async def fetch_missing_lyrics(ctx: dict[str, object], upgrade_plain: bool = Fal
       version. Tracks that are missing or already synced are skipped. The disk
       cache is bypassed in this mode so newly-contributed synced lyrics are
       actually discovered (the cache can't tell synced from plain on its own).
+    * ``add_word_timing=True`` — only re-checks *synced* sidecars that don't say
+      when each word is sung, and rewrites one only when LRCLIB has that for the
+      same text. Hand-made timing shifts are kept (see ``fit_word_timing``).
     """
     from pathlib import Path
 
@@ -1108,7 +1113,10 @@ async def fetch_missing_lyrics(ctx: dict[str, object], upgrade_plain: bool = Fal
     from service.db.schema import Track as _Track, TrackFile as _TF
     from service.metadata.lyrics import (
         fetch_lyrics as _fetch_lyrics,
+        fit_word_timing as _fit_word_timing,
         has_lyrics_sidecar as _has_sidecar,
+        has_word_marks as _has_word_marks,
+        lrc_sidecar_path as _lrc_path,
         sidecar_is_synced as _is_synced,
         write_lrc_sidecar as _write_lrc,
     )
@@ -1133,7 +1141,14 @@ async def fetch_missing_lyrics(ctx: dict[str, object], upgrade_plain: bool = Fal
         path = Path(track.file.path)
         if not path.exists():
             continue
-        if upgrade_plain:
+        current = ""
+        if add_word_timing:
+            if _is_synced(path):
+                current = _lrc_path(path).read_text(encoding="utf-8")
+            if not current or _has_word_marks(current):
+                skipped += 1
+                continue
+        elif upgrade_plain:
             # Only plain sidecars are candidates; skip missing and already-synced.
             if not _has_sidecar(path) or _is_synced(path):
                 skipped += 1
@@ -1149,12 +1164,19 @@ async def fetch_missing_lyrics(ctx: dict[str, object], upgrade_plain: bool = Fal
                 duration_seconds=track.duration_seconds,
                 # Bypass the cache when upgrading — it stores only best() text and
                 # would keep handing back the old plain version.
-                cache_dir=None if upgrade_plain else _s.cache_dir,
+                cache_dir=None if upgrade_plain or add_word_timing else _s.cache_dir,
             )
         except Exception as exc:
             logger.debug("fetch_missing_lyrics: %s failed: %s", track.title, exc)
             lyrics = None
-        if upgrade_plain:
+        if add_word_timing:
+            words = lyrics.synced if lyrics is not None else None
+            better = _fit_word_timing(current, words) if words and _has_word_marks(words) else None
+            if better and await asyncio.to_thread(_write_lrc, path, better):
+                fetched += 1
+            else:
+                missed += 1
+        elif upgrade_plain:
             # Only rewrite when we actually got a synced upgrade.
             if lyrics is not None and lyrics.synced:
                 if await asyncio.to_thread(_write_lrc, path, lyrics.synced):
@@ -1166,10 +1188,16 @@ async def fetch_missing_lyrics(ctx: dict[str, object], upgrade_plain: bool = Fal
                 fetched += 1
         else:
             missed += 1
-        # Be polite to LRCLIB — a steady trickle, not a burst.
-        await asyncio.sleep(0.3)
+        # Be polite to LRCLIB — a steady trickle, not a burst. It answers 429 to
+        # several requests a second.
+        await asyncio.sleep(1.0)
 
-    if upgrade_plain:
+    if add_word_timing:
+        logger.info(
+            "fetch_missing_lyrics(words): upgraded=%d skipped=%d no-words=%d",
+            fetched, skipped, missed,
+        )
+    elif upgrade_plain:
         logger.info(
             "fetch_missing_lyrics(upgrade): upgraded=%d skipped=%d no-synced=%d",
             fetched, skipped, missed,

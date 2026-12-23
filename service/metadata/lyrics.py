@@ -6,6 +6,10 @@ audio file (same basename), which Navidrome reads natively and serves over the
 Subsonic / OpenSubsonic ``getLyricsBySongId`` API — so every client benefits,
 not just one.
 
+Where LRCLIB knows when each word is sung, the sidecar is Enhanced LRC: the same
+line timestamps with ``<mm:ss.xxx>`` marks between the words. Navidrome turns the
+marks into word timing for clients that ask for it.
+
 Sidecars sit alongside the audio like ``cover.jpg``; audio file tags are never
 modified by this module.
 """
@@ -14,9 +18,12 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
+from statistics import median
 
 import httpx
+import yaml
 
 from service.metadata.backoff import TransientError, get_with_backoff
 
@@ -31,7 +38,7 @@ _USER_AGENT = "audioreap (https://github.com/Gjessing1/audioreap)"
 
 @dataclass
 class LyricsResult:
-    synced: str | None       # LRC with [mm:ss.xx] timestamps
+    synced: str | None       # LRC with [mm:ss.xx] timestamps, and word marks if known
     plain: str | None        # plain text fallback
     instrumental: bool = False
 
@@ -78,6 +85,52 @@ def sidecar_is_synced(audio_path: Path) -> bool:
         return False
 
 
+# A word mark inside an Enhanced LRC line, like ``<01:23.45>``.
+_WORD_MARK_RE = re.compile(r"<\d{1,3}:\d{2}(?:\.\d{1,3})?>")
+
+
+def has_word_marks(text: str) -> bool:
+    """True if the lyrics say when each word is sung, not only each line."""
+    return _WORD_MARK_RE.search(text) is not None
+
+
+def _mark(value: str) -> str:
+    ms = int(value)
+    return f"{ms // 60000:02d}:{ms % 60000 // 1000:02d}.{ms % 1000:03d}"
+
+
+def lyricsfile_to_lrc(raw: str) -> str | None:
+    """Turn LRCLIB's word-timed ``lyricsfile`` (YAML) into Enhanced LRC.
+
+    Returns None when it has no word timing or isn't the format we know, so the
+    caller falls back to the ordinary line-timed text.
+    """
+    try:
+        # BaseLoader keeps every value as text. The safe loader reads an unquoted
+        # word like "on", "off" or "no" as a boolean, and LRCLIB doesn't quote them.
+        data = yaml.load(raw, Loader=yaml.BaseLoader)
+        if not isinstance(data, dict) or data.get("version") != "1.0":
+            return None
+        out: list[str] = []
+        for line in sorted(data.get("lines") or [], key=lambda item: int(item["start_ms"])):
+            text = f"[{_mark(line['start_ms'])}]"
+            words = line.get("words") or []
+            if not words:
+                out.append(text + " ".join(line["text"].split()))
+                continue
+            for word in words:
+                text += f"<{_mark(word['start_ms'])}>" + re.sub(r"\s+", " ", word["text"])
+            end = words[-1].get("end_ms") or line.get("end_ms")
+            if end is not None:
+                text = text.rstrip() + f"<{_mark(end)}>"
+            out.append(text)
+    except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError) as exc:
+        logger.debug("LRCLIB lyricsfile not understood: %r", exc)
+        return None
+    lrc = "\n".join(out)
+    return lrc if has_word_marks(lrc) else None
+
+
 async def _get_json(client: httpx.AsyncClient, url: str, params: dict) -> object | None:
     """GET with backoff (shared helper) — parsed JSON on 200, None on 4xx.
 
@@ -94,7 +147,8 @@ def _parse(payload: dict) -> LyricsResult | None:
         return None
     if payload.get("instrumental"):
         return LyricsResult(synced=None, plain=None, instrumental=True)
-    synced = (payload.get("syncedLyrics") or "").strip() or None
+    synced = lyricsfile_to_lrc(payload.get("lyricsfile") or "")
+    synced = synced or (payload.get("syncedLyrics") or "").strip() or None
     plain = (payload.get("plainLyrics") or "").strip() or None
     if not synced and not plain:
         return None
@@ -186,9 +240,10 @@ async def fetch_lyrics(
     return result
 
 
-# Any [mm:ss] / [mm:ss.xx] / [mm:ss.xxx] timestamp, incl. mid-line (enhanced LRC).
+# Any [mm:ss] / [mm:ss.xx] / [mm:ss.xxx] timestamp, and the <…> word marks of
+# Enhanced LRC, which have to move together with their line.
 # The \d after '[' keeps metadata tags like [ar:...] / [offset:...] untouched.
-_SHIFT_TS_RE = re.compile(r"\[(\d{1,3}):(\d{2}(?:\.\d{1,3})?)\]")
+_SHIFT_TS_RE = re.compile(r"([\[<])(\d{1,3}):(\d{2}(?:\.\d{1,3})?)([\]>])")
 
 
 def shift_lrc(text: str, offset_seconds: float) -> str:
@@ -199,16 +254,54 @@ def shift_lrc(text: str, offset_seconds: float) -> str:
     a negative time. Metadata tags ([ar:], [ti:], [offset:], …) are untouched.
     """
     def _repl(m: re.Match[str]) -> str:
-        sec_str = m.group(2)
+        opening, minutes, sec_str, closing = m.groups()
         digits = len(sec_str.split(".")[1]) if "." in sec_str else 0
-        total = max(0.0, int(m.group(1)) * 60 + float(sec_str) + offset_seconds)
+        total = max(0.0, int(minutes) * 60 + float(sec_str) + offset_seconds)
         total = round(total, digits)
         mm, ss = int(total // 60), total - int(total // 60) * 60
         if digits:
-            return f"[{mm:02d}:{ss:0{3 + digits}.{digits}f}]"
-        return f"[{mm:02d}:{int(ss):02d}]"
+            return f"{opening}{mm:02d}:{ss:0{3 + digits}.{digits}f}{closing}"
+        return f"{opening}{mm:02d}:{int(ss):02d}{closing}"
 
     return _SHIFT_TS_RE.sub(_repl, text)
+
+
+_LINE_TS_RE = re.compile(r"\[(\d{1,3}):(\d{2}(?:\.\d{1,3})?)\]")
+
+
+def _timed_lines(text: str) -> list[tuple[float, str]]:
+    """Every sung line as (seconds, its letters and digits), in time order."""
+    lines: list[tuple[float, str]] = []
+    for raw in text.splitlines():
+        words = _WORD_MARK_RE.sub("", _LINE_TS_RE.sub("", raw))
+        words = "".join(char for char in words.casefold() if char.isalnum())
+        if words:
+            for minutes, seconds in _LINE_TS_RE.findall(raw):
+                lines.append((int(minutes) * 60 + float(seconds), words))
+    return sorted(lines)
+
+
+def fit_word_timing(current: str, words: str) -> str | None:
+    """Word-timed lyrics to replace ``current`` with, or None to leave it alone.
+
+    The sidecar may have been corrected by hand or moved with *Adjust sync*, and
+    LRCLIB may have answered with another recording. So the text has to match, and
+    the new times are moved by the same amount as the old ones were.
+    """
+    old, new = _timed_lines(current), _timed_lines(words)
+    matcher = SequenceMatcher(None, [t for _, t in old], [t for _, t in new], autojunk=False)
+    shifts = [
+        old[block.a + i][0] - new[block.b + i][0]
+        for block in matcher.get_matching_blocks()
+        for i in range(block.size)
+    ]
+    if not old or len(shifts) < 0.8 * max(len(old), len(new)):
+        return None
+    shift = median(shifts)
+    if sum(abs(s - shift) <= 0.5 for s in shifts) < 0.8 * len(shifts):
+        return None
+    # Two people timing the same song differ by this much; it isn't a correction.
+    return words if abs(shift) < 0.2 else shift_lrc(words, shift)
 
 
 def write_lrc_sidecar(audio_path: Path, text: str) -> bool:

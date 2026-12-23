@@ -641,6 +641,17 @@ async def upgrade_plain_lyrics(request: Request) -> HTMLResponse:
     return HTMLResponse('<span class="badge-ok">Synced-lyrics upgrade queued — re-checks plain tracks in the background</span>')
 
 
+@router.post("/library/health/add-word-timing", response_class=HTMLResponse)
+async def add_word_timing(request: Request) -> HTMLResponse:
+    """Enqueue a job that adds word timing to synced .lrc sidecars where LRCLIB has it."""
+    try:
+        async with arq_pool() as redis:
+            await redis.enqueue_job("fetch_missing_lyrics", add_word_timing=True)
+    except Exception as exc:
+        return _error_badge(f"Queue unavailable: {exc}")
+    return HTMLResponse('<span class="badge-ok">Word timing queued — re-checks synced tracks in the background</span>')
+
+
 @router.post("/library/health/reset-lyrics-misses", response_class=HTMLResponse)
 async def reset_lyrics_misses(request: Request) -> HTMLResponse:
     """Delete cached LRCLIB miss markers so previously-missed tracks are retried.

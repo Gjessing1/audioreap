@@ -24,6 +24,7 @@ dependencies = [
     "greenlet>=3.0",
     "aiofiles>=24.1",
     "pyacoustid>=1.3",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

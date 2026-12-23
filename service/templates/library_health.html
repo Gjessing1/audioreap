@@ -155,6 +155,16 @@
     <span id="lyrics-upgrade-spinner" class="htmx-indicator"><span class="spinner"></span></span>
   </button>
   <button class="btn btn-ghost btn-sm" style="margin-left:4px"
+          hx-post="/library/health/add-word-timing"
+          hx-target="#lyrics-result"
+          hx-swap="innerHTML"
+          data-feedback-success="Word timing queued."
+          hx-indicator="#lyrics-words-spinner"
+          hx-confirm="Re-check every synced track and add word-by-word timing where LRCLIB has it for the same text?">
+    Add word timing
+    <span id="lyrics-words-spinner" class="htmx-indicator"><span class="spinner"></span></span>
+  </button>
+  <button class="btn btn-ghost btn-sm" style="margin-left:4px"
           hx-post="/library/health/reset-lyrics-misses"
           hx-target="#lyrics-result"
           hx-swap="innerHTML"
@@ -171,6 +181,8 @@
   file tags. Navidrome serves these to any Subsonic client (Symfonium, etc.). Runs in the background.
   <br><strong>Upgrade to synced</strong> re-checks tracks that only have plain text and replaces them with
   a timestamped (karaoke-scrolling) version when LRCLIB now has one — leaves already-synced tracks alone.
+  <br><strong>Add word timing</strong> re-checks synced tracks and adds the time of each word where LRCLIB
+  has it, for players that highlight word by word. Keeps timing you adjusted and text you changed.
   <br><strong>Reset misses</strong> clears cached “no lyrics” results so tracks that previously came up
   empty are looked up again on the next Fetch all.
 </p>
