@@ -8,7 +8,7 @@ Two MusicBrainz signals, cross-referenced against what is NOT yet owned:
    genres (via search_artists_by_tag). Weaker, broader signal: weight scales
    with MB's own relevance score.
 
-All underlying MB calls go through the 24 h disk cache, so recomputation after
+All underlying MB calls go through the 60-day disk cache, so recomputation after
 the first build is cheap. The caller (webui route) samples owned artists and
 top genres from the DB and runs this sync function in a thread.
 """

@@ -804,9 +804,9 @@ async def _await_rate_slot(
 
 _GC_TERMINAL_STATES = frozenset({"done", "failed", "rejected", "cancelled"})
 _GC_MAX_AGE_DAYS = 7
-# MB cache files untouched this long are pruned — far past the 24h cache TTL, so
-# only entries for albums/searches not seen in weeks are removed.
-_MB_CACHE_MAX_AGE_DAYS = 14
+# MB cache files untouched this long are pruned. Must stay past the 60-day cache TTL,
+# with room to spare: the JSON API still answers from an expired entry while it refreshes.
+_MB_CACHE_MAX_AGE_DAYS = 90
 
 
 async def gc_staging(ctx: dict[str, object]) -> None:
@@ -847,8 +847,8 @@ async def gc_staging(ctx: dict[str, object]) -> None:
 
     logger.info("gc_staging: cleared %d staging paths (%d files trashed)", cleared, trashed)
 
-    # Prune stale MusicBrainz cache files. The cache TTL is 24h, so any file not
-    # rewritten in well over that window belongs to something we haven't looked at
+    # Prune stale MusicBrainz cache files. The cache TTL is 60 days, so any file
+    # not rewritten in well over that window belongs to something we haven't looked at
     # in a long time (an album we no longer own, a one-off search, …). Files for
     # albums you actually open get re-fetched and their mtime refreshed, so they
     # survive — the cache stays scoped to the live library. ("cleanup others")

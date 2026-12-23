@@ -75,7 +75,7 @@ An artist in a list: `{id, name, in_library, image_url, …}`. An album on an ar
   offer the rest.
 
 Discographies, relations and track lists are cached on the server and answered at once whatever
-their age. Anything older than a week is refreshed behind the answer. Covers and pictures are kept.
+their age. Anything older than 60 days is refreshed behind the answer. Covers and pictures are kept.
 
 ## Downloads
 

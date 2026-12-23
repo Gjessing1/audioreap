@@ -14,11 +14,11 @@ from collections.abc import Callable
 from typing import cast
 
 from service.config import settings
-from service.metadata.musicbrainz import ANY_AGE
+from service.metadata.musicbrainz import _CACHE_TTL, ANY_AGE
 
 logger = logging.getLogger(__name__)
 
-REFRESH_AFTER = 7 * 86400.0  # discographies change slowly
+REFRESH_AFTER = float(_CACHE_TTL)  # as long as the web UI and the pipeline keep one
 
 # How long a caller waits for something never looked up before. A prolific artist takes
 # many requests at one a second, which can outlast a proxy's patience.

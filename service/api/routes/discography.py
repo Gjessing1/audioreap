@@ -183,7 +183,7 @@ async def discography_for_you(
     Seeds = the most-owned artists with MB IDs plus the library's top genres;
     ranking happens in metadata/suggest.py. Loaded lazily when the Discover tab
     is first shown — a cold cache costs ~1 MB request/second, so the rail can
-    take a few seconds on first build, then it's disk-cached for 24 h.
+    take a few seconds on first build, then it's disk-cached for 60 days.
     """
     suggestions = await asyncio.to_thread(await for_you_builder(session))
     if not suggestions:

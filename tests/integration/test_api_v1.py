@@ -281,8 +281,8 @@ async def test_an_old_answer_is_served_at_once_and_refreshed_behind(tmp_path, mo
                         lambda **k: {"release-group-list": [], "release-group-count": 0})
     key = f"artist_rg_v2:{ARTIST}"
     musicbrainz._save_cache(tmp_path, key, {"artist_name": "Old", "release_groups": []})
-    month_ago = datetime.now().timestamp() - 30 * 86400
-    os.utime(musicbrainz._cache_path(tmp_path, key), (month_ago, month_ago))
+    long_ago = datetime.now().timestamp() - 61 * 86400
+    os.utime(musicbrainz._cache_path(tmp_path, key), (long_ago, long_ago))
 
     lookup = musicbrainz.get_artist_release_groups
     assert (await revalidate.cached_lookup(lookup, ARTIST))[0] == "Old"

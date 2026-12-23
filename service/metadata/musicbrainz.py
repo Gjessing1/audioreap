@@ -2,7 +2,8 @@
 
 Rate limiting is handled by musicbrainzngs internally (1 req/sec by default); retrying
 is not, see ``_mb_call``.
-Disk cache TTL is 24 h. Pass cache_dir=None to bypass cache (tests only).
+Disk cache TTL is 60 days; a search that found nothing is always asked again. Pass
+cache_dir=None to bypass cache (tests only).
 The browse lookups also take ``max_age``: the JSON API serves a cached answer of any
 age (ANY_AGE) and refreshes it in the background — see ``metadata/revalidate.py``.
 """
@@ -46,7 +47,10 @@ musicbrainzngs.musicbrainz._safe_read = functools.partial(
 # one second, so this many attempts is seconds then and a minute when it is really down.
 _MB_RETRIES = 6
 
-_CACHE_TTL = 86400  # 24 hours
+_CACHE_TTL = 60 * 86400  # what MusicBrainz knows about released music rarely changes
+# How long a discography fetched halfway can be resumed: its offsets are wrong once
+# MusicBrainz adds a release.
+_PROGRESS_TTL = 86400
 ANY_AGE = float("inf")  # max_age that accepts a cached answer however old it is
 
 
@@ -248,9 +252,20 @@ def _load_cache(
     if time.time() - path.stat().st_mtime > max_age:
         return None
     try:
-        return json.loads(path.read_text())  # type: ignore[return-value]
+        data = json.loads(path.read_text())
     except Exception:
         return None
+    if _found_nothing(data):
+        return None  # never in the way of trying again
+    return data  # type: ignore[no-any-return]
+
+
+def _found_nothing(data: dict[str, object]) -> bool:
+    """True for the answer to a search that had no results."""
+    return any(
+        key in data and not data[key]
+        for key in ("recording-list", "artist-list", "release-group-list")
+    )
 
 
 def _save_cache(cache_dir: Path, key: str, data: dict[str, object]) -> None:
@@ -599,7 +614,7 @@ def get_recording_candidates(
         )
         raw = {"recording-list": records}
         # Only cache complete pools — a pool missing candidates because a staged
-        # query failed transiently must not become a 24h false negative.
+        # query failed transiently must not become a lasting false negative.
         if cache_dir is not None and complete:
             _save_cache(cache_dir, key, raw)
     else:
@@ -882,7 +897,9 @@ def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str
     An artist with more than one page gets the official albums and EPs next, so there is
     something worth showing early (``get_early_release_groups``).
     """
-    progress = _load_cache(cache_dir, _progress_key(artist_mbid)) if cache_dir else None
+    progress = (
+        _load_cache(cache_dir, _progress_key(artist_mbid), _PROGRESS_TTL) if cache_dir else None
+    )
     if progress is None:
         try:
             result = _mb_call("MB artist fetch", lambda: musicbrainzngs.get_artist_by_id(artist_mbid))
@@ -955,7 +972,7 @@ def get_early_release_groups(
     artist_mbid: str, cache_dir: Path
 ) -> tuple[str, list[MBReleaseGroup]] | None:
     """What a running lookup has found, once every official album and EP is in it."""
-    progress = _load_cache(cache_dir, _progress_key(artist_mbid))
+    progress = _load_cache(cache_dir, _progress_key(artist_mbid), _PROGRESS_TTL)
     if progress is None or not progress["albums"]["done"]:
         return None
     return progress["artist_name"], _parse_release_groups(list(progress["found"].values()))
