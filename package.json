@@ -1,6 +1,6 @@
 {
   "name": "audioreap-android",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Capacitor shell for the audioreap web UI. The APK is a thin native host; the app itself is served by the audioreap FastAPI service.",
   "scripts": {

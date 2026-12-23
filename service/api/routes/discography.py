@@ -5,15 +5,15 @@ import asyncio
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
 
-from service.acquisition.queue import arq_pool, enqueue_acquire_track, enqueue_album_from_mb
+from service.acquisition.queue import arq_pool, enqueue_album_from_mb, queue_candidate
 from service.api.shared import (
     _acquire_ctx,
     _acquisition_batch_receipt,
@@ -25,6 +25,13 @@ from service.config import settings
 from service.core.models import TrackCandidate
 from service.db.schema import AcquisitionJobRow, Album, Artist, Track
 from service.db.session import get_session
+from service.library.ownership import (
+    find_local_artist,
+    match_releases,
+    owned_albums,
+    owned_track_keys,
+)
+from service.metadata.suggest import Suggestion
 from service.providers.ytdlp import yt_search_best as _yt_search_best_shared
 
 logger = logging.getLogger(__name__)
@@ -89,12 +96,14 @@ async def discography_album_search(request: Request, album: str = "", artist: st
     )
 
 
-async def _owned_artist_names(session: AsyncSession) -> set[str]:
+async def owned_artist_names(
+    session: AsyncSession, include: Callable[[str], bool] = lambda name: True
+) -> set[str]:
     """Normalized names of every artist in the local library (owned-marker set)."""
     from service.core.normalize import normalize as _norm
 
     names = (await session.execute(select(Artist.name))).scalars().all()
-    return {_norm(n) for n in names if n}
+    return {_norm(n) for n in names if n and include(n)}
 
 
 @router.get("/genre-search", response_class=HTMLResponse)
@@ -117,7 +126,7 @@ async def discography_genre_search(
     artists = await asyncio.to_thread(
         search_artists_by_tag, q.strip().lower(), 20, settings.cache_dir
     )
-    owned = await _owned_artist_names(session)
+    owned = await owned_artist_names(session)
     return templates.TemplateResponse(
         request, "partials/genre_artist_results.html",
         {
@@ -126,6 +135,42 @@ async def discography_genre_search(
             "owned_names": {a.artist_id for a in artists if _norm(a.name) in owned},
         },
     )
+
+
+async def for_you_builder(
+    session: AsyncSession, include: Callable[[str], bool] = lambda name: True
+) -> Callable[[], list[Suggestion]]:
+    """The blocking lookup of un-owned artists connected to the library, ready to run in
+    a thread. ``include`` filters the artists the suggestions may be based on.
+
+    Seeds = the most-owned artists with MB IDs plus the library's top genres; ranking
+    happens in metadata/suggest.py.
+    """
+    from service.metadata.suggest import MAX_SEED_ARTISTS, MAX_SEED_GENRES, build_for_you
+
+    seed_rows = (await session.execute(
+        select(Artist.musicbrainz_artist_id, Artist.name)
+        .join(Track, Track.artist_id == Artist.id)
+        .where(Artist.musicbrainz_artist_id.is_not(None))
+        .group_by(Artist.id)
+        .order_by(func.count(Track.id).desc())
+        .limit(MAX_SEED_ARTISTS)
+    )).all()
+    seeds = [(mbid, name) for mbid, name in seed_rows if mbid and include(name)]
+
+    genres = (await session.execute(
+        select(Track.genre)
+        .where(Track.genre.is_not(None), Track.genre != "")
+        .group_by(Track.genre)
+        .order_by(func.count(Track.id).desc())
+        .limit(MAX_SEED_GENRES)
+    )).scalars().all()
+
+    if not seeds and not genres:
+        return list  # empty/unlinked library
+
+    owned = await owned_artist_names(session)
+    return lambda: build_for_you(seeds, list(genres), owned, settings.cache_dir)
 
 
 @router.get("/for-you", response_class=HTMLResponse)
@@ -140,33 +185,9 @@ async def discography_for_you(
     is first shown — a cold cache costs ~1 MB request/second, so the rail can
     take a few seconds on first build, then it's disk-cached for 24 h.
     """
-    from service.metadata.suggest import MAX_SEED_ARTISTS, MAX_SEED_GENRES, build_for_you
-
-    seed_rows = (await session.execute(
-        select(Artist.musicbrainz_artist_id, Artist.name)
-        .join(Track, Track.artist_id == Artist.id)
-        .where(Artist.musicbrainz_artist_id.is_not(None))
-        .group_by(Artist.id)
-        .order_by(func.count(Track.id).desc())
-        .limit(MAX_SEED_ARTISTS)
-    )).all()
-    seeds = [(mbid, name) for mbid, name in seed_rows if mbid]
-
-    genres = (await session.execute(
-        select(Track.genre)
-        .where(Track.genre.is_not(None), Track.genre != "")
-        .group_by(Track.genre)
-        .order_by(func.count(Track.id).desc())
-        .limit(MAX_SEED_GENRES)
-    )).scalars().all()
-
-    if not seeds and not genres:
-        return HTMLResponse("")  # empty/unlinked library — the rail simply doesn't exist
-
-    owned = await _owned_artist_names(session)
-    suggestions = await asyncio.to_thread(
-        build_for_you, seeds, list(genres), owned, settings.cache_dir
-    )
+    suggestions = await asyncio.to_thread(await for_you_builder(session))
+    if not suggestions:
+        return HTMLResponse("")  # the rail simply doesn't exist
     return templates.TemplateResponse(
         request, "partials/for_you_rail.html", {"suggestions": suggestions}
     )
@@ -207,41 +228,9 @@ async def discography_tracklist(
     if artist_mbid == "album":
         artist = rel.artist or artist
 
-    # Check which tracks are already in local library by MB recording ID
-    from service.library.cohesion import get_owned_recording_ids
-    owned_recording_ids = await get_owned_recording_ids(
-        session, [t.recording_id for t in tracks if t.recording_id]
+    owned_recording_ids, owned_titles = await owned_track_keys(
+        session, release_group_id, rel, artist
     )
-
-    # Title fallback: find local tracks for this album so unmatched recordings
-    # can still be matched by title similarity (different pressings share titles
-    # but may have different MB recording IDs)
-    owned_titles: set[str] = set()
-    local_album_tracks = (await session.execute(
-        select(Track).join(Track.album).where(Album.mb_release_group_id == release_group_id)
-    )).scalars().all()
-    if not local_album_tracks and album_title and artist.strip():
-        # Fall back: find artist + album by name similarity
-        from service.core.normalize import normalize as _norm
-        from service.search.matcher import title_similarity as _tsim
-        local_artists = (await session.execute(
-            select(Artist).where(Artist.name.ilike(f"%{artist.split()[0]}%"))
-        )).scalars().all()
-        best_album: Album | None = None
-        best_score = 0.0
-        for la in local_artists:
-            if _tsim(la.name, artist) < 0.80:
-                continue
-            albums = (await session.execute(
-                select(Album).options(joinedload(Album.tracks)).where(Album.artist_id == la.id)
-            )).unique().scalars().all()
-            for alb in albums:
-                s = _tsim(_norm(alb.title), _norm(album_title))
-                if s > best_score:
-                    best_score, best_album = s, alb
-        if best_album and best_score >= 0.75:
-            local_album_tracks = list(best_album.tracks)
-    owned_titles = {t.title.lower().strip() for t in local_album_tracks}
 
     return templates.TemplateResponse(
         request, "partials/release_tracklist.html",
@@ -394,6 +383,52 @@ async def discography_source_preview(
     )
 
 
+async def queue_release_track(
+    session: AsyncSession,
+    release_group_id: str,
+    *,
+    title: str,
+    artist: str,
+    albumartist: str = "",
+    album: str = "",
+    track_number: str = "",
+    disc_number: str = "",
+    duration_seconds: int | None = None,
+    recording_id: str = "",
+) -> tuple[str, TrackCandidate, str, bool]:
+    """Pick a source for one track of a release and queue it.
+
+    Returns (job_id, candidate, state, created). Raises 503 when the queue is down.
+    """
+    # Pre-search YouTube Music for the best-matching studio result, filtering
+    # out live concerts, tributes, and covers.
+    provider_ref, yt_score = await asyncio.to_thread(
+        _yt_search_best,
+        artist or "Unknown",
+        title or "Unknown",
+        duration_seconds,
+    )
+
+    candidate = _single_track_candidate(
+        release_group_id, provider_ref,
+        title=title, artist=artist, albumartist=albumartist, album=album,
+        track_number=track_number, disc_number=disc_number,
+        duration_seconds=duration_seconds, recording_id=recording_id,
+    )
+    query = f"{artist} – {title}"
+
+    # No candidate scored above the confidence floor — park it for review.
+    if yt_score < 0.35:
+        job_id, created = await _create_ghost_review_job(
+            session, candidate, provider_ref, yt_score, query=query
+        )
+        return job_id, candidate, "needs_review", created
+
+    job_id, created = await queue_candidate(session, candidate, query=query)
+    row = await session.get(AcquisitionJobRow, job_id)
+    return job_id, candidate, row.state if row else "queued", created
+
+
 @router.post("/{artist_mbid}/{release_group_id}/acquire-track", response_class=HTMLResponse)
 async def discography_acquire_single_track(
     request: Request,
@@ -410,86 +445,33 @@ async def discography_acquire_single_track(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Queue acquisition of a single track from the discography tracklist."""
-    from service.acquisition.jobs import create_or_get_active_job, mark_enqueue_failed
-
-    dur_s = int(duration_seconds) if duration_seconds.isdigit() else None
-
-    # Pre-search YouTube Music for the best-matching studio result, filtering
-    # out live concerts, tributes, and covers.
-    provider_ref, yt_score = await asyncio.to_thread(
-        _yt_search_best,
-        artist or "Unknown",
-        title or "Unknown",
-        dur_s,
-    )
-
-    candidate = _single_track_candidate(
-        release_group_id, provider_ref,
+    job_id, candidate, state, created = await queue_release_track(
+        session, release_group_id,
         title=title, artist=artist, albumartist=albumartist, album=album,
         track_number=track_number, disc_number=disc_number,
-        duration_seconds=dur_s, recording_id=recording_id,
+        duration_seconds=int(duration_seconds) if duration_seconds.isdigit() else None,
+        recording_id=recording_id,
     )
-
-    # No candidate scored above the confidence floor — park it for review.
-    if yt_score < 0.35:
-        job_id, created = await _create_ghost_review_job(
-            session, candidate, provider_ref, yt_score, query=f"{artist} – {title}"
-        )
-        return _acquisition_receipt(
-            request,
-            job_id=job_id,
-            title=candidate.title,
-            artist=candidate.artist,
-            state="needs_review",
-            created=created,
-        )
-
-    job_id, created = await create_or_get_active_job(
-        session,
-        provider_name="ytdlp",
-        provider_ref=candidate.provider_ref,
-        candidate=candidate,
-        query=f"{artist} – {title}",
-    )
-    await session.commit()
-
-    if created:
-        try:
-            async with arq_pool() as redis:
-                await enqueue_acquire_track(
-                    redis, job_id,
-                    provider_name="ytdlp",
-                    provider_ref=candidate.provider_ref,
-                    candidate_json=candidate.model_dump_json(),
-                )
-        except Exception as exc:
-            await mark_enqueue_failed(session, job_id, exc)
-            raise HTTPException(503, f"Queue unavailable: {exc}") from exc
-
-    row = await session.get(AcquisitionJobRow, job_id)
     return _acquisition_receipt(
         request,
         job_id=job_id,
         title=candidate.title,
         artist=candidate.artist,
-        state=row.state if row else "queued",
+        state=state,
         created=created,
     )
 
 
-@router.post("/{artist_mbid}/{release_group_id}/acquire", response_class=HTMLResponse)
-async def discography_acquire_album(
-    request: Request,
-    artist_mbid: str,
+async def queue_release(
+    session: AsyncSession,
     release_group_id: str,
-    artist: str = Form(""),
-    album_title: str = Form(""),
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Queue a coordinated album acquisition via the acquire_album_from_mb job.
+    *,
+    artist: str,
+    album_title: str,
+) -> tuple[str, bool, bool]:
+    """Queue a coordinated download of a whole release: (album_job_id, created, failed).
 
-    All tracks get the album metadata locked into their candidate so they land
-    in the correct folder regardless of which MB release shows first in search.
+    ``failed`` means the queue was unreachable; the row is kept so it can be retried.
     """
     from service.acquisition.album_pipeline import create_or_get_active_album_job
     from service.core.models import AlbumCandidate
@@ -531,6 +513,27 @@ async def discography_acquire_album(
                 row.updated_at = datetime.now(UTC).replace(tzinfo=None)
                 await session.commit()
             failed = True
+
+    return album_job_id, created, failed
+
+
+@router.post("/{artist_mbid}/{release_group_id}/acquire", response_class=HTMLResponse)
+async def discography_acquire_album(
+    request: Request,
+    artist_mbid: str,
+    release_group_id: str,
+    artist: str = Form(""),
+    album_title: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """Queue a coordinated album acquisition via the acquire_album_from_mb job.
+
+    All tracks get the album metadata locked into their candidate so they land
+    in the correct folder regardless of which MB release shows first in search.
+    """
+    album_job_id, _created, failed = await queue_release(
+        session, release_group_id, artist=artist, album_title=album_title
+    )
 
     return _acquisition_batch_receipt(
         request,
@@ -618,9 +621,7 @@ async def _release_entries(
     release-group ID when the local Album row has one, falling back to title
     similarity — the same matching the artist page uses.
     """
-    from service.core.normalize import normalize as _normalize
     from service.metadata.musicbrainz import get_artist_release_groups
-    from service.search.matcher import title_similarity
 
     artist_name, release_groups = await asyncio.to_thread(
         get_artist_release_groups, artist_mbid, settings.cache_dir
@@ -630,60 +631,21 @@ async def _release_entries(
     # having nothing active is the same as having everything active.
     filtered = release_groups if not selected_types else [rg for rg in release_groups if rg.release_type in selected_types]
 
-    # Find artist in local DB by fuzzy name match; load albums with track counts
-    local_albums_list: list[Album] = []
-    all_local_artists = (
-        await session.execute(
-            select(Artist).where(Artist.name.ilike(f"%{artist_name.split()[0]}%"))
-        )
-    ).scalars().all()
-    for la in all_local_artists:
-        if title_similarity(la.name, artist_name) >= 0.85:
-            local_albums_list = (
-                await session.execute(
-                    select(Album)
-                    .options(joinedload(Album.tracks).joinedload(Track.file))
-                    .where(Album.artist_id == la.id)
-                )
-            ).unique().scalars().all()
-            break
-
-    # Build lookup maps: release_group_id / normalized_title → (track_count,
-    # cover track id). The cover id lets owned releases show local art instead
-    # of hitting Cover Art Archive.
-    rg_to_local: dict[str, tuple[int, str | None]] = {}
-    title_to_local: dict[str, tuple[int, str | None]] = {}
-    for la in local_albums_list:
-        tc = len(la.tracks)
-        cover_id = next((t.id for t in la.tracks if t.file), None)
-        if la.mb_release_group_id:
-            rg_to_local[la.mb_release_group_id] = (tc, cover_id)
-        title_to_local[_normalize(la.title)] = (tc, cover_id)
+    local_artist = await find_local_artist(session, artist_name, artist_mbid)
+    matches = match_releases(release_groups, await owned_albums(session, local_artist))
 
     release_entries = []
     for rg in filtered:
-        normalized_title = _normalize(rg.title)
-        # Prefer release-group ID match, fall back to title similarity
-        if rg.release_group_id in rg_to_local:
-            owned = True
-            owned_track_count, cover_track_id = rg_to_local[rg.release_group_id]
-        else:
-            best_match = max(
-                ((local, title_similarity(normalized_title, local_t))
-                 for local_t, local in title_to_local.items()),
-                key=lambda x: x[1],
-                default=((0, None), 0.0),
-            )
-            owned = best_match[1] >= 0.80
-            owned_track_count, cover_track_id = best_match[0] if owned else (0, None)
+        local = matches.get(rg.release_group_id)
         release_entries.append({
             "release_group_id": rg.release_group_id,
             "title": rg.title,
             "year": rg.year,
             "release_type": rg.release_type,
-            "owned": owned,
-            "owned_track_count": owned_track_count,
-            "cover_track_id": cover_track_id,
+            "owned": local is not None,
+            "owned_track_count": len(local.tracks) if local else 0,
+            # Owned releases show local art instead of hitting Cover Art Archive.
+            "cover_track_id": local.cover_track_id if local else None,
         })
 
     all_types = sorted({rg.release_type for rg in release_groups})

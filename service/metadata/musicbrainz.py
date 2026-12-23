@@ -2,6 +2,8 @@
 
 Rate limiting is handled by musicbrainzngs internally (1 req/sec by default).
 Disk cache TTL is 24 h. Pass cache_dir=None to bypass cache (tests only).
+The browse lookups also take ``max_age``: the JSON API serves a cached answer of any
+age (ANY_AGE) and refreshes it in the background — see ``metadata/revalidate.py``.
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import json
 import logging
 import re
 import socket
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +34,7 @@ musicbrainzngs.set_useragent("audioreap", "0.1", "https://github.com/Gjessing1/a
 socket.setdefaulttimeout(30)
 
 _CACHE_TTL = 86400  # 24 hours
+ANY_AGE = float("inf")  # max_age that accepts a cached answer however old it is
 
 
 def _mb_transient(exc: Exception) -> bool:
@@ -208,11 +212,13 @@ def _cache_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / "musicbrainz" / f"{key}.json"
 
 
-def _load_cache(cache_dir: Path, key: str) -> dict[str, object] | None:
+def _load_cache(
+    cache_dir: Path, key: str, max_age: float = _CACHE_TTL
+) -> dict[str, object] | None:
     path = _cache_path(cache_dir, key)
     if not path.exists():
         return None
-    if time.time() - path.stat().st_mtime > _CACHE_TTL:
+    if time.time() - path.stat().st_mtime > max_age:
         return None
     try:
         return json.loads(path.read_text())  # type: ignore[return-value]
@@ -223,7 +229,10 @@ def _load_cache(cache_dir: Path, key: str) -> dict[str, object] | None:
 def _save_cache(cache_dir: Path, key: str, data: dict[str, object]) -> None:
     path = _cache_path(cache_dir, key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data))
+    # Renamed into place: a background refresh may rewrite an entry being read.
+    tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
 
 
 def _extract_year(release: dict[str, object]) -> int | None:
@@ -814,6 +823,8 @@ def search_release_groups(
 def get_artist_release_groups(
     artist_mbid: str,
     cache_dir: Path | None = None,
+    *,
+    max_age: float = _CACHE_TTL,
 ) -> tuple[str, list[MBReleaseGroup]]:
     """Get artist name and all release groups from MusicBrainz.
 
@@ -824,7 +835,7 @@ def get_artist_release_groups(
 
     cached: dict[str, object] | None = None
     if cache_dir is not None:
-        cached = _load_cache(cache_dir, key)
+        cached = _load_cache(cache_dir, key, max_age)
 
     if cached is not None:
         artist_name = str(cached.get("artist_name") or "Unknown Artist")
@@ -914,6 +925,8 @@ _RELATED_ARTIST_TYPES: dict[str, str] = {
 def get_related_artists(
     artist_mbid: str,
     cache_dir: Path | None = None,
+    *,
+    max_age: float = _CACHE_TTL,
 ) -> list[MBRelatedArtist]:
     """Musically-related artists via MB artist-artist relationships.
 
@@ -922,7 +935,7 @@ def get_related_artists(
     Deduped by artist id, ordered by relation type relevance.
     """
     key = f"artist_rels:{artist_mbid}"
-    raw = _load_cache(cache_dir, key) if cache_dir else None
+    raw = _load_cache(cache_dir, key, max_age) if cache_dir else None
     if raw is None:
         try:
             result = _mb_call("MB artist relationships", lambda: musicbrainzngs.get_artist_by_id(
@@ -1138,6 +1151,8 @@ def is_various_artists_release(
 def get_release_group_tracks(
     release_group_id: str,
     cache_dir: Path | None = None,
+    *,
+    max_age: float = _CACHE_TTL,
 ) -> MBReleaseTracks:
     """Fetch the track list for the primary release of a release group.
 
@@ -1148,7 +1163,7 @@ def get_release_group_tracks(
     key_rg = f"rg_tracks:{release_group_id}"
     raw_rg: dict[str, object] | None = None
     if cache_dir is not None:
-        raw_rg = _load_cache(cache_dir, key_rg)
+        raw_rg = _load_cache(cache_dir, key_rg, max_age)
 
     if raw_rg is None:
         try:
@@ -1192,7 +1207,7 @@ def get_release_group_tracks(
     if not release_id:
         return MBReleaseTracks(album_title, None, rg_year, [])
 
-    return _fetch_release_tracks(release_id, album_title, rg_year, cache_dir)
+    return _fetch_release_tracks(release_id, album_title, rg_year, cache_dir, max_age)
 
 
 def _fetch_release_tracks(
@@ -1200,6 +1215,7 @@ def _fetch_release_tracks(
     album_title: str = "Unknown Album",
     rg_year: int | None = None,
     cache_dir: Path | None = None,
+    max_age: float = _CACHE_TTL,
 ) -> MBReleaseTracks:
     """Fetch the track list, per-track credits and compilation verdict for a release."""
     # v2: entries cached before per-track artist credits were fetched hold no
@@ -1207,7 +1223,7 @@ def _fetch_release_tracks(
     key_rel = f"release_tracks_v2:{release_id}"
     raw_rel: dict[str, object] | None = None
     if cache_dir is not None:
-        raw_rel = _load_cache(cache_dir, key_rel)
+        raw_rel = _load_cache(cache_dir, key_rel, max_age)
 
     if raw_rel is None:
         try:

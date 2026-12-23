@@ -791,6 +791,73 @@ async def job_status_partial(
     return resp
 
 
+async def retry_row(session: AsyncSession, row: AcquisitionJobRow) -> None:
+    """Send a job back to the worker with its existing source. 503 if Redis is down."""
+    if not row.candidate_json:
+        raise HTTPException(400, "No candidate data")
+    try:
+        async with arq_pool() as redis:
+            await enqueue_acquire_track(
+                redis, row.id,
+                provider_name=row.provider,
+                provider_ref=row.provider_ref,
+                candidate_json=row.candidate_json,
+                unique_retry=True,
+            )
+        row.state = "queued"
+        row.failure_class = None
+        row.error = None
+        # Stuck-job recovery judges by this; an old stamp would queue it a second time.
+        row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        await session.commit()
+    except Exception as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+async def cancel_row(session: AsyncSession, row: AcquisitionJobRow) -> None:
+    """Cancel a job that has not finished. The worker drops it at its next step."""
+    try:
+        async with arq_pool() as redis:
+            await redis.zrem("arq:queue", f"acquire:{row.id}")
+    except Exception as exc:
+        logger.debug("best-effort dequeue failed: %s", exc)
+
+    row.state = "cancelled"
+    row.error = "Cancelled by user"
+    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+    await session.commit()
+
+
+async def reject_row(session: AsyncSession, row: AcquisitionJobRow) -> tuple[bool, bool]:
+    """Move a staged download to Trash: (was an enrichment, can be restored)."""
+    restore_available = False
+    try:
+        is_enrichment, restore_available = _reject_row(row)
+        await session.commit()
+    except Exception as exc:
+        logger.error("Reject failed for %s: %s", row.id, exc)
+        if restore_available:
+            try:
+                _restore_rejected_row(row)
+            except Exception:
+                logger.error("Compensating restore failed for %s", row.id, exc_info=True)
+        await session.rollback()
+        raise HTTPException(500, f"Could not reject the staged file: {exc}") from exc
+    return is_enrichment, restore_available
+
+
+async def restore_row(session: AsyncSession, row: AcquisitionJobRow) -> None:
+    """Bring a rejected download back to review."""
+    try:
+        _restore_rejected_row(row)
+        await session.commit()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except Exception as exc:
+        logger.error("Restore failed for %s: %s", row.id, exc)
+        raise HTTPException(500, f"Could not restore the staged file: {exc}") from exc
+
+
 @router.post("/jobs/retry/{job_id}", response_class=HTMLResponse)
 async def retry_job(
     request: Request,
@@ -800,26 +867,7 @@ async def retry_job(
     row = await session.get(AcquisitionJobRow, job_id)
     if row is None:
         raise HTTPException(404)
-    if not row.candidate_json:
-        raise HTTPException(400, "No candidate data")
-
-    try:
-        async with arq_pool() as redis:
-            await enqueue_acquire_track(
-                redis, job_id,
-                provider_name=row.provider,
-                provider_ref=row.provider_ref,
-                candidate_json=row.candidate_json,
-                unique_retry=True,
-            )
-        row.state = "queued"
-        row.failure_class = None
-        row.error = None
-        await session.flush()
-        await session.commit()
-    except Exception as exc:
-        raise HTTPException(503, str(exc)) from exc
-
+    await retry_row(session, row)
     return templates.TemplateResponse(
         request, "partials/job_card.html", {"job": _job_to_model(row)}
     )
@@ -838,17 +886,7 @@ async def cancel_job(
         return templates.TemplateResponse(
             request, "partials/job_card.html", {"job": _job_to_model(row)}
         )
-    try:
-        async with arq_pool() as redis:
-            await redis.zrem("arq:queue", f"acquire:{job_id}")
-    except Exception as exc:
-        logger.debug("best-effort dequeue failed: %s", exc)
-
-    row.state = "cancelled"
-    row.error = "Cancelled by user"
-    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
-    await session.flush()
-    await session.commit()
+    await cancel_row(session, row)
 
     # The card was self-polling from the Active section; tell the page to
     # re-group so it drops into Completed instead of lingering up top.
@@ -1323,17 +1361,12 @@ async def _rollback_failed_approval(
         logger.debug("Rollback after failed approval of %s failed", job_id, exc_info=True)
 
 
-@router.post("/jobs/batch-approve", response_class=HTMLResponse)
-async def batch_approve(
-    request: Request,
-    view: str | None = Query(None),
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Approve multiple needs_review jobs at once using their stored metadata."""
-    from service.acquisition.pipeline import place_approved_track
+async def approve_rows(session: AsyncSession, job_ids: list[str]) -> list[dict[str, str]]:
+    """Approve jobs with their stored metadata; one outcome per job, in order.
 
-    form = await request.form()
-    job_ids: list[str] = list(form.getlist("job_id"))  # type: ignore[arg-type]
+    Failures are recorded on their own row and never stop the rest of the batch.
+    """
+    from service.acquisition.pipeline import place_approved_track
 
     done_count = 0
     outcomes: list[dict[str, str]] = []
@@ -1358,6 +1391,18 @@ async def batch_approve(
                         "label": label,
                         "status": "failed",
                         "message": "Approval is already in progress",
+                    })
+                    continue
+                if initial_row is not None and initial_row.state not in (
+                    "needs_review", "placing", "importing"
+                ):
+                    # Settled from another device since the list was drawn. Leave the
+                    # row alone: recording an error on a finished job would be wrong.
+                    outcomes.append({
+                        "id": jid,
+                        "label": label,
+                        "status": "failed",
+                        "message": "No longer waiting for review",
                     })
                     continue
                 try:
@@ -1416,6 +1461,21 @@ async def batch_approve(
     # Single Navidrome scan for the whole batch (per-track scans were suppressed).
     if done_count and not scanned:
         await _do_scans()
+
+    return outcomes
+
+
+@router.post("/jobs/batch-approve", response_class=HTMLResponse)
+async def batch_approve(
+    request: Request,
+    view: str | None = Query(None),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """Approve multiple needs_review jobs at once using their stored metadata."""
+    form = await request.form()
+    job_ids: list[str] = list(form.getlist("job_id"))  # type: ignore[arg-type]
+
+    outcomes = await approve_rows(session, job_ids)
 
     ctx = await _job_list_ctx(session, view)
     ctx["batch_result"] = {
@@ -1521,19 +1581,7 @@ async def reject_job(
         raise HTTPException(404)
 
     label = _job_label(row, job_id)
-    restore_available = False
-    try:
-        is_enrichment, restore_available = _reject_row(row)
-        await session.commit()
-    except Exception as exc:
-        logger.error("Reject failed for %s: %s", job_id, exc)
-        if restore_available:
-            try:
-                _restore_rejected_row(row)
-            except Exception:
-                logger.error("Compensating restore failed for %s", job_id, exc_info=True)
-        await session.rollback()
-        raise HTTPException(500, f"Could not reject the staged file: {exc}") from exc
+    is_enrichment, restore_available = await reject_row(session, row)
     return templates.TemplateResponse(
         request,
         "partials/job_rejected_feedback.html",
@@ -1555,14 +1603,7 @@ async def restore_rejected_job(
     row = await session.get(AcquisitionJobRow, job_id)
     if row is None:
         raise HTTPException(404)
-    try:
-        _restore_rejected_row(row)
-        await session.commit()
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
-    except Exception as exc:
-        logger.error("Restore failed for %s: %s", job_id, exc)
-        raise HTTPException(500, f"Could not restore the staged file: {exc}") from exc
+    await restore_row(session, row)
 
     meta = _row_resolved_meta(row)
     confidence, flag_reason = _classify_review_confidence(row, meta)

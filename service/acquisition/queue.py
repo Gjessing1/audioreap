@@ -11,7 +11,11 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from service.config import settings
+from service.core.models import TrackCandidate
 
 
 @asynccontextmanager
@@ -74,3 +78,36 @@ async def enqueue_album_from_mb(
         tmp_acquire_dir=str(settings.tmp_acquire_dir),
         _job_id=f"{job_key_prefix}:{album_job_id}",
     )
+
+
+async def queue_candidate(
+    session: AsyncSession, candidate: TrackCandidate, *, query: str
+) -> tuple[str, bool]:
+    """Create (or reuse) the job for one candidate and hand it to the worker.
+
+    Returns (job_id, created). Raises 503 when Redis is unreachable; the row is then
+    left failed and retryable rather than claiming to be queued.
+    """
+    from service.acquisition.jobs import create_or_get_active_job, mark_enqueue_failed
+
+    job_id, created = await create_or_get_active_job(
+        session,
+        provider_name=candidate.provider,
+        provider_ref=candidate.provider_ref,
+        candidate=candidate,
+        query=query,
+    )
+    await session.commit()
+    if created:
+        try:
+            async with arq_pool() as redis:
+                await enqueue_acquire_track(
+                    redis, job_id,
+                    provider_name=candidate.provider,
+                    provider_ref=candidate.provider_ref,
+                    candidate_json=candidate.model_dump_json(),
+                )
+        except Exception as exc:
+            await mark_enqueue_failed(session, job_id, exc)
+            raise HTTPException(503, f"Queue unavailable: {exc}") from exc
+    return job_id, created

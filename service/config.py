@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     ui_username: str = ""
     ui_password: str = ""
 
+    # JSON API for other apps (/api/v1, docs/API.md). Callers sign in with their own
+    # Navidrome account, which this server checks against Navidrome. Comma-separated
+    # usernames that may use it; empty = only `navidrome_user`, so service accounts
+    # that exist in Navidrome for other reasons never gain access by accident.
+    api_users: str = ""
+
     # Spotify (optional — enables Spotify playlist resolution)
     spotify_client_id: str = ""
     spotify_client_secret: str = ""

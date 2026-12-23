@@ -5,13 +5,13 @@ import logging
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from service.acquisition.queue import arq_pool, enqueue_acquire_track
+from service.acquisition.queue import queue_candidate
 from service.api.shared import _acquire_ctx, _acquisition_receipt, templates
 from service.config import settings
 from service.core.models import TrackCandidate, TrackQuality, TrackRef
@@ -362,8 +362,6 @@ async def acquire_from_url(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Queue an acquisition from a manually entered URL."""
-    from service.acquisition.jobs import create_or_get_active_job, mark_enqueue_failed
-
     url = url.strip()
     candidate = TrackCandidate(
         provider="ytdlp",
@@ -371,28 +369,7 @@ async def acquire_from_url(
         title=url,
         artist="Unknown",
     )
-    job_id, created = await create_or_get_active_job(
-        session,
-        provider_name="ytdlp",
-        provider_ref=url,
-        candidate=candidate,
-        query=url,
-    )
-    await session.commit()
-
-    if created:
-        try:
-            async with arq_pool() as redis:
-                await enqueue_acquire_track(
-                    redis, job_id,
-                    provider_name="ytdlp",
-                    provider_ref=url,
-                    candidate_json=candidate.model_dump_json(),
-                )
-        except Exception as exc:
-            await mark_enqueue_failed(session, job_id, exc)
-            raise HTTPException(503, f"Queue unavailable: {exc}") from exc
-
+    job_id, created = await queue_candidate(session, candidate, query=url)
     row = await session.get(AcquisitionJobRow, job_id)
     return _acquisition_receipt(
         request,

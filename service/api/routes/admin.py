@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from service import __version__
 from service.config import settings
 from service.db.schema import AcquisitionJobRow
 from service.db.session import get_session
@@ -88,7 +89,7 @@ async def health_page(
                 "disk_free_gb": disk_free_gb,
                 "active_jobs": active_jobs,
                 "music_dir": str(settings.music_dir),
-                "version": "0.1.0",
+                "version": __version__,
             },
         },
     )

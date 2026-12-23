@@ -45,6 +45,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from service import __version__
 from service.config import settings
 from service.core.models import (
     AcquisitionJob,
@@ -82,7 +83,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
 
-app = FastAPI(title="audioreap", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="audioreap", version=__version__, lifespan=lifespan)
 
 
 # ── Basic auth middleware (optional) ──────────────────────────────────────
@@ -136,7 +137,10 @@ async def basic_auth_middleware(request: Request, call_next: object) -> Response
             # follow an SSO redirect. It presents a per-device bearer token instead,
             # which the route checks itself — unconditionally, so this exemption
             # widens nothing (service/api/routes/push.py).
-            or path == "/api/push/pending"):
+            or path == "/api/push/pending"
+            # The JSON API checks a Navidrome sign-in on every route itself, for the
+            # same reason and under the same rule (service/api/v1/auth.py).
+            or path.startswith("/api/v1/")):
         return await call_next_fn(request)
 
     auth = request.headers.get("authorization", "")
@@ -169,6 +173,11 @@ from service.api.webui import router as webui_router  # noqa: E402
 
 app.include_router(webui_router)
 
+# ── JSON API for other apps ───────────────────────────────────────────────
+from service.api.v1 import API_PREFIX, api_app  # noqa: E402
+
+app.mount(API_PREFIX, api_app)
+
 
 # ── Liveness probe ────────────────────────────────────────────────────────
 # Deliberately /healthz, not /health: the web UI's System-health page owns
@@ -182,7 +191,7 @@ app.include_router(webui_router)
 async def healthz() -> dict[str, object]:
     return {
         "status": "ok",
-        "version": "0.1.0",
+        "version": __version__,
         "music_dir": str(settings.music_dir),
         "timestamp": datetime.utcnow().isoformat(),
     }
