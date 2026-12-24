@@ -91,9 +91,31 @@ An album download answers `{created, status}`; a single song answers `{created, 
 Pressing twice, or on two devices, queues an album once: the second answer has `created: false` and
 the current status. A failed album can be asked for again.
 
+## Songs to replace
+
+A song that is the wrong version (live instead of studio, clean instead of explicit) can be marked. Nothing is
+downloaded: somebody picks another source in audioreap's Jobs page, under Jellysonic, and the mark goes away by
+itself once the new file is in the library.
+
+| Request | What it does |
+|---|---|
+| `GET /replacements` | `{replacements}`: everything marked and not replaced yet, by any user |
+| `POST /replacements` | body `{id, title, artist, album?, duration?, reason, note?}`, as Navidrome describes the song and with its `id`; answers `{created, replacement}`. Marking a song again changes the reason and the note |
+| `DELETE /replacements/{id}` | take the mark away (the mark's own `id`, not the song's); 204 |
+
+`reason` is one of `studio`, `live`, `explicit`, `clean`, `quality`, `wrong`, `other`.
+
+```json
+{"id": "…", "song_id": "…", "title": "Lithium", "artist": "Nirvana", "album": "Nevermind", "reason": "studio",
+ "note": null, "requested_by": "anna", "state": "marked", "created_at": "2026-12-24T15:00:00Z"}
+```
+
+`state` is `marked`, `downloading` or `needs_review`. A replacement that fails or is rejected makes it `marked` again.
+
 ## Queue and review
 
-Nothing reaches the library before someone approves it.
+Nothing reaches the library before someone approves it. In audioreap's own Jobs page, what was asked for through
+this API has a queue of its own, Jellysonic.
 
 `GET /jobs?view=review|active|failed|completed&limit=100` answers `{counts, jobs, albums}`. `counts`
 has `review`, `active` and `failed`. `albums` names the albums that the jobs' `album_job_id` points

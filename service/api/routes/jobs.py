@@ -27,8 +27,16 @@ from service.api.shared import (
 from service.config import settings
 from service.core.job_model import job_row_to_model as _job_to_model
 from service.core.models import AcquisitionJob, TrackCandidate
-from service.db.schema import AcquisitionJobRow, Album, Artist, PlaylistImport, Track
+from service.db.schema import (
+    AcquisitionJobRow,
+    Album,
+    Artist,
+    PlaylistImport,
+    ReplacementRequest,
+    Track,
+)
 from service.db.session import get_session
+from service.library.replacements import from_player, list_requests
 from service.library.tagger import read_mb_release_id as _read_mb_release_id
 from service.library.writer import atomic_place, safe_trash
 
@@ -39,7 +47,7 @@ _REJECTION_META_KEY = "_audioreap_rejection"
 
 
 def _grouped_jobs(rows: list[AcquisitionJobRow]) -> dict[str, object]:
-    """Split job rows into the four first-level queue views."""
+    """Split job rows by where they are in their life."""
     review, active, failed, completed = [], [], [], []
     for r in rows:
         j = _job_to_model(r)
@@ -64,7 +72,8 @@ def _grouped_jobs(rows: list[AcquisitionJobRow]) -> dict[str, object]:
 
 
 def _queue_counts(rows: list[tuple[str, int]]) -> dict[str, int]:
-    """Fold raw state counts into the queue's four user-facing views."""
+    """Fold raw state counts into the queue's user-facing views. What was asked for
+    in the player is counted by ``_job_list_ctx``."""
     counts = {"review": 0, "active": 0, "failed": 0, "completed": 0}
     for state, count in rows:
         if state == "needs_review":
@@ -82,8 +91,8 @@ def _jobs_view(requested: str | None, counts: dict[str, int]) -> str:
     """Validate an explicit view or choose the highest-value non-empty queue."""
     if requested in counts:
         return requested
-    for view in ("review", "active", "failed", "completed"):
-        if counts[view]:
+    for view in ("review", "jellysonic", "active", "failed", "completed"):
+        if counts.get(view):
             return view
     return "review"
 
@@ -500,11 +509,26 @@ async def _job_list_ctx(
         .group_by(AcquisitionJobRow.state)
     )).all()
     queue_counts = _queue_counts([(state, count) for state, count in raw_counts])
+    # What was asked for in Jellysonic is reviewed apart from what was asked for here:
+    # songs marked to get another source, and downloads that are ready.
+    replacement_requests = [r for r in await list_requests(session) if r.job_state is None]
+    player_review_count = (await session.execute(
+        select(func.count(AcquisitionJobRow.id))
+        .where(AcquisitionJobRow.state == "needs_review", from_player())
+    )).scalar_one()
+    queue_counts["review"] -= player_review_count
+    queue_counts["jellysonic"] = player_review_count + len(replacement_requests)
     view = _jobs_view(requested_view, queue_counts)
 
     active_stmt = select(AcquisitionJobRow)
     if view == "review":
-        active_stmt = active_stmt.where(AcquisitionJobRow.state == "needs_review")
+        active_stmt = active_stmt.where(
+            AcquisitionJobRow.state == "needs_review", ~from_player()
+        )
+    elif view == "jellysonic":
+        active_stmt = active_stmt.where(
+            AcquisitionJobRow.state == "needs_review", from_player()
+        )
     elif view == "active":
         active_stmt = active_stmt.where(
             AcquisitionJobRow.state.notin_(_COMPLETED_STATES),
@@ -539,6 +563,7 @@ async def _job_list_ctx(
     ctx = _grouped_jobs(rows)
     ctx["jobs_view"] = view
     ctx["queue_counts"] = queue_counts
+    ctx["replacement_requests"] = replacement_requests if view == "jellysonic" else []
     ctx["completed_has_more"] = has_more
     ctx["completed_cursor_ts"] = page[-1].created_at.isoformat() if page else ""
     ctx["completed_cursor_id"] = page[-1].id if page else ""
@@ -553,7 +578,9 @@ async def _job_list_ctx(
     ctx["review_groups"] = review_groups
     ctx["safe_review_ids"] = safe_ids
     ctx["safe_review_count"] = len(safe_ids)
-    ctx["has_active_jobs"] = bool(queue_counts["review"] or queue_counts["active"])
+    ctx["has_active_jobs"] = bool(
+        queue_counts["review"] or player_review_count or queue_counts["active"]
+    )
 
     # At-a-glance queue summary chips (in-progress states only).
     from collections import Counter as _Counter
@@ -719,6 +746,22 @@ async def jobs_list_partial(
     if not ctx["has_active_jobs"]:
         resp.headers["HX-Trigger"] = "stopJobPoll"
     return resp
+
+
+@router.delete("/jobs/replacement-requests/{request_id}", response_class=HTMLResponse)
+async def dismiss_replacement_request(
+    request: Request,
+    request_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """The track is fine as it is after all."""
+    await session.execute(
+        sa_delete(ReplacementRequest).where(ReplacementRequest.id == request_id)
+    )
+    await session.commit()
+    return templates.TemplateResponse(
+        request, "partials/job_list.html", await _job_list_ctx(session, "jellysonic")
+    )
 
 
 @router.get("/jobs/completed/more", response_class=HTMLResponse)

@@ -830,7 +830,7 @@ document.body.addEventListener('htmx:beforeRequest', function(e) {
   if (!elt || elt.id !== 'job-list') return;
   const list = document.getElementById('job-list');
   if (!list) return;
-  const reviewing = list.querySelector('.card-review');
+  const reviewing = list.querySelector('.card-review, .replacement-sources[open]');
   const active = document.activeElement;
   const editing = active && list.contains(active) &&
     /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
@@ -846,7 +846,7 @@ document.body.addEventListener('htmx:beforeSwap', function(e) {
   if (source.id !== 'job-list' && !source.hasAttribute('data-jobs-refresh')) return;
   const list = detail.target;
   const active = document.activeElement;
-  if (list.querySelector('.card-review') || (active && list.contains(active) &&
+  if (list.querySelector('.card-review, .replacement-sources[open]') || (active && list.contains(active) &&
       /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) e.preventDefault();
 });
 

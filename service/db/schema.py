@@ -133,6 +133,8 @@ class AlbumAcquisitionJob(Base):
     policy: Mapped[str] = mapped_column(String, nullable=False, default="partial_ok")
     query: Mapped[str | None] = mapped_column(String, nullable=True)
     candidate_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The Navidrome user who asked through the JSON API; NULL when it was this web UI.
+    requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
@@ -165,6 +167,9 @@ class AcquisitionJobRow(Base):
     )
     acquired_from_release_group: Mapped[str | None] = mapped_column(String, nullable=True)
     acquired_from_release: Mapped[str | None] = mapped_column(String, nullable=True)
+    # As on the album job. The tracks of an album don't repeat it: see
+    # library/replacements.py::from_player.
+    requested_by: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
@@ -182,6 +187,33 @@ class PlaylistImport(Base):
     state: Mapped[str] = mapped_column(String, nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class ReplacementRequest(Base):
+    """A library track somebody marked in the player as the wrong version.
+
+    Only a note to self: nothing is downloaded until a source is picked in the Jobs
+    page. The row is deleted once the replacement is in the library, or when it is
+    dismissed, so every row here is still to be dealt with.
+    """
+    __tablename__ = "replacement_requests"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    # Navidrome's id, so the player can tell which of its songs are marked.
+    song_id: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
+    # The player's words for the song. Our own row is found from them, because a
+    # retag or a rescan can give the track another id.
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    artist: Mapped[str] = mapped_column(String, nullable=False)
+    album: Mapped[str | None] = mapped_column(String, nullable=True)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    track_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    reason: Mapped[str] = mapped_column(String, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_by: Mapped[str] = mapped_column(String, nullable=False)
+    # The download that is to replace it. When that fails, the request is open again.
+    job_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class RejectedId(Base):

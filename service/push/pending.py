@@ -35,6 +35,7 @@ from service.db.schema import (
     PlaylistImport,
     PushDevice,
 )
+from service.library.replacements import from_player
 from service.push.devices import touch_device
 
 # Ceiling on one answer, so a long offline stretch is a summary rather than a flood of
@@ -53,6 +54,7 @@ _ACTIONABLE = ("needs_review", "failed")
 _SETTLED = ("needs_review", "failed", "done", "cancelled")
 
 _REVIEW_URL = "/jobs?view=review"
+_PLAYER_REVIEW_URL = "/jobs?view=jellysonic"
 _FAILED_URL = "/jobs?view=failed"
 
 
@@ -156,6 +158,7 @@ async def _batch_events(
         grouped.setdefault(getattr(row, column.key), []).append(row)
 
     names = await labels(session, batch_ids)
+    asked_in_player = await _asked_in_player(session, [row.id for row in rows])
     events = []
     for batch_id, members in grouped.items():
         if any(row.state not in _SETTLED for row in members):
@@ -173,10 +176,23 @@ async def _batch_events(
             id=f"{prefix}:{batch_id}",
             title=names.get(batch_id) or fallback,
             body=_batch_body(len(review), len(failed)),
-            url=_REVIEW_URL if review else _FAILED_URL,
+            url=_url(review[0], asked_in_player) if review else _FAILED_URL,
             event_at=event_at,
         ))
     return events
+
+
+async def _asked_in_player(session: AsyncSession, job_ids: list[str]) -> set[str]:
+    return set((await session.execute(
+        select(AcquisitionJobRow.id).where(AcquisitionJobRow.id.in_(job_ids), from_player())
+    )).scalars().all())
+
+
+def _url(row: AcquisitionJobRow, asked_in_player: set[str]) -> str:
+    """The Jobs view this row is in."""
+    if row.state != "needs_review":
+        return _FAILED_URL
+    return _PLAYER_REVIEW_URL if row.id in asked_in_player else _REVIEW_URL
 
 
 def _batch_body(review: int, failed: int) -> str:
@@ -223,12 +239,13 @@ async def _solo_events(session: AsyncSession, since: datetime) -> list[PushEvent
             AcquisitionJobRow.updated_at > since,
         )
     )).scalars().all()
+    asked_in_player = await _asked_in_player(session, [row.id for row in rows])
     return [
         PushEvent(
             id=f"job:{row.id}",
             title=_solo_title(row),
             body="Ready to review" if row.state == "needs_review" else "Download failed",
-            url=_REVIEW_URL if row.state == "needs_review" else _FAILED_URL,
+            url=_url(row, asked_in_player),
             event_at=row.updated_at,
         )
         for row in rows

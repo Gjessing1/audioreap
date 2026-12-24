@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from service.api.v1 import discovery, downloads, images, queue
+from service.api.v1 import discovery, downloads, images, queue, replacements
 from service.metadata.revalidate import StillLookingUpError
 
 API_PREFIX = "/api/v1"
@@ -42,6 +42,8 @@ async def still_looking_up(request: Request, exc: StillLookingUpError) -> JSONRe
     )
 
 
-ROUTERS = (discovery.router, downloads.router, queue.router, images.router)
+ROUTERS = (
+    discovery.router, downloads.router, queue.router, replacements.router, images.router,
+)
 for _router in ROUTERS:
     api_app.include_router(_router)

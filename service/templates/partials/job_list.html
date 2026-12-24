@@ -1,6 +1,6 @@
 <div class="jobs-queue" data-jobs-view="{{ jobs_view }}">
   <nav class="jobs-queue-tabs" aria-label="Job queue views">
-    {% for key, label in [('review', 'Review'), ('active', 'Active'), ('failed', 'Failed'), ('completed', 'Completed')] %}
+    {% for key, label in [('review', 'Review'), ('jellysonic', 'Jellysonic'), ('active', 'Active'), ('failed', 'Failed'), ('completed', 'Completed')] %}
     <a class="jobs-queue-tab{% if jobs_view == key %} jobs-queue-tab--active{% endif %}"
        href="/jobs?view={{ key }}"
        hx-get="/jobs/list?view={{ key }}"
@@ -20,6 +20,8 @@
     {% if jobs_view == 'review' %}
     <p>Nothing needs review.</p>
     {% if queue_counts.active %}<a class="btn btn-sm" href="/jobs?view=active">View active work</a>{% else %}<a class="btn btn-sm" href="/acquire">Find music</a>{% endif %}
+    {% elif jobs_view == 'jellysonic' %}
+    <p>Nothing from Jellysonic. Mark a song there with “Replace source…”, or ask for an album, and it shows up here.</p>
     {% elif jobs_view == 'active' %}
     <p>No acquisitions are currently running.</p>
     <a class="btn btn-sm" href="/acquire">Find music</a>
@@ -31,6 +33,10 @@
   </div>
 
 {% else %}
+
+{% if replacement_requests|default([]) %}
+{% include "partials/replacement_requests.html" %}
+{% endif %}
 
 {% if review %}
 <div class="batch-bar batch-bar--sticky" id="batch-toolbar">

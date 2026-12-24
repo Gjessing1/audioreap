@@ -308,3 +308,41 @@ async def test_double_approve_is_idempotent(
         async with db() as s, s.begin():
             with pytest.raises(ValueError, match="needs_review"):
                 await place_approved_track(job_id, {}, s, scan_trigger=AsyncMock())
+
+
+async def test_placing_a_replacement_settles_its_mark(
+    tmp_path: Path, db: async_sessionmaker[AsyncSession]
+) -> None:
+    """The song marked in the player has its new source; other marks stay."""
+    import json
+    from datetime import datetime
+
+    from service.config import settings
+    from service.db.schema import ReplacementRequest
+
+    job_id = await _stage_track(db, tmp_path)
+    music_dir = tmp_path / "music"
+    old = music_dir / "old.ogg"
+    old.parent.mkdir()
+    old.write_bytes(b"live take")
+    async with db() as s, s.begin():
+        row = await s.get(AcquisitionJobRow, job_id)
+        assert row is not None
+        row.resolved_metadata_json = json.dumps({
+            **json.loads(row.resolved_metadata_json),
+            "is_replacement": True, "replace_path": str(old),
+        })
+        for name, job in (("this", job_id), ("another", None)):
+            s.add(ReplacementRequest(
+                id=name, song_id=name, title=name, artist="Fake Artist", reason="studio",
+                requested_by="owner", job_id=job, created_at=datetime(2026, 12, 24),
+            ))
+
+    with patch.object(settings, "music_dir", music_dir):
+        async with db() as s, s.begin():
+            await place_approved_track(job_id, {}, s, scan_trigger=AsyncMock())
+
+    async with db() as s:
+        left = (await s.execute(select(ReplacementRequest.id))).scalars().all()
+    assert left == ["another"]
+    assert not old.exists()

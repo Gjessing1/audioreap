@@ -126,6 +126,7 @@ async def test_default_queue_is_review_with_counts_and_risk_first_order(
     assert ctx["jobs_view"] == "review"
     assert ctx["queue_counts"] == {
         "review": 3,
+        "jellysonic": 0,
         "active": 1,
         "failed": 1,
         "completed": 1,
@@ -174,6 +175,9 @@ def test_queue_default_preference_and_interaction_contracts() -> None:
     assert _jobs_view(None, {"review": 2, "active": 4, "failed": 1, "completed": 9}) == "review"
     assert _jobs_view(None, {"review": 0, "active": 4, "failed": 1, "completed": 9}) == "active"
     assert _jobs_view("completed", {"review": 2, "active": 4, "failed": 1, "completed": 9}) == "completed"
+
+    # What was marked in the player comes before work that needs nobody.
+    assert _jobs_view(None, {"review": 0, "jellysonic": 1, "active": 4, "failed": 1, "completed": 9}) == "jellysonic"
 
     root = Path(__file__).parents[2]
     app_js = (root / "service" / "static" / "app.js").read_text()

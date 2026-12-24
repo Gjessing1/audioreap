@@ -1810,7 +1810,7 @@ button.htmx-request:disabled { cursor: wait; }
 main:has(.acq-tabs), main:has(.jobs-page-toolbar) { max-width: 1120px; }
 .jobs-queue-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 14px;
 }
@@ -1845,6 +1845,14 @@ main:has(.acq-tabs), main:has(.jobs-page-toolbar) { max-width: 1120px; }
   text-align: center;
 }
 .jobs-queue-tab--active .jobs-queue-count { color: var(--primary-fg); background: var(--s2); }
+.replacement-request { flex-wrap: wrap; }
+.replacement-request .card-title, .replacement-request .card-sub { white-space: normal; overflow-wrap: anywhere; }
+.replacement-request .card-reason { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.replacement-sources, .replacement-missing { flex-basis: 100%; min-width: 0; font-size: 12px; }
+.replacement-sources > summary { list-style: none; width: fit-content; cursor: pointer; }
+.replacement-sources > summary::-webkit-details-marker { display: none; }
+.replacement-search { display: flex; gap: 6px; margin: 10px 0; }
+.replacement-search .rv-input { flex: 1; min-width: 0; }
 .jobs-empty-state { margin-top: 8px; }
 .jobs-view-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .jobs-page-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -2081,6 +2089,9 @@ body:has(#jump-palette:not(.hidden)) { overflow: hidden; }
   .jobs-queue-tabs { gap: 6px; }
   .jobs-queue-tab { flex-direction: column; gap: 5px; padding: 9px 4px; font-size: 11px; min-height: 60px; }
   .jobs-queue-count { min-width: 18px; padding-inline: 4px; }
+  /* A source is chosen by its title ("live", "remastered"), so that gets the width. */
+  .replacement-sources .card { flex-wrap: wrap; }
+  .replacement-sources .card-actions { flex-basis: 100%; justify-content: flex-end; }
   .job-card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px 10px; padding: 14px 12px; }
   .job-card > .job-check { margin-top: 3px; }
   .job-card > .card-info { grid-column: 2; }
@@ -2450,3 +2461,9 @@ body:has(#player-bar:not(.hidden)) .set-savebar { bottom: calc(var(--player-h) +
 
 /* ── Artist page: shared/private library ─────────────────────────────────── */
 .artist-vis { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+
+/* Five queue tabs on a small phone. */
+@media (max-width: 400px) {
+  .jobs-queue-tabs { gap: 4px; }
+  .jobs-queue-tab { padding-inline: 1px; font-size: 10px; }
+}

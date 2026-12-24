@@ -38,6 +38,18 @@ def _refuse_hidden(user: ApiUser, release: MBReleaseTracks) -> None:
         raise HTTPException(409, "This artist can't be downloaded from here")
 
 
+async def _note_requester(
+    session: Session,
+    table: type[AcquisitionJobRow] | type[AlbumAcquisitionJob],
+    job_id: str,
+    user: ApiUser,
+) -> None:
+    """Puts the download in the Jobs page's Jellysonic queue. An UPDATE of this one
+    column, because the worker may be writing to the row already."""
+    await session.execute(update(table).where(table.id == job_id).values(requested_by=user.name))
+    await session.commit()
+
+
 @router.post("/albums/{album_id}/download")
 async def download_album(album_id: Mbid, user: User, session: Session) -> dict[str, object]:
     """Queue what we lack of an album. Pressing twice changes nothing."""
@@ -64,9 +76,11 @@ async def download_album(album_id: Mbid, user: User, session: Session) -> dict[s
                 )
                 .values(state="failed", updated_at=utc_now())
             )
-        _job_id, created, failed = await queue_release(
+        job_id, created, failed = await queue_release(
             session, album_id, artist=release.artist, album_title=release.album_title
         )
+        if created:
+            await _note_requester(session, AlbumAcquisitionJob, job_id, user)
     if failed:
         raise HTTPException(503, "The download queue can't be reached")
     logger.info("%s asked for %s — %s", user.name, release.artist, release.album_title)
@@ -95,6 +109,8 @@ async def download_track(
         duration_seconds=track.duration_seconds,
         recording_id=recording_id,
     )
+    if created:
+        await _note_requester(session, AcquisitionJobRow, job_id, user)
     return {"created": created, "job": {"id": job_id, "state": state}}
 
 
@@ -174,6 +190,8 @@ async def download_source(body: SourceRequest, user: User, session: Session) -> 
     job_id, created = await queue_candidate(
         session, candidate, query=f"{artist} - {title}" if artist and title else url
     )
+    if created:
+        await _note_requester(session, AcquisitionJobRow, job_id, user)
     row = await session.get(AcquisitionJobRow, job_id)
     logger.info("%s asked for %s", user.name, url)
     return {"created": created, "job": {"id": job_id, "state": row.state if row else "queued"}}

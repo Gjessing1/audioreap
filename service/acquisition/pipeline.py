@@ -1827,6 +1827,9 @@ async def place_approved_track(
         row.staging_path = None
         row.updated_at = datetime.now(UTC).replace(tzinfo=None)
         await session.flush()
+    if meta.is_replacement:
+        from service.library.replacements import settle_job
+        await settle_job(session, job_id)
 
     logger.info("Approved and placed: %s → %s", job_id, dest)
     return dest

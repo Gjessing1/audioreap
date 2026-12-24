@@ -48,7 +48,7 @@
       _regroupTimer = null;
       var list = document.getElementById('job-list');
       if (!list) return;
-      if (list.querySelector('.card-review')) return;
+      if (list.querySelector('.card-review, .replacement-sources[open]')) return;
       var a = document.activeElement;
       if (a && list.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
       if (!list.getAttribute('hx-trigger')) {

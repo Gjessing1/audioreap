@@ -13,6 +13,7 @@ from sqlalchemy.orm import joinedload
 from service.config import settings
 from service.core.models import TrackCandidate
 from service.db.schema import Album, Artist, DeletedTrack, Track
+from service.library import replacements
 from service.library.writer import safe_trash
 from service.db.session import get_session
 from service.library.writer import trash_empty_album_dir as _trash_empty_album_dir
@@ -951,6 +952,7 @@ async def queue_replacement_track(
     internal_id: str,
     provider_ref: str = Form(...),
     candidate_json: str = Form(...),
+    request_id: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Queue a new acquisition to replace a library track's audio source.
@@ -1002,6 +1004,7 @@ async def queue_replacement_track(
         candidate=locked,
         query=f"{locked.artist} - {locked.title} [replacement]",
     )
+    await replacements.link_job(session, internal_id, job_id, request_id)
     await session.commit()
 
     try:
@@ -1027,6 +1030,7 @@ async def queue_url_replacement(
     request: Request,
     internal_id: str,
     url: str = Form(...),
+    request_id: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Queue a replacement download from a user-supplied URL."""
@@ -1067,6 +1071,7 @@ async def queue_url_replacement(
         candidate=candidate,
         query=f"{candidate.artist} - {candidate.title} [url-replacement]",
     )
+    await replacements.link_job(session, internal_id, job_id, request_id)
     await session.commit()
 
     try:
