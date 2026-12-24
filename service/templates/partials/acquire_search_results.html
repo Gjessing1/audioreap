@@ -1,18 +1,22 @@
 {% if q %}
-{% if playlist_url or direct_url %}
+{% if playlist_url or direct_url or unsupported_url %}
   {% if playlist_url %}
   <div class="acquire-url-result">
-    <strong>Playlist ready to preview</strong>
-    <a class="btn" href="/playlists?url={{ playlist_url|urlencode }}">Preview playlist →</a>
+    <strong>Playlist</strong>
+    <a class="btn" href="/playlists?url={{ playlist_url|urlencode }}">Preview playlist</a>
     <span class="muted">{{ playlist_url }}</span>
   </div>
-  {% else %}
+  {% endif %}
+  {% if direct_url %}
   <form class="acquire-url-result" hx-post="/search/acquire-url" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
-    <strong>Download from this source</strong>
+    <strong>{% if playlist_url %}Only this track{% else %}Track from {{ url_host }}{% endif %}</strong>
     <input type="hidden" name="url" value="{{ direct_url }}">
-    <button class="btn" type="submit">Get track</button>
+    <button class="btn{% if playlist_url %} btn-tonal{% endif %}" type="submit">Get track</button>
     <span class="muted">{{ direct_url }}</span>
   </form>
+  {% endif %}
+  {% if unsupported_url %}
+  <p class="empty">Spotify links work for playlists only. Search for the track or album by name instead.</p>
   {% endif %}
 {% else %}
   <nav class="search-shortcuts" aria-label="Search result sections">
@@ -21,31 +25,24 @@
     <a href="#search-library-section">Library</a>
   </nav>
   <section class="acquire-artists" id="search-artist-section" aria-label="Artist matches">
-    <div class="section-title">Artists <span class="muted">· MusicBrainz discographies</span></div>
+    <div class="section-title">Artists</div>
     <div id="search-artists" hx-get="/search/artists?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
       <p class="search-loading" role="status"><span class="spinner"></span> Finding artists…</p>
     </div>
   </section>
   <div class="search-columns">
     <section class="search-col" id="search-youtube-section" aria-label="YouTube matches">
-      <div class="section-title">YouTube <span class="muted">· find a source</span></div>
-      <p class="search-section-help">Preview a source, then Get to download. You’ll review its tags in Jobs before it enters your library.</p>
+      <div class="section-title">YouTube</div>
       <div id="cloud-results" data-play-scope hx-get="/search/cloud?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
         <p class="search-loading" role="status"><span class="spinner"></span> Searching YouTube…</p>
       </div>
     </section>
     <section class="search-col" id="search-library-section" aria-label="Library matches">
-      <div class="section-title">Library <span class="muted">· already acquired</span></div>
-      <p class="search-section-help">Music you already have. Play it here or browse your library.</p>
+      <div class="section-title">Library</div>
       <div id="local-results" data-play-scope hx-get="/search/results?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
         <p class="search-loading" role="status"><span class="spinner"></span> Searching your library…</p>
       </div>
     </section>
   </div>
 {% endif %}
-{% else %}
-<div class="empty-state acquire-search-empty">
-  <p>Find an artist, album, or track.</p>
-  <span>Artist discographies, your library, and YouTube in one search. You can also paste a track or playlist URL.</span>
-</div>
 {% endif %}

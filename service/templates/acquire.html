@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Acquire — audioreap{% endblock %}
+{% from "partials/search_field.html" import search_field %}
+{% block title %}Find — audioreap{% endblock %}
 
-{% block heading %}Acquire{% endblock %}
+{% block heading %}Find{% endblock %}
 {% block content %}
 <div class="acq-tabs" id="acq-tabs" role="tablist">
   <a href="/acquire"      role="tab" data-tab="search"    class="acq-tab">Search</a>
@@ -11,22 +12,16 @@
 
 {# ── Search ──────────────────────────────────────────────────────────────── #}
 <section class="acq-panel" id="acq-panel-search" hidden>
-  <form id="search-form" class="search-bar"
+  {# Enter searches at once; a pause in typing does too ("typed", from static/search.js). #}
+  <form id="search-form" class="search-form" role="search"
         action="/acquire" method="get"
         hx-get="/search/unified"
-        hx-trigger="input changed delay:500ms from:#q, submit"
+        hx-trigger="submit, typed"
         hx-sync="this:replace"
         hx-target="#acquire-results"
         hx-indicator="#search-spin">
-    <label class="sr-only" for="q">Search artists, tracks, or paste a URL</label>
-    <input id="q" name="q" type="search"
-           placeholder="Artist, track, or playlist URL…"
-           value="{{ q|default('') }}"
-           inputmode="search" enterkeyhint="search" autocomplete="off">
-    <button type="submit">
-      Search
-      <span id="search-spin" class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
+    {{ search_field('q', 'q', 'Search artists, albums and tracks, or paste a link',
+                    'Artist, album, track or link', q|default(''), spinner='search-spin') }}
   </form>
 
   <div id="acquire-results"{% if search_artist|default('') %}
@@ -38,10 +33,29 @@
       <p class="search-loading" role="status"><span class="spinner"></span> Loading artist discography…</p>
     {% elif q %}
       <p class="search-loading" role="status"><span class="spinner"></span> Searching…</p>
-    {% else %}
-      {% include "partials/acquire_search_results.html" %}
     {% endif %}
   </div>
+
+  {# What was searched for on this device, while there are no results to show. #}
+  <section id="recent-searches" class="recent-searches" aria-labelledby="recent-title">
+    <div class="recent-searches__head">
+      <h2 class="section-title" id="recent-title">Recent searches</h2>
+      <button type="button" class="btn btn-sm btn-text" data-recent-clear hidden>Clear all</button>
+    </div>
+    <ul id="recent-list"></ul>
+    <p class="empty" id="recent-empty">No recent searches</p>
+    <template id="recent-row">
+      <li class="recent-row">
+        <a>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+          <span></span>
+        </a>
+        <button type="button" class="icon-btn" data-recent-remove>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+        </button>
+      </li>
+    </template>
+  </section>
 </section>
 
 {# ── Discover ─────────────────────────────────────────────────────────────── #}
@@ -121,24 +135,10 @@
         hx-swap="innerHTML"
         hx-indicator="#resolve-spinner"
         {% if playlist_url %}hx-trigger="load"{% endif %}>
-    <div style="display:flex;gap:8px;margin-bottom:8px">
-      <input name="url" type="url"
-             placeholder="YouTube, YouTube Music, or Spotify playlist URL…"
-             value="{{ playlist_url|default('') }}"
-             inputmode="url" autocomplete="off"
-             style="flex:1;min-width:0"
-             required>
-      <button type="submit" class="btn">
-        Preview
-        <span id="resolve-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-    </div>
+    {{ search_field('playlist-url', 'url', 'Playlist link', 'YouTube or Spotify playlist link', playlist_url|default(''),
+                    type='url', spinner='resolve-spinner', submit_label='Preview', required=true) }}
     {% if not spotify_enabled %}
-    <p class="empty" style="margin-top:4px;font-size:12px;text-align:left">
-      Public Spotify playlists import without a key (~50 tracks max). Add
-      AUDIOREAP_SPOTIFY_CLIENT_ID + AUDIOREAP_SPOTIFY_CLIENT_SECRET for full-length and
-      your own private playlists.
-    </p>
+    <p class="field-note">Spotify playlists stop at about 50 tracks unless a Spotify client ID and secret are set on the server.</p>
     {% endif %}
   </form>
 
@@ -219,7 +219,7 @@
       var browseDetail = document.getElementById('disco-detail');
       if (browseDetail) browseDetail.replaceChildren();
       var results = document.getElementById('acquire-results');
-      if (results && !results.children.length && window.htmx) {
+      if (results && !results.children.length && window.htmx && document.getElementById('q').value.trim()) {
         htmx.trigger(document.getElementById('search-form'), 'submit');
       }
     }
@@ -280,4 +280,8 @@
   show(initial);
 })();
 </script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/search.js?v=20261224-find"></script>
 {% endblock %}

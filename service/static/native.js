@@ -37,6 +37,22 @@
   window.audioreapIsNative = function () { return isNative; };
   if (isNative) document.documentElement.classList.add('is-android-app');
 
+  /* ── Clipboard ────────────────────────────────────────────────────────────
+   * What a Paste button calls, or null where nothing can answer it and the button stays
+   * hidden. Android's WebView refuses clipboard reads, so in the app the shell does it;
+   * an APK older than readClipboard has only the field's own long-press menu.
+   */
+  window.audioreapReadClipboard = null;
+  if (isNative) {
+    if (typeof nativePlugin().readClipboard === 'function') {
+      window.audioreapReadClipboard = function () {
+        return nativePlugin().readClipboard().then(function (result) { return (result && result.text) || ''; });
+      };
+    }
+  } else if (navigator.clipboard && navigator.clipboard.readText) {
+    window.audioreapReadClipboard = function () { return navigator.clipboard.readText(); };
+  }
+
   /* ── System bars ──────────────────────────────────────────────────────────
    * What sits behind both bars is the chrome, not the page body: the app bar
    * and the bottom tab bar, both --s1. Matching that is what makes the bars read as

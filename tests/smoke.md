@@ -15,14 +15,13 @@ Run manually before marking Phase 4 done. Check all boxes.
 
 - [ ] Typing in search box triggers local results within 400ms
 - [ ] Local results show title, artist, album, quality badge
-- [ ] "Search YouTube" button shows spinner while loading
-- [ ] Cloud results show title, artist, duration, Acquire button
+- [ ] Cloud results show title, artist, duration, Get track button
 - [ ] "Preview" link on cloud result opens YouTube in new tab
-- [ ] Empty query shows prompt, not error
+- [ ] Empty query shows recent searches
 
 ## Acquire flow
 
-- [ ] Clicking Acquire on a cloud result creates a job card in-place
+- [ ] Clicking Get track on a cloud result creates a job card in-place
 - [ ] Job card shows state (queued → downloading → done)
 - [ ] Job card auto-refreshes every 3s while in progress
 - [ ] Completed job shows ▶ play button

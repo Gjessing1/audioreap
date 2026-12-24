@@ -145,6 +145,37 @@ async def test_acquire_url_skips_provider_searches() -> None:
         assert '/search/cloud' not in body
 
 
+def test_link_actions_cover_what_the_direct_url_form_did() -> None:
+    from service.api.routes.acquire import _link_actions
+
+    # Any site yt-dlp may know, named so that a lookalike shows itself.
+    track = "https://artist.bandcamp.com/track/song"
+    assert _link_actions(track)["direct_url"] == track
+    assert _link_actions("https://youtube.com.evil.test/watch?v=x")["url_host"] == "youtube.com.evil.test"
+
+    # A song inside a playlist: its own address, or the whole playlist would be downloaded.
+    both = _link_actions("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLxyz")
+    assert both["playlist_url"] and both["direct_url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    only_list = _link_actions("https://www.youtube.com/playlist?list=PLxyz")
+    assert only_list["playlist_url"] and only_list["direct_url"] is None
+
+    # Spotify has nothing to download from, so a track link says so.
+    spotify = _link_actions("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC")
+    assert spotify["unsupported_url"] and spotify["direct_url"] is None
+    assert not _link_actions("https://open.spotify.com/playlist/x")["unsupported_url"]
+
+    for text in ("daft punk", "javascript://youtube.com/watch?v=x", "https:// is a scheme", "http://[bad", ""):
+        actions = _link_actions(text)
+        assert not (actions["playlist_url"] or actions["direct_url"] or actions["unsupported_url"]), text
+
+
+async def test_empty_search_renders_nothing() -> None:
+    """The page shows recent searches when there are no results; any element here hides them."""
+    response = await acquire_search_results(_request("/search/unified"), "  ")
+    assert not response.body.strip()
+    assert response.headers["HX-Replace-Url"] == "/acquire"
+
+
 async def test_acquire_artist_result_opens_inline_discography(monkeypatch) -> None:
     from types import SimpleNamespace
 

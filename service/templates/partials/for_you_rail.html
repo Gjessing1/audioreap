@@ -3,8 +3,7 @@
    into the artist's discography — same target/push as artist_candidates.html.
    Empty result renders nothing so the rail doesn't exist for tiny libraries. #}
 {% if suggestions %}
-<div class="section-title" style="margin-top:4px">For you</div>
-<p class="empty" style="font-size:12px;padding:0 0 8px;text-align:left">Artists you don't own yet, connected to your library.</p>
+<div class="section-title" style="margin-top:4px">New artists for you</div>
 <div style="display:flex;gap:6px;flex-wrap:wrap">
   {% for s in suggestions %}
   <button type="button"

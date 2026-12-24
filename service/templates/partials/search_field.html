@@ -1,0 +1,20 @@
+{# One full-width search bar: the icon submits it, and its end holds Paste while it is
+   empty and Clear once it is not. static/search.js runs both buttons.
+   `submit_label` adds a named button for a form that does not answer while you type. #}
+{% macro search_field(id, name, label, placeholder, value='', type='search', spinner='', submit_label='', required=false) %}
+<div class="search-field">
+  <button type="submit" class="icon-btn" aria-label="{{ submit_label or 'Search' }}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+  </button>
+  <input id="{{ id }}" name="{{ name }}" type="{{ type }}" value="{{ value }}"
+         placeholder="{{ placeholder }}" aria-label="{{ label }}"
+         inputmode="{{ 'url' if type == 'url' else 'search' }}" enterkeyhint="{{ 'go' if type == 'url' else 'search' }}"
+         autocomplete="off" autocapitalize="off" spellcheck="false"{% if required %} required{% endif %}>
+  {% if spinner %}<span id="{{ spinner }}" class="htmx-indicator"><span class="spinner"></span></span>{% endif %}
+  <button type="button" class="icon-btn search-field__clear" data-field-clear aria-label="Clear">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+  </button>
+  {% if submit_label %}<button type="submit" class="btn btn-sm search-field__submit">{{ submit_label }}</button>{% endif %}
+  <button type="button" class="btn btn-sm btn-text search-field__paste" data-field-paste hidden>Paste</button>
+</div>
+{% endmacro %}

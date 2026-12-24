@@ -102,22 +102,3 @@ if (!window.__cloudBatchInit) {
 {% elif q %}
 <p class="empty" style="text-align:left;padding:24px 0">No YouTube results for "{{ q }}".</p>
 {% endif %}
-
-<div id="cloud-url-row" style="margin-top:10px;border-top:1px solid var(--b1);padding-top:10px">
-  <div style="font-size:12px;font-weight:600;color:var(--t3);margin-bottom:6px">
-    Or enter a URL directly
-  </div>
-  <form hx-post="/search/acquire-url"
-        hx-target="#cloud-url-row"
-        hx-swap="outerHTML"
-        hx-disabled-elt="find button"
-        hx-indicator="#cloud-url-spin"
-        style="display:flex;gap:6px">
-    <input class="rv-input" name="url" type="url"
-           placeholder="YouTube or YouTube Music URL…"
-           style="flex:1;min-width:0;font-size:16px" aria-label="Direct YouTube URL" autocomplete="off" required>
-    <button type="submit" class="btn btn-sm">
-      Get <span id="cloud-url-spin" class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
-  </form>
-</div>

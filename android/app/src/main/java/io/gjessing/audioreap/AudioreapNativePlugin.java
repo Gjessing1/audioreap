@@ -1,6 +1,9 @@
 package io.gjessing.audioreap;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
@@ -271,6 +274,31 @@ public class AudioreapNativePlugin extends Plugin {
         }
     }
 
+    /**
+     * The clipboard's text, for the web app's Paste button: a WebView denies
+     * {@code navigator.clipboard.readText()}. Only the server's own pages may ask, not the
+     * login pages in front of it, and Android itself tells the user that audioreap read it.
+     */
+    @PluginMethod
+    public void readClipboard(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (!isOwnServer(getBridge().getWebView().getUrl())) {
+                call.reject("Only audioreap can read the clipboard");
+                return;
+            }
+            try {
+                ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData clip = clipboard.getPrimaryClip();
+                CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+                JSObject result = new JSObject();
+                result.put("text", text == null ? "" : text.toString());
+                call.resolve(result);
+            } catch (RuntimeException error) {
+                call.reject("Could not read the clipboard", error);
+            }
+        });
+    }
+
     // In-app updates: check permission, download + verify + install, and the polled status.
 
     @PluginMethod
@@ -307,7 +335,7 @@ public class AudioreapNativePlugin extends Plugin {
         String raw = call.getString("url");
         String sha256 = call.getString("sha256");
         long bytes = call.getData().optLong("bytes", -1);
-        if (!isUpdateServer(raw)) {
+        if (!isOwnServer(raw)) {
             call.reject("Updates download only from the app's own server", "download");
             return;
         }
@@ -337,7 +365,7 @@ public class AudioreapNativePlugin extends Plugin {
     }
 
     /** Same scheme, host and port as the server this shell loads. */
-    private boolean isUpdateServer(String raw) {
+    private boolean isOwnServer(String raw) {
         String serverUrl = AudioreapPreferences.getServerUrl(getContext());
         if (raw == null || serverUrl == null) return false;
         Uri url = Uri.parse(raw);

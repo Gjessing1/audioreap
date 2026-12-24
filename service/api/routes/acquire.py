@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -18,6 +18,7 @@ from service.core.models import TrackCandidate, TrackQuality, TrackRef
 from service.db.schema import AcquisitionJobRow, Artist, Track
 from service.db.session import get_session
 from service.providers.ytdlp import explicit_score as _explicit_score
+from service.providers.ytdlp import video_id_from_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -45,16 +46,43 @@ async def search_page(
     return templates.TemplateResponse(request, "acquire.html", ctx)
 
 
+def _link_actions(q: str) -> dict[str, str | bool | None]:
+    """What a pasted link can do. Nothing here acts on it: each action is a button."""
+    from service.api.routes.library import _classify_search_url
+
+    playlist_url, direct_url = _classify_search_url(q)
+    host = ""
+    if not any(c.isspace() for c in q):
+        try:
+            parsed = urlsplit(q)
+            if parsed.scheme in {"http", "https"}:
+                host = (parsed.hostname or "").removeprefix("www.")
+        except ValueError:
+            pass
+    spotify = host == "open.spotify.com"
+    if playlist_url:
+        # A song opened from a playlist names both. The song's own address, because the
+        # downloader would take the whole playlist from this one.
+        video_id = None if spotify else video_id_from_url(playlist_url)
+        direct_url = f"https://www.youtube.com/watch?v={video_id}" if video_id else None
+    elif host and not direct_url and not spotify:
+        # SoundCloud, Bandcamp and whatever else yt-dlp can read.
+        direct_url = q
+    return {
+        "playlist_url": playlist_url,
+        "direct_url": direct_url,
+        "url_host": host,
+        "unsupported_url": spotify and not playlist_url,
+    }
+
+
 @router.get("/search/unified", response_class=HTMLResponse)
 async def acquire_search_results(request: Request, q: str = "") -> HTMLResponse:
     """Fan out independently so an external provider never holds up other results."""
-    from service.api.routes.library import _classify_search_url
-
     q = q.strip()
-    playlist_url, direct_url = _classify_search_url(q)
     response = templates.TemplateResponse(
         request, "partials/acquire_search_results.html",
-        {"q": q, "playlist_url": playlist_url, "direct_url": direct_url},
+        {"q": q, **_link_actions(q)},
     )
     response.headers["HX-Replace-Url"] = "/acquire" + ("?" + urlencode({"q": q}) if q else "")
     return response
