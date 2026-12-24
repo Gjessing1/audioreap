@@ -1,15 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Albums — audioreap{% endblock %}
+{% set back_url = "/library" %}
+{% block heading %}Albums{% endblock %}
 {% block content %}
-
-<div class="page-toolbar" data-ptr-reload>
-  <h2 class="page-title">Albums</h2>
-  <nav class="crumbs">
-    <a href="/library">Library</a><span class="crumb-sep">›</span>
-    <span class="crumb-cur">Albums</span>
-  </nav>
-</div>
-
+<div data-ptr-reload></div>
 {% include "partials/view_albums.html" %}
 
 {% endblock %}

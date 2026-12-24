@@ -1,12 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Acquire — audioreap{% endblock %}
 
+{% block heading %}Acquire{% endblock %}
 {% block content %}
-
-<div class="page-header">
-  <h1>Find music</h1>
-  <p>Search once to find artists, browse their albums, or get individual tracks.</p>
-</div>
 <div class="acq-tabs" id="acq-tabs" role="tablist">
   <a href="/acquire"      role="tab" data-tab="search"    class="acq-tab">Search</a>
   <a href="/discography"  role="tab" data-tab="discover"  class="acq-tab">Discover</a>

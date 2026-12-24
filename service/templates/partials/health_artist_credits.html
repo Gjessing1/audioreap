@@ -7,7 +7,7 @@
 {% else %}
 <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
   <p style="font-size:13px;color:var(--t3);margin:0">{{ tracks|length }} track{{ 's' if tracks|length != 1 }} credited to a different artist than the album artist.</p>
-  <button class="btn btn-sm btn-ghost" style="font-size:11px"
+  <button class="btn btn-sm btn-ghost" style="font-size:12px"
           hx-post="/library/health/artist-credits/fix-all"
           hx-target="#health-artist-credits"
           hx-swap="innerHTML"
@@ -29,7 +29,7 @@
     </div>
   </div>
   <div class="card-actions">
-    <button class="btn btn-sm btn-ghost" style="font-size:11px"
+    <button class="btn btn-sm btn-ghost" style="font-size:12px"
             hx-post="/library/health/artist-credits/{{ t.id }}/fix"
             hx-target="#health-credit-{{ safe_id }}"
             hx-swap="outerHTML"

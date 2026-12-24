@@ -1,455 +1,320 @@
-<div class="card card-review" id="job-{{ job_id }}" data-job-id="{{ job_id }}" data-confidence="{{ confidence|default('probable') }}" tabindex="-1">
+{# One track's review: what it is, whether to believe it, what was downloaded, and
+   two buttons. Everything editable is in the editor sheet, everything technical is
+   folded away. The form itself is empty: its fields live in the sheet and point here
+   with form="…", because the search boxes beside them are forms of their own. #}
+{% set form_id = 'rv-form-' ~ job_id %}
+{% set album_name = meta.album or '' %}
+{% macro field(label, name, value, type='text', extra='') %}
+<div class="field">
+  <label class="field__label" for="rv-{{ name }}-{{ job_id }}">{{ label }}</label>
+  <input class="rv-input" id="rv-{{ name }}-{{ job_id }}" name="{{ name }}" type="{{ type }}" value="{{ value }}"
+         form="{{ form_id }}" autocomplete="off" {% if not staging_exists %}disabled{% endif %} {{ extra|safe }}>
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</div>
+{% endmacro %}
 
-  {# ── Header ─────────────────────────────────────────────────────────── #}
-  <div class="rv-header">
-    <div class="rv-art rv-art--lg">
-      {# Try embedded art from staging file first, fall back to YouTube thumbnail #}
-      <img src="/jobs/{{ job_id }}/cover-art"
-           id="rv-cover-img-{{ job_id }}"
-           onerror="this.src='{{ meta.thumbnail_url or '' }}';this.onerror=function(){this.style.display='none';document.getElementById('rv-art-ph-{{ job_id }}').style.display='flex'}"
-           style="width:100%;height:100%;object-fit:cover;border-radius:inherit" alt="">
-      <div id="rv-art-ph-{{ job_id }}" style="display:none;width:100%;height:100%;align-items:center;justify-content:center;color:var(--t4);font-size:22px">♪</div>
-    </div>
-    <div class="rv-info">
-      <div class="rv-title">{{ meta.artist or 'Unknown artist' }} — {{ meta.title or 'Unknown title' }}</div>
-      <div class="rv-badges">
-        {% if is_enrichment %}
-        <span class="badge badge-busy">Metadata suggestion</span>
-        {% elif meta.mb_match_source == 'acoustid' %}
-        <span class="badge badge-done" title="Identified by AcoustID audio fingerprint — the audio itself was matched, not just the text metadata">✓ AcoustID confirmed{% if meta.acoustid_confidence %} · {{ "%.0f"|format(meta.acoustid_confidence * 100) }}%{% endif %}</span>
-        {% elif meta.mb_match_source == 'locked_recording' %}
-        {# The fingerprint agreeing with the locked recording is the strongest
-           evidence available — say so instead of showing a bare "confirm this". #}
-        {% if meta.mb_from_acoustid %}
-        <span class="badge badge-done" title="The album batch chose this recording and the AcoustID audio fingerprint agreed — the audio itself was matched, not just the text metadata">✓ AcoustID confirmed{% if meta.acoustid_confidence %} · {{ "%.0f"|format(meta.acoustid_confidence * 100) }}%{% endif %}</span>
-        {% else %}
-        <span class="badge badge-busy" title="Recording chosen by the album batch coordinator — confirm before approving">🔒 locked (album batch)</span>
-        {% endif %}
-        {% elif meta.mb_match_source == 'text_search' %}
-        <span class="badge {% if (meta.text_search_similarity or 0) >= 0.90 %}badge-done{% else %}badge-busy{% endif %}" title="Matched via MusicBrainz text search — confirm metadata before approving">≈ text search{% if meta.text_search_similarity %} · {{ "%.0f"|format(meta.text_search_similarity * 100) }}%{% endif %}</span>
-        {% elif meta.mb_match_source == 'manual' %}
-        <span class="badge badge-done" title="Manually linked to MusicBrainz">✓ Verified</span>
-        {% else %}
-        <span class="badge badge-fail" title="No MusicBrainz match found — review metadata carefully">⚠ Needs Review</span>
-        {% endif %}
-        {% if meta.mb_recording_id %}
-        <a href="https://musicbrainz.org/recording/{{ meta.mb_recording_id }}"
-           target="_blank" class="badge badge-queued" style="text-decoration:none">↗ MB</a>
-        {% endif %}
-        {% if not staging_exists %}
-        <span class="badge badge-fail">File missing</span>
-        {% elif meta.force_staging_reason and not is_enrichment %}
-        <span class="badge badge-warn">⚠ Mismatch</span>
-        {% endif %}
-        {% if album_batch_label %}
-        <span class="badge badge-queued" title="Part of album batch acquisition" style="font-size:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-          ♫ {{ album_batch_label }}
-        </span>
-        {% endif %}
-      </div>
-      {% if query %}
-      <div class="rv-source">{{ query }}</div>
-      {% endif %}
+<article class="review-detail" id="review-{{ job_id }}" data-job-id="{{ job_id }}"
+         data-confidence="{{ confidence|default('probable') }}" tabindex="-1"
+         aria-label="Review {{ meta.title or 'track' }}">
 
-    </div>
-  </div>
-
-  {# ── Alerts ─────────────────────────────────────────────────────────── #}
-  {% if is_enrichment %}
-  <div class="rv-alert rv-alert--warn" style="display:flex;flex-direction:column;gap:2px">
-    <span style="font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em">
-      Enrichment suggestion — fields marked ← show what will change
-      {% if enrich_change_count is defined and enrich_change_count is not none %}
-      <span class="badge badge-warn" style="margin-left:6px;text-transform:none;letter-spacing:0">{{ enrich_change_count }} field{{ 's' if enrich_change_count != 1 }} changing</span>
-      {% endif %}
+  <header class="review-bar">
+    <button type="button" class="icon-btn review-bar__back" data-review-close aria-label="Back to the list">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
+    </button>
+    <span class="review-bar__position" data-review-position></span>
+    <span class="review-bar__edited" data-review-edited hidden>
+      Edited <button type="button" class="link-btn" data-review-discard>Undo edits</button>
     </span>
-    <span style="color:var(--t3);font-size:12px">Approving will write the suggested MB metadata to the existing file in place. Edit any field before approving.</span>
-  </div>
-  {% elif not staging_exists %}
-  <div class="rv-alert rv-alert--error">
-    Staged file no longer exists at {{ meta.title }}. The file may have been cleaned up.
-    Use Re-download to fetch it again.
-  </div>
-  {% elif meta.force_staging_reason %}
-  <div class="rv-alert rv-alert--warn">
-    <div style="font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">⚠ Flagged</div>
-    <div>{{ meta.force_staging_reason }}</div>
-    {% if 'title mismatch' in (meta.force_staging_reason or '')|lower and not is_enrichment %}
-    <div style="font-size:12px;margin-top:6px;color:var(--t3)">The "Different source" panel below is open — search for the correct track or paste a YouTube URL.</div>
-    {% endif %}
-    {% if album_batch_label and meta.album and not is_enrichment %}
-    <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;font-weight:400;text-transform:none;letter-spacing:0;cursor:pointer">
-      <input type="checkbox" id="keep-album-{{ job_id }}" checked
-             data-album="{{ meta.album|e }}"
-             onchange="var inp=this.closest('.card-review').querySelector('[name=album]');inp.value=this.checked?this.dataset.album:''"
-             style="width:14px;height:14px;accent-color:var(--primary)">
-      Keep album grouping: <strong>{{ meta.album }}</strong>
-      <span style="color:var(--t4)">(uncheck to place as single)</span>
-    </label>
-    {% endif %}
-  </div>
-  {% endif %}
-  {% if album_consistency_warning %}
-  <div class="rv-alert rv-alert--warn">⚠ {{ album_consistency_warning }}</div>
-  {% endif %}
-  {% if error %}
-  <div class="rv-alert rv-alert--error">{{ error }}</div>
-  {% endif %}
+    <button type="button" class="icon-btn" data-review-step="-1" aria-label="Previous track">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+    </button>
+    <button type="button" class="icon-btn" data-review-step="1" aria-label="Next track">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
+  </header>
 
-  <div class="rv-comparison" aria-label="Source and destination metadata comparison">
-    <section class="rv-comparison-side">
-      {% if src is defined and src %}
-        {% include "partials/job_source.html" %}
+  <div class="review-body">
+    <div class="review-hero">
+      {% if staging_exists %}
+      <button type="button" class="cover cover--lg" data-sheet-open="art-sheet-{{ job_id }}" aria-label="Change cover art">
+        <img id="rv-cover-img-{{ job_id }}" src="/jobs/{{ job_id }}/cover-art" data-fallback="{{ meta.thumbnail_url or '' }}"
+             onerror="artFallback(this)" alt="">
+      </button>
       {% else %}
-        <h3>Downloaded source</h3>
-        <strong>Original title unavailable</strong>
-        {% if source_url %}
-        <a class="job-source-link" href="{{ source_url }}" target="_blank" rel="noopener noreferrer">Open source ↗ <span class="job-source-url">{{ source_url }}</span></a>
-        {% else %}
-        <span>Source details were not recorded for this item.</span>
+      <span class="cover cover--lg" aria-hidden="true"></span>
+      {% endif %}
+      <div class="review-hero__text">
+        <h2 class="review-title" data-mirror="title">{{ meta.title or 'Unknown title' }}</h2>
+        <p class="review-artist" data-mirror="artist">{{ meta.artist or 'Unknown artist' }}</p>
+        <p class="review-album">
+          <span data-mirror="album" data-mirror-empty="Single">{{ meta.album or 'Single' }}</span>
+          <span data-mirror="year" data-mirror-prefix=" · ">{% if meta.year %} · {{ meta.year }}{% endif %}</span>
+          <span data-mirror="track_number" data-mirror-prefix=" · Track ">{% if meta.track_number %} · Track {{ meta.track_number }}{% endif %}</span>
+        </p>
+        {% if staging_exists %}
+        <button type="button" class="btn btn-sm btn-ghost" data-sheet-open="edit-sheet-{{ job_id }}">Edit details</button>
         {% endif %}
+      </div>
+    </div>
+
+    {% if error|default(none) %}
+    <div class="notice notice--danger" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <section class="review-status review-status--{{ match.tone }}" aria-label="Match">
+      <p class="review-status__label">{{ match.label }}{% if match.percent %}<span class="review-status__percent">{{ match.percent }}%</span>{% endif %}</p>
+      <p>{{ match.detail }}</p>
+      {% if album_consistency_warning %}<p>{{ album_consistency_warning }}</p>{% endif %}
+      {% if staging_exists and match.tone == 'flagged' and album_batch_label and album_name and not is_enrichment %}
+      <label class="review-status__choice">
+        <input type="checkbox" checked data-keep-album="{{ album_name }}">
+        <span>Keep it on the album {{ album_name }}</span>
+      </label>
       {% endif %}
     </section>
-    <section class="rv-comparison-side{% if confidence|default('probable') != 'verified' %} rv-comparison-side--check{% endif %}">
-      <h3>{% if is_enrichment %}Suggested metadata{% else %}Will be saved as{% endif %}</h3>
-      <strong>{{ meta.artist or 'Unknown artist' }} — {{ meta.title or 'Unknown title' }}</strong>
-      <span>
-        {% if meta.album %}{{ meta.album }}{% if meta.track_number %} · track {{ meta.track_number }}{% endif %}{% else %}Singles{% endif %}
-        {% if meta.year %} · {{ meta.year }}{% endif %}
-      </span>
-      <small>{{ review_reason|default('Confirm the metadata before approving') }}</small>
+
+    {% if changes|default([]) %}
+    <section class="review-section">
+      <h3 class="review-section__title">What changes</h3>
+      <dl class="change-list">
+        {% for change in changes %}
+        <dt>{{ change.label }}</dt>
+        <dd><s>{{ change.was if change.was not in (none, '') else 'Empty' }}</s>
+          <span data-mirror="{{ change.field }}" data-mirror-empty="Empty">{{ change.now if change.now not in (none, '') else 'Empty' }}</span></dd>
+        {% endfor %}
+      </dl>
     </section>
+    {% endif %}
+
+    <section class="review-section">
+      <h3 class="review-section__title">{% if is_enrichment %}Your file{% else %}Downloaded source{% endif %}</h3>
+      {% if not is_enrichment %}
+      <p class="source-title">{{ (src.title if src|default(none) else '') or 'Original title unavailable' }}</p>
+      {% if src|default(none) and (src.channel or src.duration or src.hints) %}
+      <p class="source-meta">
+        {% if src.channel %}<span>{{ src.channel }}</span>{% endif %}
+        {% if src.duration %}<span>{{ src.duration }}</span>{% endif %}
+        {% for h in src.hints %}<span class="src-hint src-hint--{{ h.kind }}">{{ h.label }}</span>{% endfor %}
+      </p>
+      {% endif %}
+      {% endif %}
+      <div class="review-section__actions">
+        {% if staging_exists %}
+        <button type="button" class="btn btn-tonal play-btn play-btn--wide" data-id="staged:{{ job_id }}" data-play-label="Listen"
+                data-title="{{ meta.title or 'Track' }}"
+                onclick="playJobStaged('{{ job_id }}', this.dataset.title)">▶ Listen</button>
+        {% endif %}
+        {% if not is_enrichment %}
+        <button type="button" class="btn btn-tonal" data-source-toggle aria-expanded="{{ 'true' if show_src_panel else 'false' }}"
+                aria-controls="src-panel-{{ job_id }}">Replace source</button>
+        {% endif %}
+        {% if source_url and not is_enrichment %}
+        <a class="btn btn-text" href="{{ source_url }}" target="_blank" rel="noopener noreferrer">Open source ↗</a>
+        {% endif %}
+      </div>
+
+      {% if not is_enrichment %}
+      <div id="src-panel-{{ job_id }}" class="source-panel"{% if not show_src_panel %} hidden{% endif %}>
+        <form class="mb-search-row"
+              hx-get="/jobs/{{ job_id }}/search-source"
+              hx-target="#src-results-{{ job_id }}"
+              hx-trigger="submit">
+          <input class="rv-input" name="q" type="search" enterkeyhint="search"
+                 value="{{ (meta.artist or '') ~ ' ' ~ (meta.title or '') }}"
+                 aria-label="Search YouTube for another source" placeholder="Search YouTube…" autocomplete="off">
+          <button type="submit" class="btn btn-tonal">
+            Search <span class="htmx-indicator"><span class="spinner"></span></span>
+          </button>
+        </form>
+        {# Loads the ranked results the first time the panel is shown, and only then. #}
+        <div id="src-results-{{ job_id }}"
+             hx-get="/jobs/{{ job_id }}/search-source"
+             hx-trigger="intersect once"
+             hx-swap="innerHTML"><p class="muted"><span class="spinner"></span> Searching for other versions…</p></div>
+      </div>
+      {% endif %}
+    </section>
+
+    {# Which album it joins and who can see it; follows the edits. #}
+    {% if staging_exists and not is_enrichment %}
+    <div id="dest-preview-{{ job_id }}"
+         hx-get="/jobs/{{ job_id }}/dest-preview"
+         hx-trigger="load, change from:#review-{{ job_id }} delay:400ms, audioreap-visibility from:body"
+         hx-include="#{{ form_id }}"
+         hx-swap="innerHTML"></div>
+    {% endif %}
+
+    <details class="review-tech">
+      <summary>Technical details</summary>
+      <dl class="tech-list">
+        <dt>Matched by</dt>
+        <dd>
+          {%- if meta.mb_from_acoustid|default(false) or meta.mb_match_source == 'acoustid' %}AcoustID audio fingerprint{% if meta.acoustid_confidence %}, {{ "%.0f"|format(meta.acoustid_confidence * 100) }}% similar{% endif %}
+          {%- elif meta.mb_match_source == 'text_search' %}MusicBrainz text search{% if meta.text_search_similarity %}, {{ "%.0f"|format(meta.text_search_similarity * 100) }}% alike{% endif %}
+          {%- elif meta.mb_match_source == 'locked_recording' %}The album's track list
+          {%- elif meta.mb_match_source == 'manual' %}You
+          {%- else %}Nothing{% endif -%}
+        </dd>
+        {% if meta.mb_recording_id %}
+        <dt>Recording ID</dt>
+        <dd><a href="https://musicbrainz.org/recording/{{ meta.mb_recording_id }}" target="_blank" rel="noopener">{{ meta.mb_recording_id }}</a></dd>
+        {% endif %}
+        {% if meta.mb_release_id %}
+        <dt>Release ID</dt>
+        <dd><a href="https://musicbrainz.org/release/{{ meta.mb_release_id }}" target="_blank" rel="noopener">{{ meta.mb_release_id }}</a></dd>
+        {% endif %}
+        {% if album_batch_label %}<dt>Requested as part of</dt><dd>{{ album_batch_label }}</dd>{% endif %}
+        {% if query %}<dt>Searched for</dt><dd>{{ query }}</dd>{% endif %}
+        {% if meta.source_codec or meta.source_bitrate_kbps %}
+        <dt>Audio</dt><dd>{{ meta.source_codec or '' }}{% if meta.source_bitrate_kbps %} {{ meta.source_bitrate_kbps }} kbps{% endif %}</dd>
+        {% endif %}
+        {% if source_url %}<dt>Source URL</dt><dd>{{ source_url }}</dd>{% endif %}
+        {% if staging_exists and not is_enrichment %}<dt>Saved as</dt><dd id="dest-path-{{ job_id }}">…</dd>{% endif %}
+        {% for label, value in [('Title from', meta.prov_title), ('Artist from', meta.prov_artist), ('Album from', meta.prov_album), ('Year from', meta.prov_year), ('Recording from', meta.prov_recording)] if value %}
+        <dt>{{ label }}</dt><dd>{{ value }}</dd>
+        {% endfor %}
+        {% if show_multi_artists %}<dt>ARTISTS tag</dt><dd>{{ parsed_artists|join(', ') }}</dd>{% endif %}
+      </dl>
+      {% if meta.candidates %}
+      <h4 class="review-section__title">Recordings considered</h4>
+      <ol class="candidate-list">
+        {% for c in meta.candidates %}
+        <li>
+          <a href="https://musicbrainz.org/recording/{{ c.recording_id }}" target="_blank" rel="noopener">{{ c.title }} — {{ c.artist }}</a>
+          <span class="candidate-list__score" title="Text {{ "%.2f"|format(c.text_sim) }}{% if c.query_sim %}, query {{ "%.2f"|format(c.query_sim) }}{% endif %}">
+            {{ "%.2f"|format(c.combined) }}{% if c.acoustid_match %} · fingerprint{% endif %}{% if loop.first %} · chosen{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ol>
+      {% endif %}
+    </details>
   </div>
 
-  {# ── Metadata form (disabled if file missing) ────────────────────────── #}
-  <form class="rv-form"
+  <form class="review-actions" id="{{ form_id }}"
         hx-post="/jobs/{{ job_id }}/approve"
-        hx-target="#job-{{ job_id }}"
-        hx-swap="outerHTML"
-        hx-indicator="#approve-btn-{{ job_id }}">
+        hx-target="#review-{{ job_id }}"
+        hx-swap="outerHTML">
+    <button type="button" class="btn btn-ghost btn-reject"
+            hx-post="/jobs/{{ job_id }}/reject"
+            hx-target="#review-{{ job_id }}"
+            hx-swap="outerHTML"
+            hx-confirm="{% if is_enrichment %}Dismiss this enrichment suggestion?{% else %}Reject this track and move its staged file to Trash?{% endif %}"
+            data-confirm-title="{% if is_enrichment %}Dismiss suggestion?{% else %}Reject {{ meta.title or 'track' }}?{% endif %}"
+            data-confirm-message="{% if is_enrichment %}Dismiss this metadata suggestion without changing the library file.{% else %}Reject this review item and move its staged file to Trash.{% endif %}"
+            {% if not is_enrichment %}data-confirm-recovery="You can undo this action or restore the file later from Failed jobs."{% endif %}
+            data-confirm-action-label="{% if is_enrichment %}Dismiss{% else %}Move to Trash{% endif %}"
+            data-confirm-variant="danger">{% if is_enrichment %}Dismiss{% else %}Reject{% endif %}</button>
+    {% if staging_exists %}
+    {# Saving moves on to the next track, so a whole queue is one button. #}
+    <button type="submit" class="btn" id="approve-btn-{{ job_id }}" name="advance" value="next">
+      {% if is_enrichment %}Apply changes{% else %}Save to library{% endif %}
+    </button>
+    {% else %}
+    <button type="button" class="btn"
+            hx-post="/jobs/{{ job_id }}/requeue"
+            hx-target="#review-{{ job_id }}"
+            hx-swap="outerHTML">Re-download</button>
+    {% endif %}
+  </form>
 
-    <div class="rv-grid">
-      <div class="rv-field rv-field--full">
-        <label class="rv-label">Title</label>
-        <input class="rv-input" name="title" value="{{ meta.title or '' }}"
-               autocomplete="off" {% if not staging_exists %}disabled{% endif %}>
-        {% if is_enrichment and meta.current_title and meta.current_title != meta.title %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>{{ meta.current_title }}</strong></div>
-        {% endif %}
-      </div>
-      <div class="rv-field rv-field--full">
-        <label class="rv-label">Artist</label>
-        <input class="rv-input" name="artist" value="{{ meta.artist or '' }}"
-               list="artist-list-rv-{{ job_id }}"
-               autocomplete="off" {% if not staging_exists %}disabled{% endif %}>
-        <datalist id="artist-list-rv-{{ job_id }}">
-          {% for a in artist_names|default([]) %}<option value="{{ a }}">{% endfor %}
-        </datalist>
-        {% if is_enrichment and meta.current_artist and meta.current_artist != meta.artist %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>{{ meta.current_artist }}</strong></div>
-        {% endif %}
-        {% if meta.original_artist and meta.original_artist != meta.artist %}
-        {# The credit ARTIST gave up so the album groups under one artist. It is
-           written to ORIGINALARTIST either way, so this is reversible. #}
-        <div style="font-size:11px;color:var(--t4);margin-top:2px">
-          {% if meta.is_compilation %}performed by{% else %}credited as{% endif %}
-          <strong>{{ meta.original_artist }}</strong> · kept in ORIGINALARTIST
-        </div>
-        {% endif %}
-        {% if show_multi_artists %}
-        <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center">
-          <span style="font-size:11px;color:var(--t4)">→ ARTISTS:</span>
-          {% for a in parsed_artists %}
-          <span class="badge badge-queued" style="font-size:11px">{{ a }}</span>
-          {% endfor %}
-          <span style="font-size:11px;color:var(--t4)">(written as separate Vorbis entries)</span>
-        </div>
-        {% endif %}
-      </div>
-      <div class="rv-field rv-field--full">
-        <label class="rv-label">Album</label>
-        <input class="rv-input" name="album" value="{{ meta.album or '' }}"
-               list="album-list-rv-{{ job_id }}"
-               placeholder="Leave blank for Singles" autocomplete="off"
+  {% if staging_exists %}
+  <dialog class="sheet" id="edit-sheet-{{ job_id }}" aria-labelledby="edit-title-{{ job_id }}" data-editor>
+    <header class="sheet__bar">
+      <h2 id="edit-title-{{ job_id }}">Edit details</h2>
+      <button type="button" class="btn btn-sm" data-sheet-close>Done</button>
+    </header>
+    <div class="sheet__body">
+      {{ field('Title', 'title', meta.title or '') }}
+      {% call field('Artist', 'artist', meta.artist or '', extra='list="artist-list-rv-' ~ job_id ~ '"') %}
+      <datalist id="artist-list-rv-{{ job_id }}">
+        {% for a in artist_names|default([]) %}<option value="{{ a }}">{% endfor %}
+      </datalist>
+      {% if meta.original_artist and meta.original_artist != meta.artist %}
+      {# The credit ARTIST gave up so the album groups under one artist. It is
+         written to ORIGINALARTIST either way, so this is reversible. #}
+      <p class="field__help">{% if meta.is_compilation %}Performed by{% else %}Credited as{% endif %}
+        <strong>{{ meta.original_artist }}</strong>, kept in ORIGINALARTIST</p>
+      {% endif %}
+      {% endcall %}
+      <div class="field">
+        <label class="field__label" for="rv-album-{{ job_id }}">Album</label>
+        <input class="rv-input" id="rv-album-{{ job_id }}" name="album" value="{{ album_name }}" form="{{ form_id }}"
+               list="album-list-rv-{{ job_id }}" placeholder="Empty means single" autocomplete="off"
                hx-get="/jobs/{{ job_id }}/suggest-track-number"
                hx-trigger="change"
-               hx-vals="js:{album: this.value, title: this.closest('form').querySelector('[name=title]').value}"
+               hx-include="#rv-title-{{ job_id }}"
                hx-target="#tn-suggest-{{ job_id }}"
-               hx-swap="innerHTML"
-               {% if not staging_exists %}disabled{% endif %}>
+               hx-swap="innerHTML">
         <datalist id="album-list-rv-{{ job_id }}">
           {% for a in album_names|default([]) %}<option value="{{ a }}">{% endfor %}
         </datalist>
-        {% if is_enrichment and meta.current_album != None and meta.current_album != meta.album %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>{{ meta.current_album or '(none)' }}</strong></div>
-        {% endif %}
       </div>
-      <div class="rv-field">
-        <label class="rv-label">Year</label>
-        <input class="rv-input" name="year" type="number"
-               value="{{ meta.year or '' }}" placeholder="YYYY"
-               autocomplete="off" {% if not staging_exists %}disabled{% endif %}>
-        {% if is_enrichment and meta.current_year != None and meta.current_year != meta.year %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>{{ meta.current_year }}</strong></div>
+      <div class="field-pair">
+        {{ field('Year', 'year', meta.year or '', type='number', extra='inputmode="numeric"') }}
+        {% call field('Track number', 'track_number', meta.track_number or '', type='number', extra='inputmode="numeric"') %}
+        {% if candidate_track_number and candidate_track_number != meta.track_number %}
+        <p class="field__help">Number {{ candidate_track_number }} on the album's track list</p>
         {% endif %}
+        <p class="field__help" id="tn-suggest-{{ job_id }}"></p>
+        {% endcall %}
       </div>
-      <div class="rv-field">
-        <label class="rv-label">Track #</label>
-        <input class="rv-input" name="track_number" type="number"
-               value="{{ meta.track_number or '' }}"
-               autocomplete="off" {% if not staging_exists %}disabled{% endif %}>
-        {% if is_enrichment and meta.current_track_number != None and meta.current_track_number != meta.track_number %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>{{ meta.current_track_number }}</strong></div>
-        {% elif candidate_track_number %}
-        <div style="font-size:11px;color:var(--t4);margin-top:2px">tracklist: <strong>{{ candidate_track_number }}</strong></div>
-        {% endif %}
-        <span id="tn-suggest-{{ job_id }}" style="font-size:11px;color:var(--accent)"></span>
+      {% call field('Genre', 'genre', meta.genre or '', extra='list="genre-list-rv-' ~ job_id ~ '"') %}
+      <datalist id="genre-list-rv-{{ job_id }}">
+        {% for g in genres|default([]) %}<option value="{{ g }}">{% endfor %}
+      </datalist>
+      {% if meta.mb_genres %}
+      <div class="chip-row" role="group" aria-label="Suggested genres">
+        {% for g in meta.mb_genres %}<button type="button" class="chip" data-fill="rv-genre-{{ job_id }}" data-value="{{ g }}">{{ g }}</button>{% endfor %}
       </div>
-      <div class="rv-field rv-field--full">
-        <label class="rv-label">Genre <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4)">(one genre preferred)</span></label>
-        <input class="rv-input" name="genre" id="genre-input-{{ job_id }}" value="{{ meta.genre or '' }}"
-               list="genre-list-rv-{{ job_id }}"
-               placeholder="e.g. Folk, Electronic, Jazz…"
-               autocomplete="off" {% if not staging_exists %}disabled{% endif %}>
-        <datalist id="genre-list-rv-{{ job_id }}">
-          {% for g in genres|default([]) %}<option value="{{ g }}">{% endfor %}
-        </datalist>
-        {% if meta.mb_genres %}
-        <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">
-          <span style="font-size:11px;color:var(--t4);align-self:center">Suggested:</span>
-          {% for g in meta.mb_genres %}
-          <button type="button" class="badge badge-queued"
-                  style="cursor:pointer;border:none;font-size:11px"
-                  onclick="document.getElementById('genre-input-{{ job_id }}').value='{{ g|e }}'">{{ g }}</button>
-          {% endfor %}
-        </div>
-        {% endif %}
-      </div>
-      <div class="rv-field rv-field--full">
-        <label class="rv-label">
-          Recording ID
-          <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4)">(MusicBrainz)</span>
-          {% if meta.mb_recording_id %}
-          <a href="https://musicbrainz.org/recording/{{ meta.mb_recording_id }}" target="_blank" style="font-size:10px">↗</a>
-          {% endif %}
-        </label>
-        <input class="rv-input rv-input--mono" name="mb_recording_id"
-               value="{{ meta.mb_recording_id or '' }}"
-               placeholder="paste a MusicBrainz recording ID, or use Search above"
-               autocomplete="off" {% if not staging_exists %}disabled{% endif %}>
-        {% if is_enrichment and not meta.current_mb_recording_id and meta.mb_recording_id %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>(none — this will be written for the first time)</strong></div>
-        {% elif is_enrichment and meta.current_mb_recording_id and meta.current_mb_recording_id != meta.mb_recording_id %}
-        <div style="font-size:11px;color:var(--warn);margin-top:2px">← was: <strong>{{ meta.current_mb_recording_id }}</strong></div>
-        {% endif %}
-      </div>
+      {% endif %}
+      {% endcall %}
+      {{ field('MusicBrainz recording ID', 'mb_recording_id', meta.mb_recording_id or '') }}
+
+      <section class="review-section" id="mb-panel-{{ job_id }}">
+        <h3 class="review-section__title">Find the recording in MusicBrainz</h3>
+        <form class="mb-search-row"
+              hx-get="/jobs/{{ job_id }}/mb-search"
+              hx-target="#mb-results-{{ job_id }}"
+              hx-trigger="submit">
+          {% if meta.duration_seconds %}<input type="hidden" name="duration" value="{{ meta.duration_seconds }}">{% endif %}
+          <input class="rv-input" name="q" type="search" enterkeyhint="search"
+                 value="{{ (meta.artist or '') ~ ' - ' ~ (meta.title or '') }}"
+                 aria-label="Artist and title" placeholder="Artist - Title" autocomplete="off">
+          <button type="submit" class="btn btn-tonal">
+            Search <span class="htmx-indicator"><span class="spinner"></span></span>
+          </button>
+        </form>
+        <div id="mb-results-{{ job_id }}" class="mb-results"></div>
+      </section>
     </div>
+  </dialog>
 
-    {# ── Provenance (collapsed) ──────────────────────────────────────────── #}
-    {% if meta.prov_title or meta.prov_recording %}
-    <details style="padding:8px 16px;border-top:1px solid var(--b1)">
-      <summary style="font-size:11px;color:var(--t4);cursor:pointer;user-select:none;letter-spacing:.04em">Where did this metadata come from?</summary>
-      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--t3)">
-        {% if meta.prov_title %}<span><span style="color:var(--t4)">Title:</span> {{ meta.prov_title }}</span>{% endif %}
-        {% if meta.prov_artist %}<span><span style="color:var(--t4)">Artist:</span> {{ meta.prov_artist }}</span>{% endif %}
-        {% if meta.prov_album %}<span><span style="color:var(--t4)">Album:</span> {{ meta.prov_album }}</span>{% endif %}
-        {% if meta.prov_year %}<span><span style="color:var(--t4)">Year:</span> {{ meta.prov_year }}</span>{% endif %}
-        {% if meta.prov_recording %}<span><span style="color:var(--t4)">Recording ID:</span> {{ meta.prov_recording }}</span>{% endif %}
-      </div>
-    </details>
-    {% endif %}
-
-    {# ── Match candidates (Phase 1 observability) ─────────────────────────── #}
-    {% if meta.candidates %}
-    <details style="padding:8px 16px;border-top:1px solid var(--b1)">
-      <summary style="font-size:11px;color:var(--t4);cursor:pointer;user-select:none;letter-spacing:.04em">
-        Match candidates ({{ meta.candidates|length }}) — how this was ranked
-      </summary>
-      <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
-        {% for c in meta.candidates %}
-        <div style="display:flex;align-items:baseline;gap:8px;font-size:11px;{% if not loop.first %}opacity:.75{% endif %}">
-          <span style="color:var(--t4);min-width:14px">{{ loop.index }}.</span>
-          <a href="https://musicbrainz.org/recording/{{ c.recording_id }}" target="_blank"
-             style="color:var(--t2);text-decoration:none;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-            {{ c.title }} <span style="color:var(--t4)">— {{ c.artist }}</span>
-          </a>
-          {% if loop.first %}<span class="badge badge-done" style="font-size:9px;padding:1px 5px">won</span>{% endif %}
-          {% if c.acoustid_match %}<span class="badge badge-queued" style="font-size:9px;padding:1px 5px" title="AcoustID fingerprint matched this recording">♪</span>{% endif %}
-          <span style="font-family:var(--font-mono);color:var(--accent);white-space:nowrap" title="combined score">{{ "%.2f"|format(c.combined) }}</span>
-          <span style="font-family:var(--font-mono);color:var(--t4);white-space:nowrap" title="text {{ "%.2f"|format(c.text_sim) }}{% if c.query_sim %} · query {{ "%.2f"|format(c.query_sim) }}{% endif %}{% if c.acoustid_match %} · +AcoustID{% endif %}">
-            t{{ "%.2f"|format(c.text_sim) }}{% if c.query_sim %} q{{ "%.2f"|format(c.query_sim) }}{% endif %}
-          </span>
-        </div>
-        {% endfor %}
-      </div>
-    </details>
-    {% endif %}
-
-    <div class="rv-tools">
-      {% if staging_exists %}
-      <button type="button" class="btn btn-sm btn-ghost"
-              data-review-mb
-              onclick="togglePanel('mb-panel-{{ job_id }}','src-panel-{{ job_id }}','art-panel-{{ job_id }}')"
-              title="Search MusicBrainz to override the matched recording — keyboard: s">
-        Find recording <kbd class="rv-kbd">s</kbd>
-      </button>
-      <button type="button" class="btn btn-sm btn-ghost"
-              data-review-play
-              onclick="playJobStaged('{{ job_id }}','{{ meta.title|e }}')" title="Preview the staged audio file before approving — keyboard: p">▶ Play <kbd class="rv-kbd">p</kbd></button>
-      <button type="button" class="btn btn-sm btn-ghost"
-              onclick="togglePanel('art-panel-{{ job_id }}','mb-panel-{{ job_id }}','src-panel-{{ job_id }}')"
-              title="Search for and embed album cover art">
-        Cover art
-      </button>
-      {% if not is_enrichment %}
-      <button type="button" class="btn btn-sm btn-ghost"
-              onclick="togglePanel('src-panel-{{ job_id }}','mb-panel-{{ job_id }}','art-panel-{{ job_id }}')"
-              title="Swap to a different YouTube source — re-downloads the audio, keeps all metadata">
-        Different source
-      </button>
-      {% endif %}
-      {% else %}
-      {% if not is_enrichment %}
-      <button type="button" class="btn btn-sm btn-ghost"
-              onclick="document.getElementById('src-panel-{{ job_id }}').classList.remove('hidden')">
-        Different source
-      </button>
-      {% endif %}
-      {% endif %}
+  <dialog class="sheet" id="art-sheet-{{ job_id }}" aria-labelledby="art-title-{{ job_id }}">
+    <header class="sheet__bar">
+      <h2 id="art-title-{{ job_id }}">Cover art</h2>
+      <button type="button" class="btn btn-sm" data-sheet-close>Done</button>
+    </header>
+    <div class="sheet__body">
+      <form class="mb-search-row"
+            hx-get="/art/search"
+            hx-target="#art-results-{{ job_id }}"
+            hx-swap="innerHTML"
+            hx-trigger="submit">
+        <input class="rv-input" name="q" type="search" enterkeyhint="search"
+               value="{{ (meta.artist or '') ~ ' ' ~ (meta.album or meta.title or '') }}"
+               aria-label="Artist and album" placeholder="Artist Album…" autocomplete="off">
+        {% if meta.mb_release_id %}<input type="hidden" name="release_id" value="{{ meta.mb_release_id }}">{% endif %}
+        <input type="hidden" name="apply_url" value="/jobs/{{ job_id }}/apply-art">
+        <input type="hidden" name="result_target" value="#art-apply-status-{{ job_id }}">
+        <input type="hidden" name="page_key" value="{{ job_id }}">
+        <button type="submit" class="btn btn-tonal">
+          Search <span class="htmx-indicator"><span class="spinner"></span></span>
+        </button>
+      </form>
+      <div id="art-apply-status-{{ job_id }}" role="status"></div>
+      <div id="art-results-{{ job_id }}" class="mb-results"></div>
     </div>
-
-    <div class="rv-actions">
-      {% if staging_exists %}
-      <button type="submit" class="btn btn-lg rv-approve" id="approve-btn-{{ job_id }}" title="Keyboard: a">
-        {% if is_enrichment %}✓ Apply suggestions{% else %}✓ Save to library{% endif %}
-        <kbd class="rv-kbd">a</kbd>
-        <span class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-      <button type="submit" class="btn btn-sm btn-success rv-approve-next"
-              name="advance" value="next"
-              title="Approve this track and open the next review item">
-        {% if is_enrichment %}Apply &amp; next{% else %}Save &amp; next{% endif %}
-      </button>
-      {% else %}
-      <button type="button" class="btn btn-lg btn-ghost"
-              hx-post="/jobs/{{ job_id }}/requeue"
-              hx-target="#job-{{ job_id }}"
-              hx-swap="outerHTML">
-        Re-download
-        <span class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-
-      {% endif %}
-      <button type="button" class="btn btn-sm rv-reject"
-              hx-post="/jobs/{{ job_id }}/reject"
-              hx-target="#job-{{ job_id }}"
-              hx-swap="outerHTML"
-              hx-confirm="{% if is_enrichment %}Dismiss this enrichment suggestion?{% else %}Reject this track and move its staged file to Trash?{% endif %}"
-              data-confirm-title="{% if is_enrichment %}Dismiss suggestion?{% else %}Reject {{ meta.title or 'track' }}?{% endif %}"
-              data-confirm-message="{% if is_enrichment %}Dismiss this metadata suggestion without changing the library file.{% else %}Reject this review item and move its staged file to Trash.{% endif %}"
-              {% if not is_enrichment %}data-confirm-recovery="You can undo this action or restore the file later from Failed jobs."{% endif %}
-              data-confirm-action-label="{% if is_enrichment %}Dismiss{% else %}Move to Trash{% endif %}"
-              data-confirm-variant="danger"
-              title="Keyboard: r">
-        {% if is_enrichment %}Dismiss{% else %}Reject{% endif %} <kbd class="rv-kbd">r</kbd>
-      </button>
-      <details class="rv-shortcuts">
-        <summary aria-label="Keyboard shortcut help" title="Keyboard shortcut help">?</summary>
-        <div><kbd>a</kbd> approve<br><kbd>r</kbd> reject<br><kbd>p</kbd> preview<br><kbd>s</kbd> find recording</div>
-      </details>
-    </div>
-  </form>
-
-  {# ── Destination preview (read-only; updates as metadata is edited) ───── #}
-  {% if staging_exists and not is_enrichment %}
-  <div id="dest-preview-{{ job_id }}"
-       hx-get="/jobs/{{ job_id }}/dest-preview"
-       hx-trigger="load, change from:#job-{{ job_id }} delay:400ms, audioreap-visibility from:body"
-       hx-include="#job-{{ job_id }} .rv-form"
-       hx-swap="innerHTML"></div>
+  </dialog>
   {% endif %}
-
-  {# ── MB search panel (requires staged file to apply result) ─────────── #}
-  {% if staging_exists %}
-  <div id="mb-panel-{{ job_id }}" class="mb-panel {% if not show_mb_search %}hidden{% endif %}">
-    <div style="font-size:11px;color:var(--t3);margin-bottom:8px;font-weight:600;text-transform:uppercase;letter-spacing:.06em">Find recording in MusicBrainz</div>
-    <form class="mb-search-row"
-          hx-get="/jobs/{{ job_id }}/mb-search"
-          hx-target="#mb-results-{{ job_id }}"
-          hx-trigger="submit">
-      {% if meta.duration_seconds %}<input type="hidden" name="duration" value="{{ meta.duration_seconds }}">{% endif %}
-      <input class="rv-input" name="q" type="text"
-             value="{{ (meta.artist or '') ~ ' - ' ~ (meta.title or '') }}"
-             placeholder="Artist - Title" autocomplete="off">
-      <button type="submit" class="btn btn-sm btn-ghost">
-        Search <span class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-    </form>
-    <div id="mb-results-{{ job_id }}" class="mb-results"></div>
-  </div>
-  {% endif %}{# /staging_exists for MB panel #}
-
-  {# ── Source replacement panel — shown with no file too (ghost track case) #}
-  {% if not is_enrichment %}
-  <div id="src-panel-{{ job_id }}" class="mb-panel {% if not show_src_panel %}hidden{% endif %}">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
-      <div style="font-size:11px;color:var(--t3);font-weight:600;text-transform:uppercase;letter-spacing:.06em">Find a different YouTube version</div>
-      {% if meta.source_codec or meta.source_bitrate_kbps %}
-      <span style="font-size:11px;color:var(--t3)">Current:
-        {% if meta.source_codec %}<strong>{{ meta.source_codec }}</strong>{% endif %}
-        {% if meta.source_bitrate_kbps %}
-        <strong style="color:{% if meta.source_bitrate_kbps >= 200 %}var(--success){% elif meta.source_bitrate_kbps >= 128 %}var(--t2){% else %}var(--danger){% endif %}">{{ meta.source_bitrate_kbps }}k</strong>
-        {% endif %}
-      </span>
-      {% endif %}
-    </div>
-    <form class="mb-search-row"
-          hx-get="/jobs/{{ job_id }}/search-source"
-          hx-target="#src-results-{{ job_id }}"
-          hx-trigger="submit">
-      <input class="rv-input" name="q" type="text"
-             value="{{ (meta.artist or '') ~ ' ' ~ (meta.title or '') }}"
-             placeholder="Search YouTube…" autocomplete="off">
-      <button type="submit" class="btn btn-sm btn-ghost">
-        Search <span class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-    </form>
-    {# Auto-load the ranked pool the first time the panel is revealed (lazy: one
-       search, only when opened) — no q means the endpoint uses the track's own
-       artist/title. The manual box above re-searches with a custom query. #}
-    <div id="src-results-{{ job_id }}"
-         hx-get="/jobs/{{ job_id }}/search-source"
-         hx-trigger="intersect once"
-         hx-swap="innerHTML"></div>
-  </div>
-  {% endif %}
-
-  {# ── Cover art search panel ──────────────────────────────────────────── #}
-  {% if staging_exists %}
-  <div id="art-panel-{{ job_id }}" class="mb-panel hidden">
-    <div style="font-size:11px;color:var(--t3);margin-bottom:8px;font-weight:600;text-transform:uppercase;letter-spacing:.06em">Search for cover art</div>
-    <form class="mb-search-row"
-          hx-get="/art/search"
-          hx-target="#art-results-{{ job_id }}"
-          hx-swap="innerHTML"
-          hx-indicator="#art-search-spin-{{ job_id }}"
-          hx-trigger="submit">
-      <input class="rv-input" name="q" type="text"
-             value="{{ (meta.artist or '') ~ ' ' ~ (meta.album or meta.title or '') }}"
-             placeholder="Artist Album…" autocomplete="off">
-      {% if meta.mb_release_id %}
-      <input type="hidden" name="release_id" value="{{ meta.mb_release_id }}">
-      {% endif %}
-      <input type="hidden" name="apply_url" value="/jobs/{{ job_id }}/apply-art">
-      <input type="hidden" name="result_target" value="#art-apply-status-{{ job_id }}">
-      <input type="hidden" name="page_key" value="{{ job_id }}">
-      <button type="submit" class="btn btn-sm btn-ghost">
-        Search <span id="art-search-spin-{{ job_id }}" class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-    </form>
-    <div id="art-results-{{ job_id }}" class="mb-results"></div>
-    <div id="art-apply-status-{{ job_id }}" style="font-size:12px;margin-top:4px"></div>
-  </div>
-  {% endif %}{# /staging_exists for art panel #}
-
-</div>
+</article>

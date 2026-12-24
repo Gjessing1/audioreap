@@ -1,4 +1,4 @@
-<div class="card card-review" id="job-{{ job_id }}" data-state="failed">
+<div class="card card-review" id="job-{{ job_id }}" data-job-id="{{ job_id }}" data-state="failed">
 
   {# ── Header ─────────────────────────────────────────────────────────── #}
   <div class="rv-header">
@@ -21,7 +21,7 @@
   {# ── Failure reason ─────────────────────────────────────────────────── #}
   {% if error %}
   <div class="rv-alert rv-alert--error">
-    <div style="font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">Download failed</div>
+    <div style="font-weight:600;font-size:12px;margin-bottom:4px">Download failed</div>
     <div>{{ error }}</div>
     <div style="font-size:12px;margin-top:6px;color:var(--t3)">The original source is unusable. Pick a different YouTube version below, or paste a URL — the track's metadata is kept, only the audio source changes.</div>
   </div>
@@ -29,7 +29,7 @@
 
   {# ── Source replacement panel (auto-opens, reuses the review flow) ───── #}
   <div id="src-panel-{{ job_id }}" class="mb-panel">
-    <div style="font-size:11px;color:var(--t3);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">Find a different YouTube version</div>
+    <div style="font-size:12px;color:var(--t3);font-weight:600;margin-bottom:8px">Find a different YouTube version</div>
     <form class="mb-search-row"
           hx-get="/jobs/{{ job_id }}/search-source"
           hx-target="#src-results-{{ job_id }}"

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import tempfile
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -17,7 +18,8 @@ from fastapi import Depends, FastAPI, Form, Request
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from service.api.routes import acquire, discography
+from service.acquisition import queue
+from service.api.routes import acquire, discography, jobs
 from service.api.shared import _acquisition_receipt
 from service.api.webui import router
 from service.config import settings
@@ -28,11 +30,13 @@ from service.db.schema import (
     AlbumAcquisitionJob,
     Artist,
     Base,
+    ReplacementRequest,
     Track,
     TrackFile,
 )
 from service.db.session import get_session
-from service.metadata import musicbrainz
+from service.metadata import artwork, musicbrainz
+from service.navidrome import client as navidrome
 from service.providers import ytdlp
 from tests.unit.test_jobs_triage import _row
 from tests.unit.test_template_contracts import _meta
@@ -43,6 +47,8 @@ settings.music_dir = AUDIT_DIR / "music"
 settings.staging_dir = AUDIT_DIR / "staging"
 settings.cache_dir = AUDIT_DIR / "cache"
 settings.data_dir = AUDIT_DIR
+settings.tmp_acquire_dir = AUDIT_DIR / "tmp"
+settings.navidrome_url = ""
 settings.private_subdir = ""
 settings.lyrics_enabled = False
 engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -91,10 +97,11 @@ musicbrainz.search_artists = lambda *args: [SimpleNamespace(
     artist_id=f"artist-{i}", name=name, disambiguation=detail, score=score,
 ) for i, (name, detail, score) in enumerate(ARTISTS)]
 musicbrainz.get_related_artists = lambda *args: []
-ytdlp.yt_search_ranked = lambda *args, **kwargs: [SimpleNamespace(
-    title=TITLES[0], artist="Daft Punk Official", duration_seconds=223,
-    provider_ref="https://youtu.be/demo0", score=.93, is_official=True,
-)]
+ytdlp.yt_search_ranked = lambda *args, **kwargs: [dict(
+    title=title, artist="Daft Punk Official", channel="Daft Punk Official", duration_seconds=223,
+    provider_ref=f"https://youtu.be/demo{i}", score=.93 - i / 10, is_official=not i, is_explicit=False,
+    is_live="Live" in title, source_bitrate_kbps=160, thumbnail_url=None,
+) for i, title in enumerate(TITLES)]
 musicbrainz.get_release_group_tracks = lambda *args: SimpleNamespace(
     album_title="TRON: Legacy — The Complete Original Motion Picture Soundtrack (Deluxe Edition)",
     album_artist="Daft Punk", release_id="release-demo", is_compilation=False,
@@ -103,6 +110,42 @@ musicbrainz.get_release_group_tracks = lambda *args: SimpleNamespace(
             for i, title in enumerate([*TITLES[:2], "Derezzed — Extended Cinematic Reprise",
                                        "The Grid (Complete Score Version)", "End of Line (Original Album Mix)"])],
 )
+
+
+async def cover(release_mbid=None, thumbnail_url=None, cache_dir=None):
+    """A plain colour per release; nothing for releases named "bare", as in real life."""
+    if not release_mbid or release_mbid.startswith("bare"):
+        return None
+    colour = {"release-tron": "0x1b4b8f", "release-disc": "0x8a4b1b"}.get(release_mbid, "0x3b6b4b")
+    return subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={colour}:s=600x600:d=1",
+         "-frames:v", "1", "-f", "mjpeg", "-"], capture_output=True, check=True).stdout
+
+
+artwork.fetch_artwork = cover
+
+
+@asynccontextmanager
+async def no_redis():
+    yield None
+
+
+@asynccontextmanager
+async def no_queue():
+    async def enqueue_job(*args, **kwargs):
+        return None
+    yield SimpleNamespace(enqueue_job=enqueue_job)
+
+
+async def no_scan(*args, **kwargs):
+    return None
+
+
+# Approving really tags and files the track, in the temporary folders, and stops there.
+jobs._approval_redis = no_redis
+jobs.arq_pool = queue.arq_pool = no_queue
+navidrome.trigger_scan = no_scan
+jobs._mb_recording_search = lambda *args, **kwargs: []
 
 
 async def session_dep():
@@ -115,6 +158,7 @@ async def lifespan(app):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     settings.staging_dir.mkdir(parents=True)
+    settings.tmp_acquire_dir.mkdir(parents=True)
     settings.music_dir.mkdir(parents=True)
     now = datetime.now(UTC).replace(tzinfo=None)
     async with sessions() as session:
@@ -160,6 +204,35 @@ async def lifespan(app):
             row = _row(f"demo-album-{i}", "needs_review", now, staging_path=path, meta=meta)
             row.album_job_id = "demo-album"
             session.add(row)
+        # A whole album asked for in the player, and one still on its way.
+        session.add(AlbumAcquisitionJob(id="demo-long", provider="musicbrainz", album_ref="release-disc",
+            album_title="Discovery", album_artist="Daft Punk", track_count=14, state="done",
+            requested_by="listener", created_at=now, updated_at=now))
+        songs = ["One More Time", "Aerodynamic", "Digital Love", "Harder, Better, Faster, Stronger",
+                 "Crescendolls", "Nightvision", "Superheroes", "High Life", "Something About Us",
+                 "Voyager", "Veridis Quo", "Short Circuit", "Face to Face", "Too Long"]
+        for i, song in enumerate(songs):
+            path = settings.staging_dir / f"long-{i}.wav"
+            shutil.copyfile(ROOT / "tests/fixtures/audio/tone_1s.wav", path)
+            meta = {**_meta(), "title": song, "artist": "Daft Punk", "album": "Discovery", "year": 2001,
+                    "track_number": i + 1, "mb_release_id": "release-disc", "source_title": f"Daft Punk - {song}",
+                    "mb_match_source": "locked_recording", "mb_from_acoustid": i != 6,
+                    "acoustid_confidence": .97 - i / 200,
+                    "force_staging_reason": "Expected 4:58, got 3:12" if i == 8 else None}
+            row = _row(f"demo-long-{i}", "needs_review", now, staging_path=path, meta=meta)
+            row.album_job_id, row.requested_by = "demo-long", "listener"
+            session.add(row)
+        session.add(AlbumAcquisitionJob(id="demo-running", provider="musicbrainz", album_ref="release-tron",
+            album_title="Homework", album_artist="Daft Punk", track_count=3, state="running",
+            created_at=now, updated_at=now))
+        for i, state in enumerate(("downloading", "queued", "processing")):
+            row = _row(f"demo-running-{i}", state, now)
+            row.album_job_id = "demo-running"
+            session.add(row)
+        session.add(ReplacementRequest(id="demo-mark", song_id="song", title="Around the World",
+                                       artist="Daft Punk", album="Homework", requested_by="listener",
+                                       reason="live", note="Sounds like the Alive 2007 version",
+                                       track_id="local-1", created_at=now))
         await session.commit()
     yield
     await engine.dispose()

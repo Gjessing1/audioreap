@@ -8,7 +8,7 @@
   <div class="card-info" style="flex:1;min-width:0">
     <div class="card-title">{{ t.title }}</div>
     <div class="card-sub">{{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}
-      · <span style="color:var(--warn);font-family:var(--font-mono);font-size:11px">
+      · <span style="color:var(--warn);font-family:var(--font-mono);font-size:12px">
           {{ "%.0f"|format(t.quality_score * 100) }}% meta
         </span>
     </div>
@@ -16,8 +16,8 @@
   <div class="card-actions">
     <a class="btn btn-sm btn-ghost"
        href="/library/browse?f=low_quality&q={{ (t.artist ~ ' ' ~ t.title) | urlencode }}"
-       style="font-size:11px">Find →</a>
-    <button class="btn btn-sm btn-ghost" style="font-size:10px;color:var(--t3)"
+       style="font-size:12px">Find →</a>
+    <button class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--t3)"
             hx-post="/library/tracks/{{ t.id }}/suppress-quality?from_health=1"
             hx-target="#health-lq-{{ safe_id }}"
             hx-swap="outerHTML"

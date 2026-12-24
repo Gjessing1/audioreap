@@ -144,8 +144,8 @@ async def nav_attention_count(
         total = sum(counts.values())
         _attention_cache = (now, total)
 
-    # One poll serves both Library badges: this span replaces the top nav's, and
-    # the bottom tab bar's copy is swapped out-of-band (base.html).
+    # Shown on Library → Health and not in the navigation: most of these are things
+    # that could be better, and a badge there means something is waiting for you.
     poll = 'hx-get="/nav/attention-count" hx-trigger="every 120s" hx-swap="outerHTML"'
     badge = (
         f' class="nav-badge nav-badge-attention" title="{total} library item(s) need attention — see Library Health"'
@@ -154,7 +154,6 @@ async def nav_attention_count(
     text = total or ""
     return HTMLResponse(
         f'<span id="nav-attention-badge"{badge} {poll}>{text}</span>'
-        f'<span id="tab-attention-badge"{badge} hx-swap-oob="true">{text}</span>'
     )
 
 

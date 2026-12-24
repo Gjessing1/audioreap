@@ -54,7 +54,7 @@ _ACTIONABLE = ("needs_review", "failed")
 _SETTLED = ("needs_review", "failed", "done", "cancelled")
 
 _REVIEW_URL = "/jobs?view=review"
-_PLAYER_REVIEW_URL = "/jobs?view=jellysonic"
+_PLAYER_REVIEW_URL = "/jobs?view=review&origin=jellysonic"
 _FAILED_URL = "/jobs?view=failed"
 
 

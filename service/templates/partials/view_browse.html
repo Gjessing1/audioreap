@@ -23,7 +23,7 @@
 
   {# Sort selector #}
   <div class="browse-sort">
-    <span style="font-size:11px;color:var(--t3);white-space:nowrap">Sort:</span>
+    <span style="font-size:12px;color:var(--t3);white-space:nowrap">Sort:</span>
     <select id="sort-select" class="browse-sort-select" onchange="setSort(this.value)">
       <option value="artist" {% if not sort or sort=='artist' %}selected{% endif %}>Artist</option>
       <option value="title"  {% if sort=='title'   %}selected{% endif %}>Title</option>
@@ -60,7 +60,7 @@
 <div style="display:flex;align-items:center;gap:6px;margin-bottom:14px;font-size:12px">
   <span style="color:var(--t3)">Genre:</span>
   <span class="badge badge-queued" style="font-size:12px;padding:3px 8px">{{ genre }}</span>
-  <a href="/library/browse{% if f %}?f={{ f|urlencode }}{% endif %}" style="color:var(--t3);text-decoration:none;font-size:11px" title="Clear genre filter">✕ clear</a>
+  <a href="/library/browse{% if f %}?f={{ f|urlencode }}{% endif %}" style="color:var(--t3);text-decoration:none;font-size:12px" title="Clear genre filter">✕ clear</a>
 </div>
 {% endif %}
 

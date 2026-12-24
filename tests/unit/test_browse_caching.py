@@ -33,7 +33,10 @@ class _CountSession:
 # ── Nav badges ───────────────────────────────────────────────────────────────
 
 async def test_review_badge_feeds_tab_bar_out_of_band() -> None:
-    html = (await jobs.nav_review_count(session=_CountSession(3))).body.decode()
+    # Marked songs count too: they wait for somebody just as a download does.
+    mark = SimpleNamespace(job_state=None)
+    with patch.object(jobs, "list_requests", AsyncMock(return_value=[mark])):
+        html = (await jobs.nav_review_count(session=_CountSession(2))).body.decode()
     assert 'id="nav-review-badge"' in html
     assert '<span id="tab-review-badge" class="nav-badge" hx-swap-oob="true">3</span>' in html
     # Only the top nav's span polls — the tab bar copy must not start a second poll.
@@ -41,20 +44,24 @@ async def test_review_badge_feeds_tab_bar_out_of_band() -> None:
 
 
 async def test_empty_review_badge_clears_tab_bar() -> None:
-    html = (await jobs.nav_review_count(session=_CountSession(0))).body.decode()
+    with patch.object(jobs, "list_requests", AsyncMock(return_value=[])):
+        html = (await jobs.nav_review_count(session=_CountSession(0))).body.decode()
     assert '<span id="tab-review-badge" hx-swap-oob="true"></span>' in html
     assert html.count("hx-get=") == 1
 
 
-async def test_attention_badge_feeds_tab_bar_out_of_band() -> None:
+async def test_attention_badge_stays_out_of_the_navigation() -> None:
     counts = AsyncMock(return_value={"dupes": 2, "no_cover": 1})
     with patch.object(health, "_attention_cache", None), \
             patch.object(health, "_library_attention_counts", counts):
         html = (await health.nav_attention_count(session=object())).body.decode()
-    assert 'id="nav-attention-badge"' in html
-    assert 'id="tab-attention-badge" class="nav-badge nav-badge-attention"' in html
-    assert 'hx-swap-oob="true">3</span>' in html
+    assert 'id="nav-attention-badge" class="nav-badge nav-badge-attention"' in html
+    assert ">3</span>" in html
     assert html.count("hx-get=") == 1
+    # What could be better is not what is waiting: only Library → Health shows it.
+    templates = Path(__file__).parents[2] / "service" / "templates"
+    assert "attention" not in (templates / "base.html").read_text()
+    assert "nav-attention-badge" in (templates / "library.html").read_text()
 
 
 # ── Thumbnail validators ─────────────────────────────────────────────────────

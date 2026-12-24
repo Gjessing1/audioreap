@@ -1,21 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Library Health — audioreap{% endblock %}
 
+{% set back_url = "/library" %}
+{% block heading %}Library health{% endblock %}
 {% block content %}
-<div class="page-header">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-    <div>
-      <nav class="crumbs" style="margin-bottom:4px">
-        <a href="/library">Library</a><span class="crumb-sep">›</span>
-        <span class="crumb-cur">Health</span>
-      </nav>
-      <h1>Library Health</h1>
-    </div>
-    <div style="display:flex;gap:8px">
-      <a href="/health" class="btn btn-ghost btn-sm" title="Service status: Navidrome, Redis, worker, disk">System status</a>
-      <a href="/admin/config" class="btn btn-ghost btn-sm" title="Runtime settings">Settings</a>
-    </div>
-  </div>
+<div class="page-toolbar">
+  <a href="/health" class="btn btn-ghost btn-sm" title="Service status: Navidrome, Redis, worker, disk">System status</a>
 </div>
 
 <div class="stats" style="margin-bottom:24px">
@@ -210,7 +200,7 @@
           hx-indicator="#low-quality-spinner">
     Show <span id="low-quality-spinner" class="htmx-indicator"><span class="spinner"></span></span>
   </button>
-  <a href="/library/browse?f=quality_suppressed" class="btn btn-ghost btn-sm" style="margin-left:4px;font-size:11px;color:var(--t3)" title="Tracks you marked OK — quality warning suppressed">Suppressed ↗</a>
+  <a href="/library/browse?f=quality_suppressed" class="btn btn-ghost btn-sm" style="margin-left:4px;font-size:12px;color:var(--t3)" title="Tracks you marked OK — quality warning suppressed">Suppressed ↗</a>
 </div>
 <p style="font-size:13px;color:var(--muted);margin-bottom:10px">
   Tracks with a low metadata quality score (missing title, artist, album, year, track number, MB ID, or cover art). Press OK in the browse view to suppress the warning if the track is acceptable as-is.
@@ -225,7 +215,7 @@
           hx-indicator="#low-bitrate-spinner">
     Show <span id="low-bitrate-spinner" class="htmx-indicator"><span class="spinner"></span></span>
   </button>
-  <a href="/library/browse?f=low_bitrate_suppressed" class="btn btn-ghost btn-sm" style="margin-left:4px;font-size:11px;color:var(--t3)" title="Tracks you marked OK — bitrate suppressed">Suppressed ↗</a>
+  <a href="/library/browse?f=low_bitrate_suppressed" class="btn btn-ghost btn-sm" style="margin-left:4px;font-size:12px;color:var(--t3)" title="Tracks you marked OK — bitrate suppressed">Suppressed ↗</a>
 </div>
 <p style="font-size:13px;color:var(--muted);margin-bottom:10px">
   Tracks with bitrate below {{ min_bitrate_kbps }} kbps. Use "Find →" to open the library and replace the source, or press OK to suppress the warning if the bitrate is acceptable.

@@ -100,9 +100,29 @@
 </div>
 {% endmacro %}
 
+{% block heading %}Settings{% endblock %}
 {% block content %}
+{# On this device only, and at once: it is not one of the server's settings, so it
+   stays outside the form. The theme controller in base.html does the work. #}
+<section class="set-group">
+  <div class="set-rows">
+    <div class="set-row">
+      <div class="set-row__text">
+        <span class="set-row__label" id="theme-label">Theme</span>
+        <p class="set-row__desc">Automatic follows this device.</p>
+      </div>
+      <div class="set-row__control">
+        <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+          {% for value, label in [('auto', 'Automatic'), ('light', 'Light'), ('dark', 'Dark')] %}
+          <label><input type="radio" name="ar-theme" value="{{ value }}"><span>{{ label }}</span></label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <header class="set-head">
-  <h1 class="page-title">Settings</h1>
   <p class="set-head__lede">
     Saved to <code>/data/config_overrides.json</code> and picked up by the worker
     within a minute. These values override the matching <code>AUDIOREAP_*</code>

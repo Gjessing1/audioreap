@@ -19,6 +19,8 @@ from typing import Any
 import pytest
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from service.api.routes.jobs import _match_status
+
 TEMPLATES_DIR = Path(__file__).parent.parent.parent / "service" / "templates"
 
 env = Environment(
@@ -148,6 +150,8 @@ def _review_ctx(**overrides: Any) -> dict:
         "error": None,
     }
     ctx.update(overrides)
+    ctx.setdefault("match", _match_status(
+        "probable", ctx["meta"]["force_staging_reason"], ctx["meta"], staged=ctx["staging_exists"]))
     return ctx
 
 
@@ -273,20 +277,38 @@ def test_review_card_minimal() -> None:
     assert "approve-btn-abc12345" in html
 
 
-def test_review_and_queue_show_original_title_and_direct_source_link() -> None:
+def test_review_shows_original_title_and_direct_source_link() -> None:
     src = {"title": "Artist — Original Upload (Official Video)",
            "url": "https://www.youtube.com/watch?v=original", "channel": "Channel",
            "duration": "3:21", "hints": []}
-    for template, ctx in [
-        ("partials/review_card.html", _review_ctx(src=src)),
-        ("partials/job_card.html", {"job": _job(), "src": src}),
-    ]:
-        html = _render(template, ctx)
-        assert "Artist — Original Upload (Official Video)" in html
-        assert 'href="https://www.youtube.com/watch?v=original"' in html
-        assert "Open source ↗" in html
-        assert 'target="_blank" rel="noopener noreferrer"' in html
-        assert "3:21" in html
+    html = _render("partials/review_card.html", _review_ctx(src=src, source_url=src["url"]))
+    assert "Artist — Original Upload (Official Video)" in html
+    assert 'href="https://www.youtube.com/watch?v=original"' in html
+    assert "Open source ↗" in html
+    assert 'target="_blank" rel="noopener noreferrer"' in html
+    assert "3:21" in html
+
+
+def test_review_row_opens_the_review_and_shows_a_risky_source() -> None:
+    job = _job()
+    html = _render("partials/job_card.html", {
+        "job": job, "src": {"hints": [{"label": "Live", "kind": "warn"}]}})
+    assert f'href="/jobs?job={job.id}"' in html
+    assert "data-review-open" in html
+    assert "Live" in html
+
+
+def test_review_keeps_technical_details_folded_and_fields_in_the_form() -> None:
+    meta = {**_meta(), "mb_recording_id": "aaaabbbb-0000-0000-0000-000000000000"}
+    html = _render("partials/review_card.html", _review_ctx(meta=meta))
+    folded = html[html.index("<details"):html.index("</details>")]
+    assert "aaaabbbb-0000-0000-0000-000000000000" in folded
+    assert "Saved as" in folded and "opus" in folded
+    assert "<details open" not in html
+    # The fields are outside the form element, so each has to name it.
+    for name in ("title", "artist", "album", "year", "track_number", "genre", "mb_recording_id"):
+        field = html[html.index(f'id="rv-{name}-abc12345"'):]
+        assert 'form="rv-form-abc12345"' in field[:field.index(">")], name
 
 
 def test_jobs_batch_result_names_failures_and_offers_reject_undo() -> None:
@@ -342,7 +364,7 @@ def test_review_card_acoustid_verified() -> None:
     meta["acoustid_confidence"] = 0.92
     meta["mb_recording_id"] = "aaaabbbb-0000-0000-0000-000000000000"
     html = _render("partials/review_card.html", _review_ctx(meta=meta))
-    assert "AcoustID confirmed" in html
+    assert "Fingerprint match" in html
     assert "92%" in html
 
 
@@ -351,7 +373,7 @@ def test_review_card_text_match() -> None:
     meta["mb_match_source"] = "text_search"
     meta["text_search_similarity"] = 0.81
     html = _render("partials/review_card.html", _review_ctx(meta=meta))
-    assert "text search" in html
+    assert "Partial match" in html
     assert "81%" in html
 
 
@@ -380,9 +402,9 @@ def test_review_card_flagged_with_album_batch() -> None:
         query="",
         album_batch_label="The Beatles — Abbey Road",
     ))
-    assert "Flagged" in html
-    assert "Keep album grouping" in html
-    assert "data-album" in html
+    assert "Check this track" in html
+    assert "Keep it on the album Abbey Road" in html
+    assert 'data-keep-album="Abbey Road"' in html
 
 
 def test_browse_row() -> None:

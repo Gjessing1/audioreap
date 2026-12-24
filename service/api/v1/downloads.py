@@ -44,7 +44,7 @@ async def _note_requester(
     job_id: str,
     user: ApiUser,
 ) -> None:
-    """Puts the download in the Jobs page's Jellysonic queue. An UPDATE of this one
+    """Lists the download under Jellysonic in the Jobs page. An UPDATE of this one
     column, because the worker may be writing to the row already."""
     await session.execute(update(table).where(table.id == job_id).values(requested_by=user.name))
     await session.commit()

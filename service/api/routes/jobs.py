@@ -4,15 +4,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from service.acquisition.queue import arq_pool, enqueue_acquire_track
@@ -21,7 +24,11 @@ from service.api.shared import (
     _COMPLETED_STATES,
     _JOBS_COMPLETED_PAGE,
     _do_scans,
+    _etag_matches,
     _mb_recording_search,
+    _resize_cover,
+    _thumb_etag,
+    _thumb_headers,
     templates,
 )
 from service.config import settings
@@ -44,6 +51,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _REJECTION_META_KEY = "_audioreap_rejection"
+
+# The review form's fields. Only the ones a request carries are overrides: a field
+# that is present but empty clears the tag, one that is absent keeps what was staged.
+_REVIEW_FIELDS = ("title", "artist", "album", "year", "track_number", "mb_recording_id", "genre")
 
 
 def _grouped_jobs(rows: list[AcquisitionJobRow]) -> dict[str, object]:
@@ -71,19 +82,24 @@ def _grouped_jobs(rows: list[AcquisitionJobRow]) -> dict[str, object]:
     }
 
 
+_QUEUE_VIEWS = ("review", "active", "failed", "completed")
+_ORIGINS = ("all", "web", "jellysonic")
+
+
+def _state_view(state: str) -> str:
+    """Which queue view a job state belongs to."""
+    if state == "needs_review":
+        return "review"
+    if state == "failed":
+        return "failed"
+    return "completed" if state in ("done", "cancelled") else "active"
+
+
 def _queue_counts(rows: list[tuple[str, int]]) -> dict[str, int]:
-    """Fold raw state counts into the queue's user-facing views. What was asked for
-    in the player is counted by ``_job_list_ctx``."""
-    counts = {"review": 0, "active": 0, "failed": 0, "completed": 0}
+    """Fold raw state counts into the queue's user-facing views."""
+    counts = dict.fromkeys(_QUEUE_VIEWS, 0)
     for state, count in rows:
-        if state == "needs_review":
-            counts["review"] += count
-        elif state == "failed":
-            counts["failed"] += count
-        elif state in ("done", "cancelled"):
-            counts["completed"] += count
-        else:
-            counts["active"] += count
+        counts[_state_view(state)] += count
     return counts
 
 
@@ -91,10 +107,33 @@ def _jobs_view(requested: str | None, counts: dict[str, int]) -> str:
     """Validate an explicit view or choose the highest-value non-empty queue."""
     if requested in counts:
         return requested
-    for view in ("review", "jellysonic", "active", "failed", "completed"):
+    for view in _QUEUE_VIEWS:
         if counts.get(view):
             return view
     return "review"
+
+
+def _jobs_origin(view: str | None, origin: str | None) -> tuple[str | None, str]:
+    """(view, origin) as asked for. Where a job was requested is a filter on every
+    view; ``view=jellysonic`` is how it was linked to when it was a view of its own,
+    and notifications already on a phone still point there."""
+    if view == "jellysonic":
+        return "review", "jellysonic"
+    return view, origin if origin in _ORIGINS else "all"
+
+
+def _origin_filter(origin: str) -> list[ColumnElement[bool]]:
+    if origin == "jellysonic":
+        return [from_player()]
+    return [~from_player()] if origin == "web" else []
+
+
+def _list_query(view: str, origin: str) -> str:
+    """The query string that brings this same list back."""
+    params = {"view": view}
+    if origin != "all":
+        params["origin"] = origin
+    return urlencode(params)
 
 
 def _row_resolved_meta(row: AcquisitionJobRow) -> dict:
@@ -265,27 +304,92 @@ def _review_reason(confidence: str, flag_reason: str | None, meta: dict) -> str:
     return "Confirm the metadata — this match is below the verified threshold"
 
 
+def _enrichment_changes(meta: dict) -> list[dict[str, object]]:
+    """The fields an enrichment suggestion would change, as they are and as they
+    would become. The badge and the comparison are both drawn from this."""
+    changes: list[dict[str, object]] = []
+    for label, field in (("Title", "title"), ("Artist", "artist")):
+        was = meta.get(f"current_{field}")
+        if was and was != meta.get(field):
+            changes.append({"label": label, "field": field, "was": was, "now": meta.get(field)})
+    for label, field in (("Album", "album"), ("Year", "year"), ("Track", "track_number")):
+        was = meta.get(f"current_{field}")
+        if was is not None and was != meta.get(field):
+            changes.append({"label": label, "field": field, "was": was, "now": meta.get(field)})
+    recording = meta.get("mb_recording_id")
+    if recording and meta.get("current_mb_recording_id") != recording:
+        changes.append({
+            "label": "Recording ID", "field": "mb_recording_id",
+            "was": meta.get("current_mb_recording_id"), "now": recording,
+        })
+    return changes
+
+
 def _enrichment_change_count(meta: dict) -> int | None:
     """How many fields an enrichment suggestion would change, or None if not
-    an enrichment job. Mirrors the per-field "← was" conditions in
-    review_card.html so the badge and the diff lines always agree."""
-    if not meta.get("is_enrichment"):
-        return None
-    n = 0
-    if meta.get("current_title") and meta.get("current_title") != meta.get("title"):
-        n += 1
-    if meta.get("current_artist") and meta.get("current_artist") != meta.get("artist"):
-        n += 1
-    if meta.get("current_album") is not None and meta.get("current_album") != meta.get("album"):
-        n += 1
-    if meta.get("current_year") is not None and meta.get("current_year") != meta.get("year"):
-        n += 1
-    if (meta.get("current_track_number") is not None
-            and meta.get("current_track_number") != meta.get("track_number")):
-        n += 1
-    if meta.get("mb_recording_id") and meta.get("current_mb_recording_id") != meta.get("mb_recording_id"):
-        n += 1
-    return n
+    an enrichment job."""
+    return len(_enrichment_changes(meta)) if meta.get("is_enrichment") else None
+
+
+def _match_status(
+    confidence: str, flag_reason: str | None, meta: dict, *, staged: bool
+) -> dict[str, object]:
+    """How well a track was identified, said once: the chip on its row and the
+    status in its review are the same judgement.
+
+    ``tone`` is one of the review confidences. ``percent`` is what the deciding
+    signal scored: fingerprint similarity, or how alike title and artist are.
+    """
+    source = meta.get("mb_match_source")
+    fingerprint = bool(meta.get("mb_from_acoustid") or source == "acoustid")
+    score = None
+    if fingerprint:
+        score = meta.get("acoustid_confidence")
+    elif source == "text_search":
+        score = meta.get("text_search_similarity")
+    percent = round(score * 100) if isinstance(score, (int, float)) and score else None
+
+    def status(tone: str, label: str, detail: str, chip: str | None = None) -> dict[str, object]:
+        return {
+            "tone": tone, "label": label, "detail": detail, "percent": percent,
+            "chip": chip or (f"{percent}%" if percent else label),
+        }
+
+    if not staged:
+        percent = None
+        return status("flagged", "File missing",
+                      "The downloaded file is gone. Download it again, or pick another source.",
+                      "Missing")
+    if meta.get("is_enrichment"):
+        count = _enrichment_change_count(meta) or 0
+        plural = "" if count == 1 else "s"
+        percent = None
+        return status("flagged" if flag_reason else "probable", "Suggested metadata",
+                      flag_reason or f"Applying it changes {count} field{plural} in a file "
+                      "that is already in your library.",
+                      f"{count} change{plural}")
+    if flag_reason:
+        # A score next to a warning reads as "93% fine".
+        percent = None
+        return status("flagged", "Check this track", flag_reason, "Check")
+    if fingerprint:
+        return status("verified", "Fingerprint match", "The audio itself matches this recording.",
+                      None if percent else "Match")
+    if source == "manual":
+        return status("verified", "Linked by you", "You chose this recording in MusicBrainz.",
+                      "Linked")
+    if source == "text_search":
+        if confidence == "verified":
+            return status("verified", "Strong match",
+                          "Title and artist match. The audio fingerprint did not confirm it.")
+        return status("probable", "Partial match",
+                      "Title and artist only partly match, so check the details.")
+    if source == "locked_recording":
+        return status("probable", "Not confirmed",
+                      "The recording comes from the album's track list. "
+                      "The audio fingerprint did not confirm it.", "Unconfirmed")
+    return status("probable", "No match",
+                  "No confident match in MusicBrainz, so check the details.")
 
 
 def _fmt_duration(seconds: object) -> str:
@@ -334,6 +438,34 @@ def _source_summary(row: AcquisitionJobRow, m: dict) -> dict | None:
     }
 
 
+def _job_art(row: AcquisitionJobRow, meta: dict) -> str:
+    """Thumbnail URL for a job under review. It changes when the picture can have,
+    so the browser keeps its copy while the list refreshes."""
+    try:
+        stamp = int(Path(row.staging_path or "").stat().st_mtime) if row.staging_path else 0
+    except OSError:
+        stamp = 0
+    version = f"{stamp}-{(meta.get('mb_release_id') or '')[:8]}"
+    return f"/jobs/{row.id}/cover-art?size=128&v={version}"
+
+
+def _review_item(row: AcquisitionJobRow, meta: dict) -> dict[str, object]:
+    """What a needs_review row shows. Everything that draws one uses this, so a row
+    looks the same whether it came with the list or replaced itself."""
+    confidence, flag_reason = _classify_review_confidence(row, meta)
+    # "Staging file missing" is the classifier's own reason, not a staging flag.
+    staged = bool(row.staging_path and Path(row.staging_path).exists())
+    return {
+        "confidence": confidence,
+        "review_reason": _review_reason(confidence, flag_reason, meta),
+        "enrich_changes": _enrichment_change_count(meta),
+        "src": _source_summary(row, meta),
+        "match": _match_status(confidence, flag_reason, meta, staged=staged),
+        "art": _job_art(row, meta),
+        "track_number": meta.get("track_number"),
+    }
+
+
 async def _build_review_groups(
     session: AsyncSession,
     review_rows: list[AcquisitionJobRow],
@@ -345,87 +477,95 @@ async def _build_review_groups(
     one-click approval (fingerprint or strong text match, no flags, staging file present).
 
     Each review_group item is either:
-      {"type": "single", "job": AcquisitionJob}
-      {"type": "album", "album_job_id": str, "label": str, "jobs": list,
-       "clean_ids": list[str], "clean_count": int, "flagged_count": int, "total_count": int}
+      {"type": "single", "job": AcquisitionJob, **_review_item}
+      {"type": "album", "album_job_id": str, "label": str, "title": str, "artist": str,
+       "art": str, "from_player": bool, "jobs": list, "clean_ids": list[str],
+       "clean_count": int, "flagged_count": int, "total_count": int}
     """
     from service.db.schema import AlbumAcquisitionJob as _AlbumJob
 
-    # Fetch labels for all album_job_ids in one query
+    # Fetch all album jobs in one query
     album_job_ids = {r.album_job_id for r in review_rows if r.album_job_id}
-    album_labels: dict[str, str] = {}
+    albums: dict[str, _AlbumJob] = {}
     if album_job_ids:
-        album_jobs = (await session.execute(
+        albums = {aj.id: aj for aj in (await session.execute(
             select(_AlbumJob).where(_AlbumJob.id.in_(album_job_ids))
-        )).scalars().all()
-        for aj in album_jobs:
-            parts = [p for p in [aj.album_artist, aj.album_title] if p]
-            album_labels[aj.id] = " — ".join(parts) if parts else aj.id[:8]
+        )).scalars().all()}
 
-    # Classify each review item
     album_buckets: dict[str, list[dict]] = {}
     singles: list[dict] = []
     safe_ids: list[str] = []
 
     for r, j in zip(review_rows, review_jobs):
-        # Confidence drives the colour-coded left border on the job-list card so the
-        # user can triage needs_review jobs without opening each review card.
         meta = _row_resolved_meta(r)
-        confidence, flag_reason = _classify_review_confidence(r, meta)
-        is_flagged = confidence == "flagged"
+        item = {"job": j, **_review_item(r, meta)}
+        item["reason"] = item["review_reason"]
+        item["is_flagged"] = item["confidence"] == "flagged"
+        item["disc_number"] = meta.get("disc_number")
+        item["from_player"] = r.requested_by is not None
 
         # Safe = confident match + no flags + staging file present.
-        # Only standalone (non-album-batch) jobs go into the top-level "Approve N verified"
-        # button. Album-batch jobs are handled per-batch by the "Approve N clean" button.
-        if confidence == "verified" and not r.album_job_id:
+        # Only standalone (non-album-batch) jobs go into the "Approve N strong"
+        # button. Album-batch jobs are approved with their album.
+        if item["confidence"] == "verified" and not r.album_job_id:
             safe_ids.append(j.id)
 
-        src = _source_summary(r, meta)
-        item = {
-            "job": j,
-            "is_flagged": is_flagged,
-            "flag_reason": flag_reason,
-            "confidence": confidence,
-            "src": src,
-            "reason": _review_reason(confidence, flag_reason, meta),
-        }
         if r.album_job_id:
             album_buckets.setdefault(r.album_job_id, []).append(item)
         else:
-            singles.append({
-                "type": "single", "job": j, "confidence": confidence, "src": src,
-                "enrich_changes": _enrichment_change_count(meta),
-                "reason": item["reason"],
-            })
+            singles.append({"type": "single", **item})
 
-    # Put items requiring the most judgment first. Stable sort preserves arrival
-    # (approximately track) order within each confidence band.
+    # Put items requiring the most judgment first.
     def _item_rank(it: dict) -> int:
-        conf = it.get("confidence")
-        if conf == "flagged":
-            return 0
-        if conf == "probable":
-            return 1
-        return 2
+        return {"flagged": 0, "probable": 1}.get(it["confidence"], 2)
+
+    def _track_order(it: dict) -> tuple[int, int, int]:
+        """Flagged tracks first; the rest of an album reads like its track list."""
+        return (0 if it["is_flagged"] else 1, it["disc_number"] or 1, it["track_number"] or 999)
 
     singles.sort(key=_item_rank)
     groups: list[dict] = list(singles)
     for ajid, items in album_buckets.items():
-        items.sort(key=_item_rank)
+        items.sort(key=_track_order)
         clean_ids = [it["job"].id for it in items if not it["is_flagged"]]
+        album = albums.get(ajid)
+        artist = (album.album_artist if album else None) or ""
+        title = (album.album_title if album else None) or ""
         groups.append({
             "type": "album",
             "album_job_id": ajid,
-            "label": album_labels.get(ajid, ajid[:8]),
+            "label": " — ".join(p for p in (artist, title) if p) or ajid[:8],
+            "title": title or items[0]["job"].track_ref.album or "Album",
+            "artist": artist or items[0]["job"].track_ref.artist,
+            "art": items[0]["art"],
+            "from_player": bool(album and album.requested_by),
             "jobs": items,
             "clean_ids": clean_ids,
             "clean_count": len(clean_ids),
-            "flagged_count": sum(1 for it in items if it["is_flagged"]),
+            "flagged_count": len(items) - len(clean_ids),
             "total_count": len(items),
             "priority": min((_item_rank(it) for it in items), default=2),
         })
     groups.sort(key=lambda group: _item_rank(group) if group["type"] == "single" else group["priority"])
     return groups, safe_ids
+
+
+def _review_sections(groups: list[dict]) -> list[dict]:
+    """Review groups as the list shows them: every album by itself, and the single
+    tracks together where the most urgent of them would have been."""
+    singles = [group for group in groups if group["type"] == "single"]
+    sections: list[dict] = []
+    for group in groups:
+        if group["type"] == "album":
+            sections.append(group)
+        elif group is singles[0]:
+            sections.append({
+                "type": "singles",
+                "jobs": singles,
+                "total_count": len(singles),
+                "flagged_count": sum(1 for item in singles if item["is_flagged"]),
+            })
+    return sections
 
 
 async def _synthesize_review_meta(row: AcquisitionJobRow) -> dict:
@@ -501,34 +641,34 @@ async def _synthesize_review_meta(row: AcquisitionJobRow) -> dict:
 
 
 async def _job_list_ctx(
-    session: AsyncSession, requested_view: str | None = None
+    session: AsyncSession, requested_view: str | None = None, origin: str | None = None
 ) -> dict[str, object]:
-    """Build one queue view plus global counts for the queue tabs."""
+    """Build one queue view, with counts for the others. ``origin`` narrows all of it
+    to what was asked for here ("web") or in the player ("jellysonic")."""
+    requested_view, origin = _jobs_origin(requested_view, origin)
+    is_player = from_player()
     raw_counts = (await session.execute(
-        select(AcquisitionJobRow.state, func.count(AcquisitionJobRow.id))
-        .group_by(AcquisitionJobRow.state)
+        select(AcquisitionJobRow.state, is_player, func.count(AcquisitionJobRow.id))
+        .group_by(AcquisitionJobRow.state, is_player)
     )).all()
-    queue_counts = _queue_counts([(state, count) for state, count in raw_counts])
-    # What was asked for in Jellysonic is reviewed apart from what was asked for here:
-    # songs marked to get another source, and downloads that are ready.
+    counts_by_origin = {
+        "web": _queue_counts([(state, n) for state, player, n in raw_counts if not player]),
+        "jellysonic": _queue_counts([(state, n) for state, player, n in raw_counts if player]),
+    }
+    # Songs marked in the player to get another source wait for somebody just like a
+    # finished download does.
     replacement_requests = [r for r in await list_requests(session) if r.job_state is None]
-    player_review_count = (await session.execute(
-        select(func.count(AcquisitionJobRow.id))
-        .where(AcquisitionJobRow.state == "needs_review", from_player())
-    )).scalar_one()
-    queue_counts["review"] -= player_review_count
-    queue_counts["jellysonic"] = player_review_count + len(replacement_requests)
+    counts_by_origin["jellysonic"]["review"] += len(replacement_requests)
+    counts_by_origin["all"] = {
+        view: counts_by_origin["web"][view] + counts_by_origin["jellysonic"][view]
+        for view in _QUEUE_VIEWS
+    }
+    queue_counts = counts_by_origin[origin]
     view = _jobs_view(requested_view, queue_counts)
 
-    active_stmt = select(AcquisitionJobRow)
+    active_stmt = select(AcquisitionJobRow).where(*_origin_filter(origin))
     if view == "review":
-        active_stmt = active_stmt.where(
-            AcquisitionJobRow.state == "needs_review", ~from_player()
-        )
-    elif view == "jellysonic":
-        active_stmt = active_stmt.where(
-            AcquisitionJobRow.state == "needs_review", from_player()
-        )
+        active_stmt = active_stmt.where(AcquisitionJobRow.state == "needs_review")
     elif view == "active":
         active_stmt = active_stmt.where(
             AcquisitionJobRow.state.notin_(_COMPLETED_STATES),
@@ -550,7 +690,7 @@ async def _job_list_ctx(
     completed_stmt = select(AcquisitionJobRow).where(AcquisitionJobRow.id.is_(None))
     if completed_states:
         completed_stmt = select(AcquisitionJobRow).where(
-            AcquisitionJobRow.state.in_(completed_states)
+            AcquisitionJobRow.state.in_(completed_states), *_origin_filter(origin)
         )
     completed_rows = (await session.execute(
         completed_stmt.order_by(
@@ -562,8 +702,15 @@ async def _job_list_ctx(
     rows = list(active_rows) + page
     ctx = _grouped_jobs(rows)
     ctx["jobs_view"] = view
+    ctx["jobs_origin"] = origin
+    ctx["list_qs"] = _list_query(view, origin)
     ctx["queue_counts"] = queue_counts
-    ctx["replacement_requests"] = replacement_requests if view == "jellysonic" else []
+    ctx["origin_counts"] = {name: counts_by_origin[name][view] for name in _ORIGINS}
+    # No filter to show when everything was asked for in the same place.
+    ctx["show_origins"] = origin != "all" or any(counts_by_origin["jellysonic"].values())
+    ctx["replacement_requests"] = (
+        replacement_requests if view == "review" and origin != "web" else []
+    )
     ctx["completed_has_more"] = has_more
     ctx["completed_cursor_ts"] = page[-1].created_at.isoformat() if page else ""
     ctx["completed_cursor_id"] = page[-1].id if page else ""
@@ -576,10 +723,11 @@ async def _job_list_ctx(
     review_jobs_only: list[AcquisitionJob] = ctx["review"]  # type: ignore[assignment]
     review_groups, safe_ids = await _build_review_groups(session, review_rows_only, review_jobs_only)
     ctx["review_groups"] = review_groups
+    ctx["review_sections"] = _review_sections(review_groups)
     ctx["safe_review_ids"] = safe_ids
     ctx["safe_review_count"] = len(safe_ids)
     ctx["has_active_jobs"] = bool(
-        queue_counts["review"] or player_review_count or queue_counts["active"]
+        counts_by_origin["all"]["review"] or counts_by_origin["all"]["active"]
     )
 
     # At-a-glance queue summary chips (in-progress states only).
@@ -589,6 +737,7 @@ async def _job_list_ctx(
         .where(
             AcquisitionJobRow.state.notin_(_COMPLETED_STATES),
             AcquisitionJobRow.state != "needs_review",
+            *_origin_filter(origin),
         )
         .group_by(AcquisitionJobRow.state)
     )).all()
@@ -639,13 +788,17 @@ async def _job_list_ctx(
         }
         for playlist in playlist_rows
         for counts in [playlist_counts.get(playlist.id, {})]
-    ] if view == "active" else []
+    ] if view == "active" and origin != "jellysonic" else []
 
     from service.db.schema import AlbumAcquisitionJob as _AlbumJob
 
+    album_origin = {
+        "web": [_AlbumJob.requested_by.is_(None)],
+        "jellysonic": [_AlbumJob.requested_by.is_not(None)],
+    }.get(origin, [])
     album_rows = (await session.execute(
         select(_AlbumJob)
-        .where(_AlbumJob.state.in_(("queued", "running", "failed")))
+        .where(_AlbumJob.state.in_(("queued", "running", "failed")), *album_origin)
         .order_by(_AlbumJob.created_at.desc())
         .limit(10)
     )).scalars().all()
@@ -707,7 +860,7 @@ async def _job_list_ctx(
         select(_AlbumJob)
         .where(_AlbumJob.state.in_(("queued", "running")))
         .where(_or(_AlbumJob.track_count == 0, _AlbumJob.track_count.is_(None)))
-        .where(_AlbumJob.created_at >= _placeholder_cutoff)
+        .where(_AlbumJob.created_at >= _placeholder_cutoff, *album_origin)
         .order_by(_AlbumJob.created_at.desc())
         .limit(50)
     )).scalars().all()
@@ -720,6 +873,19 @@ async def _job_list_ctx(
         for a in pending_album_rows
         if a.id not in represented_album_ids and a.id not in summarized_album_ids
     ] if view == "active" else []
+
+    # Running tracks belong under the album or playlist that asked for them, when
+    # that has a heading of its own.
+    headings = {batch["id"] for batch in [*ctx["album_batches"], *ctx["playlist_batches"]]}
+    batch_of = {
+        r.id: batch_id for r in active_rows
+        for batch_id in [r.album_job_id or r.playlist_import_id] if batch_id in headings
+    }
+    ctx["batch_jobs"] = {
+        batch_id: [j for j in ctx["active_jobs"] if batch_of.get(j.id) == batch_id]
+        for batch_id in headings
+    }
+    ctx["loose_jobs"] = [j for j in ctx["active_jobs"] if j.id not in batch_of]
     return ctx
 
 
@@ -727,11 +893,16 @@ async def _job_list_ctx(
 async def jobs_page(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
+    job: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    ctx = await _job_list_ctx(session, view)
+    ctx = await _job_list_ctx(session, view, origin)
+    # /jobs?job=<id> opens that track's review; one that is settled is just the list.
+    row = await session.get(AcquisitionJobRow, job) if job else None
+    open_job = row.id if row is not None and row.state == "needs_review" else ""
     return templates.TemplateResponse(
-        request, "jobs.html", {"active": "jobs", **ctx}
+        request, "jobs.html", {"active": "jobs", "open_job": open_job, **ctx}
     )
 
 
@@ -739,9 +910,10 @@ async def jobs_page(
 async def jobs_list_partial(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    ctx = await _job_list_ctx(session, view)
+    ctx = await _job_list_ctx(session, view, origin)
     resp = templates.TemplateResponse(request, "partials/job_list.html", ctx)
     if not ctx["has_active_jobs"]:
         resp.headers["HX-Trigger"] = "stopJobPoll"
@@ -752,6 +924,8 @@ async def jobs_list_partial(
 async def dismiss_replacement_request(
     request: Request,
     request_id: str,
+    view: str | None = Query("jellysonic"),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """The track is fine as it is after all."""
@@ -760,7 +934,7 @@ async def dismiss_replacement_request(
     )
     await session.commit()
     return templates.TemplateResponse(
-        request, "partials/job_list.html", await _job_list_ctx(session, "jellysonic")
+        request, "partials/job_list.html", await _job_list_ctx(session, view, origin)
     )
 
 
@@ -768,6 +942,7 @@ async def dismiss_replacement_request(
 async def jobs_completed_more(
     request: Request,
     view: str = "completed",
+    origin: str | None = None,
     after_ts: str = "",
     after_id: str = "",
     session: AsyncSession = Depends(get_session),
@@ -775,9 +950,10 @@ async def jobs_completed_more(
     """Return additional completed job cards, cursor-paginated by (created_at, id)."""
     from datetime import datetime as _dt
     states = ("failed",) if view == "failed" else ("done", "cancelled")
+    _, origin = _jobs_origin(view, origin)
     stmt = (
         select(AcquisitionJobRow)
-        .where(AcquisitionJobRow.state.in_(states))
+        .where(AcquisitionJobRow.state.in_(states), *_origin_filter(origin))
         .order_by(AcquisitionJobRow.created_at.desc(), AcquisitionJobRow.id.desc())
         .limit(_JOBS_COMPLETED_PAGE + 1)
     )
@@ -803,7 +979,7 @@ async def jobs_completed_more(
         request, "partials/jobs_completed_more.html",
         {"completed": jobs, "completed_has_more": has_more,
          "completed_cursor_ts": next_ts, "completed_cursor_id": next_id,
-         "jobs_view": view,
+         "jobs_view": view, "list_qs": _list_query(view, origin),
          "rejected_job_ids": {row.id for row in page if _restore_available(row)}},
     )
 
@@ -819,12 +995,7 @@ async def job_status_partial(
         raise HTTPException(404)
     ctx: dict[str, object] = {"job": _job_to_model(row)}
     if row.state == "needs_review":
-        meta = _row_resolved_meta(row)
-        confidence, flag_reason = _classify_review_confidence(row, meta)
-        ctx["confidence"] = confidence
-        ctx["review_reason"] = _review_reason(confidence, flag_reason, meta)
-        ctx["enrich_changes"] = _enrichment_change_count(meta)
-        ctx["src"] = _source_summary(row, meta)
+        ctx.update(_review_item(row, _row_resolved_meta(row)))
     resp = templates.TemplateResponse(request, "partials/job_card.html", ctx)
     # Only active jobs self-poll this endpoint, so a non-active state here means the
     # job just transitioned. Tell the page to re-group it into the correct section
@@ -944,19 +1115,20 @@ async def cancel_job(
 async def nav_review_count(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Returns a badge span with the needs_review job count for the nav bar."""
+    """Badge span for the nav bar: what is waiting for the user in Jobs → Review."""
     count = (
         await session.execute(
             select(func.count(AcquisitionJobRow.id))
             .where(AcquisitionJobRow.state == "needs_review")
         )
     ).scalar_one()
+    count += sum(1 for r in await list_requests(session) if r.job_state is None)
     # One poll serves both Jobs badges: this span replaces the top nav's, and the
     # bottom tab bar's copy is swapped out-of-band (base.html) — no second poll.
     badge = ' class="nav-badge"' if count else ""
     text = count or ""
     return HTMLResponse(
-        f'<span id="nav-review-badge"{badge} hx-get="/nav/review-count" hx-trigger="every 30s" hx-swap="outerHTML">{text}</span>'
+        f'<span id="nav-review-badge"{badge} hx-get="/nav/review-count" hx-trigger="every 30s, jobsChanged from:body delay:1s" hx-swap="outerHTML">{text}</span>'
         f'<span id="tab-review-badge"{badge} hx-swap-oob="true">{text}</span>'
     )
 
@@ -968,12 +1140,12 @@ async def review_card(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     row = await session.get(AcquisitionJobRow, job_id)
-    if row is None:
-        raise HTTPException(404)
+    if row is None or row.state != "needs_review":
+        return _review_notice(request, job_id, "This track is no longer waiting for review.")
 
-    if row.state == "needs_review" and row.resolved_metadata_json:
+    if row.resolved_metadata_json:
         meta = json.loads(row.resolved_metadata_json)
-    elif row.state == "needs_review" and row.staging_path:
+    elif row.staging_path:
         meta = await _synthesize_review_meta(row)
         row.resolved_metadata_json = json.dumps(meta)
         row.state = "needs_review"
@@ -1104,6 +1276,28 @@ def _source_link(row: AcquisitionJobRow, meta: dict) -> str:
     return ""
 
 
+def _from_review(request: Request) -> bool:
+    """The request came from a track's review, not from its row in the list."""
+    return request.headers.get("HX-Target", "").startswith("review-")
+
+
+def _settled_response(
+    job_id: str, message: str, *, state: str, open_next: bool = True, undo: str = ""
+) -> HTMLResponse:
+    """A track's review is over: say what happened, let the page move on to the next
+    track, and have the list catch up. Header values are ASCII, so no titles."""
+    headers = {
+        "X-Feedback-Message": message,
+        "HX-Trigger": json.dumps({"jobsChanged": {"jobId": job_id, "state": state}}),
+        "HX-Trigger-After-Swap": json.dumps({
+            "reviewSettled": {"jobId": job_id, "openNext": open_next}
+        }),
+    }
+    if undo:
+        headers["X-Feedback-Undo"] = undo
+    return HTMLResponse("", headers=headers)
+
+
 async def _review_card_ctx(
     request: Request,
     session: AsyncSession,
@@ -1153,9 +1347,10 @@ async def _review_card_ctx(
         "artist_names": artist_names,
         "album_names": album_names,
         "candidate_track_number": candidate_track_number,
-        "enrich_change_count": _enrichment_change_count(meta),
+        "changes": _enrichment_changes(meta) if is_enrichment else [],
         "confidence": confidence,
-        "review_reason": _review_reason(confidence, flag_reason, meta),
+        "match": _match_status(confidence, flag_reason, meta, staged=staging_exists),
+        "art": _job_art(row, meta),
     }
 
 
@@ -1404,8 +1599,13 @@ async def _rollback_failed_approval(
         logger.debug("Rollback after failed approval of %s failed", job_id, exc_info=True)
 
 
-async def approve_rows(session: AsyncSession, job_ids: list[str]) -> list[dict[str, str]]:
-    """Approve jobs with their stored metadata; one outcome per job, in order.
+async def approve_rows(
+    session: AsyncSession,
+    job_ids: list[str],
+    overrides: Mapping[str, dict[str, str | None]] | None = None,
+) -> list[dict[str, str]]:
+    """Approve jobs with their stored metadata, or with the review-form fields given
+    for them in ``overrides``; one outcome per job, in order.
 
     Failures are recorded on their own row and never stop the rest of the batch.
     """
@@ -1450,7 +1650,8 @@ async def approve_rows(session: AsyncSession, job_ids: list[str]) -> list[dict[s
                     continue
                 try:
                     await place_approved_track(
-                        jid, {}, session, scan_trigger=_noop_scan, mark_progress=True
+                        jid, (overrides or {}).get(jid, {}), session,
+                        scan_trigger=_noop_scan, mark_progress=True,
                     )
                     await session.commit()
                     try:
@@ -1512,15 +1713,27 @@ async def approve_rows(session: AsyncSession, job_ids: list[str]) -> list[dict[s
 async def batch_approve(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Approve multiple needs_review jobs at once using their stored metadata."""
     form = await request.form()
     job_ids: list[str] = list(form.getlist("job_id"))  # type: ignore[arg-type]
 
-    outcomes = await approve_rows(session, job_ids)
+    # Edits made in a review but not saved from it: approving the album saves them too.
+    overrides: dict[str, dict[str, str | None]] = {}
+    try:
+        edits = json.loads(str(form.get("edits") or "{}"))
+    except ValueError as exc:
+        raise HTTPException(400, "edits is not valid JSON") from exc
+    if isinstance(edits, dict):
+        overrides = {
+            jid: _submitted_overrides(values)
+            for jid, values in edits.items() if jid in job_ids and isinstance(values, dict)
+        }
+    outcomes = await approve_rows(session, job_ids, overrides)
 
-    ctx = await _job_list_ctx(session, view)
+    ctx = await _job_list_ctx(session, view, origin)
     ctx["batch_result"] = {
         "action": "approve",
         "success_count": sum(item["status"] == "success" for item in outcomes),
@@ -1531,39 +1744,71 @@ async def batch_approve(
     return templates.TemplateResponse(request, "partials/job_list.html", ctx)
 
 
+def _submitted_overrides(values: Mapping[str, object]) -> dict[str, str | None]:
+    """Review-form fields a request actually carries. Approving straight from the list
+    sends none, and must keep the staged metadata rather than clear all of it."""
+    return {
+        field: str(values[field]).strip() or None
+        for field in _REVIEW_FIELDS if field in values
+    }
+
+
+def _review_notice(request: Request, job_id: str, message: str) -> HTMLResponse:
+    """Stands in for a review or a row whose job is no longer waiting for anybody:
+    settled on another device, or by the worker, since the list was drawn."""
+    in_list = request.headers.get("HX-Target", "").startswith("job-") and (
+        request.headers.get("HX-Target") != "job-detail"
+    )
+    response = templates.TemplateResponse(
+        request, "partials/review_notice.html",
+        {"root_id": f"job-{job_id}" if in_list else f"review-{job_id}",
+         "message": message, "in_list": in_list},
+    )
+    response.headers["HX-Trigger"] = json.dumps({"jobsChanged": {"jobId": job_id}})
+    return response
+
+
+async def _approve_failed(
+    request: Request, session: AsyncSession, job_id: str, message: str
+) -> HTMLResponse:
+    """Show why the file was not saved, where the user pressed the button."""
+    row = await session.get(AcquisitionJobRow, job_id)
+    if row is not None and row.state == "needs_review":
+        meta = _row_resolved_meta(row)
+        if _from_review(request):
+            ctx = await _review_card_ctx(request, session, job_id, row, meta)
+            ctx["error"] = message
+            response = templates.TemplateResponse(request, "partials/review_card.html", ctx)
+        else:
+            response = templates.TemplateResponse(
+                request, "partials/job_card.html",
+                {"job": _job_to_model(row), **_review_item(row, meta)},
+            )
+    else:
+        response = _review_notice(request, job_id, message)
+    response.headers["X-Feedback-Level"] = "error"
+    response.headers["X-Feedback-Message"] = (
+        message.encode("ascii", "replace").decode().replace("\n", " ")[:300]
+    )
+    return response
+
+
 @router.post("/jobs/{job_id}/approve", response_class=HTMLResponse)
 async def approve_job(
     request: Request,
     job_id: str,
-    title: str = Form(""),
-    artist: str = Form(""),
-    album: str = Form(""),
-    year: str = Form(""),
-    track_number: str = Form(""),
-    mb_recording_id: str = Form(""),
-    genre: str = Form(""),
-    advance: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     from service.acquisition.pipeline import place_approved_track
 
-    overrides: dict[str, str | None] = {
-        "title": title or None,
-        "artist": artist or None,
-        "album": album or None,
-        "year": year or None,
-        "track_number": track_number or None,
-        "mb_recording_id": mb_recording_id or None,
-        "genre": genre or None,
-    }
+    form = await request.form()
+    overrides = _submitted_overrides(form)
 
     async with _approval_redis() as _redis:
         async with _approval_lock(_redis, job_id) as acquired:
             if not acquired:
-                return HTMLResponse(
-                    f'<div class="card card-review" id="job-{job_id}">'
-                    f'<div class="rv-form"><div class="rv-alert rv-alert--error">'
-                    f'Approval already in progress for this job.</div></div></div>'
+                return await _approve_failed(
+                    request, session, job_id, "Approval already in progress for this job."
                 )
             try:
                 await place_approved_track(job_id, overrides, session, mark_progress=True)
@@ -1571,30 +1816,19 @@ async def approve_job(
             except Exception as exc:
                 logger.error("Approve job %s failed: %s", job_id, exc)
                 await _rollback_failed_approval(session, job_id, exc)
-                try:
-                    row = await session.get(AcquisitionJobRow, job_id)
-                    meta = json.loads(row.resolved_metadata_json) if row and row.resolved_metadata_json else {}
-                    ctx = await _review_card_ctx(request, session, job_id, row, meta)
-                    ctx["error"] = str(exc)
-                    return templates.TemplateResponse(request, "partials/review_card.html", ctx)
-                except Exception:
-                    import html as _html
-                    return HTMLResponse(
-                        f'<div class="card card-review" id="job-{job_id}">'
-                        f'<div class="rv-form"><div class="rv-alert rv-alert--error">'
-                        f'Approve failed: {_html.escape(str(exc))}</div></div></div>'
-                    )
+                return await _approve_failed(request, session, job_id, f"Not saved: {exc}")
 
     # ReplayGain already ran inside place_approved_track — no second ffmpeg pass.
 
+    if _from_review(request):
+        return _settled_response(
+            job_id, "Saved to the library.", state="done",
+            open_next=form.get("advance") == "next",
+        )
+
     # Build a brief fade-out confirmation instead of showing the done card
     row = await session.get(AcquisitionJobRow, job_id)
-    meta: dict = {}
-    if row and row.resolved_metadata_json:
-        try:
-            meta = json.loads(row.resolved_metadata_json)
-        except Exception as exc:
-            logger.debug("resolved_metadata_json parse for confirmation banner failed: %s", exc)
+    meta = _row_resolved_meta(row) if row else {}
     import html as _html
     # Title/album originate from free-text search or the downloaded file's own
     # tags — escape before interpolating into HTML.
@@ -1608,7 +1842,6 @@ async def approve_job(
     )
     response.headers["HX-Trigger"] = json.dumps({
         "jobsChanged": {"jobId": job_id, "state": "done"},
-        "reviewApproved": {"jobId": job_id, "openNext": advance == "next"},
     })
     return response
 
@@ -1625,6 +1858,14 @@ async def reject_job(
 
     label = _job_label(row, job_id)
     is_enrichment, restore_available = await reject_row(session, row)
+    if _from_review(request):
+        return _settled_response(
+            job_id,
+            "Suggestion dismissed." if is_enrichment else
+            "Moved to Trash." if restore_available else "Rejected.",
+            state="failed",
+            undo=f"/jobs/{job_id}/restore" if restore_available else "",
+        )
     return templates.TemplateResponse(
         request,
         "partials/job_rejected_feedback.html",
@@ -1648,18 +1889,13 @@ async def restore_rejected_job(
         raise HTTPException(404)
     await restore_row(session, row)
 
-    meta = _row_resolved_meta(row)
-    confidence, flag_reason = _classify_review_confidence(row, meta)
     response = templates.TemplateResponse(
         request,
         "partials/job_card.html",
         {
             "job": _job_to_model(row),
-            "confidence": confidence,
-            "src": _source_summary(row, meta),
-            "enrich_changes": _enrichment_change_count(meta),
-            "review_reason": _review_reason(confidence, flag_reason, meta),
             "rejected_job_ids": set(),
+            **_review_item(row, _row_resolved_meta(row)),
         },
     )
     response.headers["HX-Trigger"] = json.dumps({
@@ -1672,6 +1908,7 @@ async def restore_rejected_job(
 async def jobs_bulk_action(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Reject or dismiss multiple selected jobs at once."""
@@ -1735,7 +1972,7 @@ async def jobs_bulk_action(
                 "message": str(exc)[:200],
             })
 
-    ctx = await _job_list_ctx(session, view)
+    ctx = await _job_list_ctx(session, view, origin)
     ctx["batch_result"] = {
         "action": action,
         "success_count": sum(item["status"] == "success" for item in outcomes),
@@ -1750,6 +1987,7 @@ async def jobs_bulk_action(
 async def bulk_restore_rejected_jobs(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     form = await request.form()
@@ -1774,7 +2012,7 @@ async def bulk_restore_rejected_jobs(
                 "message": str(exc)[:200],
             })
 
-    ctx = await _job_list_ctx(session, view)
+    ctx = await _job_list_ctx(session, view, origin)
     ctx["batch_result"] = {
         "action": "restore",
         "success_count": sum(item["status"] == "success" for item in outcomes),
@@ -1830,6 +2068,11 @@ async def requeue_job(
     except Exception as exc:
         raise HTTPException(503, str(exc)) from exc
 
+    if _from_review(request):
+        return _settled_response(
+            job_id, "Downloading it again. It comes back to Review when it is ready.",
+            state="queued",
+        )
     return templates.TemplateResponse(
         request, "partials/job_card.html", {"job": _job_to_model(row)}
     )
@@ -1951,6 +2194,7 @@ async def suggest_track_number(
 async def retry_all_failed(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     rows = (
@@ -1958,6 +2202,7 @@ async def retry_all_failed(
             select(AcquisitionJobRow).where(
                 AcquisitionJobRow.state == "failed",
                 AcquisitionJobRow.candidate_json.isnot(None),
+                *_origin_filter(_jobs_origin(view, origin)[1]),
             )
         )
     ).scalars().all()
@@ -1981,7 +2226,7 @@ async def retry_all_failed(
             raise HTTPException(503, str(exc)) from exc
 
     return templates.TemplateResponse(
-        request, "partials/job_list.html", await _job_list_ctx(session, view)
+        request, "partials/job_list.html", await _job_list_ctx(session, view, origin)
     )
 
 
@@ -1989,16 +2234,18 @@ async def retry_all_failed(
 async def clear_done_jobs(
     request: Request,
     view: str | None = Query(None),
+    origin: str | None = Query(None),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     await session.execute(
         sa_delete(AcquisitionJobRow).where(
-            AcquisitionJobRow.state.in_(("done", "cancelled"))
-        )
+            AcquisitionJobRow.state.in_(("done", "cancelled")),
+            *_origin_filter(_jobs_origin(view, origin)[1]),
+        ).execution_options(synchronize_session=False)
     )
     await session.commit()
     return templates.TemplateResponse(
-        request, "partials/job_list.html", await _job_list_ctx(session, view)
+        request, "partials/job_list.html", await _job_list_ctx(session, view, origin)
     )
 
 
@@ -2153,6 +2400,11 @@ async def replace_job_source(
         await session.commit()
     except Exception as exc:
         raise HTTPException(503, str(exc)) from exc
+    if _from_review(request):
+        return _settled_response(
+            job_id, "Downloading the new source. The track comes back to Review when it is ready.",
+            state="queued",
+        )
     return templates.TemplateResponse(
         request, "partials/job_card.html", {"job": _job_to_model(row)}
     )
@@ -2207,14 +2459,41 @@ async def fix_failed_source(
     )
 
 
+# Covers nobody has, so a list that refreshes itself doesn't ask for them every time.
+_NO_COVER_TTL_S = 600.0
+_no_cover: dict[str, float] = {}
+
+
+async def _proposed_cover(row: AcquisitionJobRow) -> bytes | None:
+    """The cover this job's file will get when it is approved. Staged files rarely
+    have one yet: it is fetched and embedded on approval, from the same cache."""
+    meta = _row_resolved_meta(row)
+    release_id, thumbnail = meta.get("mb_release_id"), meta.get("thumbnail_url")
+    key = f"{release_id}|{thumbnail}"
+    if not (release_id or thumbnail) or _no_cover.get(key, 0.0) > time.monotonic():
+        return None
+    from service.metadata.artwork import fetch_artwork
+    art: bytes | None = None
+    try:
+        art = await fetch_artwork(
+            release_mbid=release_id, thumbnail_url=thumbnail, cache_dir=settings.cache_dir
+        )
+    except Exception as exc:
+        logger.debug("review cover for %s failed: %s", row.id, exc)
+    if art is None:
+        _no_cover[key] = time.monotonic() + _NO_COVER_TTL_S
+    return art
+
+
 @router.get("/jobs/{job_id}/cover-art")
 async def job_cover_art(
     job_id: str,
     session: AsyncSession = Depends(get_session),
+    size: Annotated[int | None, Query(ge=32, le=512)] = None,
+    if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response:
-    """Return embedded cover art from a staged review file."""
-    from fastapi.responses import Response as Resp
-
+    """Cover for a job under review: embedded in the staged file, or else the one it
+    will be given. ?size=N answers with a cached thumbnail, as the track route does."""
     from service.library.tagger import read_cover_art_bytes
 
     row = await session.get(AcquisitionJobRow, job_id)
@@ -2223,11 +2502,26 @@ async def job_cover_art(
     path = Path(row.staging_path)
     if not path.exists():
         raise HTTPException(404)
-    art = await asyncio.to_thread(read_cover_art_bytes, path)
+
+    thumb: Path | None = None
+    if size is not None:
+        release = (_row_resolved_meta(row).get("mb_release_id") or "none")[:36]
+        thumb = settings.cache_dir / "thumbs" / f"job-{job_id}-{release}_{size}.jpg"
+        if thumb.exists() and thumb.stat().st_mtime >= path.stat().st_mtime:
+            etag = _thumb_etag(thumb)
+            if _etag_matches(if_none_match, etag):
+                return Response(status_code=304, headers=_thumb_headers(etag))
+            data = await asyncio.to_thread(thumb.read_bytes)
+            return Response(data, media_type="image/jpeg", headers=_thumb_headers(etag))
+
+    art = await asyncio.to_thread(read_cover_art_bytes, path) or await _proposed_cover(row)
     if not art:
-        raise HTTPException(404)
-    return Resp(content=art, media_type="image/jpeg",
-                headers={"Cache-Control": "no-store"})
+        raise HTTPException(404, headers={"Cache-Control": f"private, max-age={int(_NO_COVER_TTL_S)}"})
+    if thumb is not None and size is not None:
+        data = await asyncio.to_thread(_resize_cover, art, size, thumb)
+        if data:
+            return Response(data, media_type="image/jpeg", headers=_thumb_headers(_thumb_etag(thumb)))
+    return Response(art, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/jobs/{job_id}/apply-art", response_class=HTMLResponse)
@@ -2253,12 +2547,11 @@ async def job_apply_art(
 
     await asyncio.to_thread(_write_tags, staging_path, artwork_bytes=art)
 
-    import time as _time
-    cache_bust = int(_time.time())
     oob_img = (
-        f'<img src="/jobs/{job_id}/cover-art?t={cache_bust}" '
-        f'id="rv-cover-img-{job_id}" hx-swap-oob="true" '
-        f'onerror="this.src=\'\'" '
-        f'style="width:100%;height:100%;object-fit:cover;border-radius:inherit" alt="">'
+        f'<img src="/jobs/{job_id}/cover-art?t={int(time.time())}" '
+        f'id="rv-cover-img-{job_id}" hx-swap-oob="true" onerror="artFallback(this)" alt="">'
     )
-    return HTMLResponse(f'<span class="badge badge-done">Art applied ✓</span>{oob_img}')
+    return HTMLResponse(
+        f'<span class="badge badge-done">Cover saved</span>{oob_img}',
+        headers={"HX-Trigger": json.dumps({"jobsChanged": {"jobId": job_id}})},
+    )

@@ -26,7 +26,7 @@
               data-title="{{ mark.title }}" title="Play what we have now" aria-label="Play what we have now">▶</button>
       {% endif %}
       <button type="button" class="btn btn-sm btn-ghost"
-              hx-delete="/jobs/replacement-requests/{{ mark.id }}"
+              hx-delete="/jobs/replacement-requests/{{ mark.id }}?{{ list_qs }}"
               hx-target="#job-list"
               hx-swap="innerHTML"
               hx-confirm="Keep this track as it is?"

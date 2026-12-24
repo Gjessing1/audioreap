@@ -1,64 +1,28 @@
 {% extends "base.html" %}
 {% block title %}Jobs — audioreap{% endblock %}
+{% block heading %}Jobs{% endblock %}
+{% block app_actions %}
+<a id="jobs-back-to-acquire" class="btn btn-sm btn-ghost hidden" href="/acquire">Back to Acquire</a>
+<button type="button" class="btn btn-sm btn-text" data-select-enter>Select</button>
+<button type="button" class="icon-btn" data-jobs-refresh aria-label="Refresh">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
+</button>
+{% endblock %}
 
 {% block content %}
-<div class="page-toolbar jobs-page-toolbar">
-  <h2 class="page-title">Jobs</h2>
-  <div class="jobs-page-actions">
-    <a id="jobs-back-to-acquire" class="btn btn-ghost btn-sm hidden" href="/acquire">← Back to Acquire</a>
-    <button class="btn btn-ghost btn-sm"
-            data-jobs-refresh
-            hx-get="/jobs/list?view={{ jobs_view }}"
-            hx-target="#job-list"
-            hx-swap="innerHTML"
-            hx-indicator="#refresh-spin">
-      Refresh <span id="refresh-spin" class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
+{# The list, and beside it (or, on a phone, instead of it) the track being reviewed. #}
+<div class="jobs-layout" id="jobs-layout">
+  <div id="job-list" class="jobs-list" data-play-scope
+       data-ptr-url="/jobs/list?{{ list_qs }}" data-ptr-target="#job-list"
+       hx-get="/jobs/list?{{ list_qs }}"
+       hx-trigger="every 12s"
+       hx-swap="innerHTML">
+    {% include "partials/job_list.html" %}
   </div>
+  <section id="job-detail" class="jobs-detail" aria-label="Track review" data-open-job="{{ open_job }}"></section>
 </div>
+{% endblock %}
 
-<div id="job-list" data-play-scope
-     data-ptr-url="/jobs/list" data-ptr-target="#job-list"
-     hx-get="/jobs/list?view={{ jobs_view }}"
-     hx-trigger="every 12s"
-     hx-swap="innerHTML">
-  {% include "partials/job_list.html" %}
-</div>
-
-<script>
-  document.body.addEventListener('stopJobPoll', function() {
-    var el = document.getElementById('job-list');
-    if (el) {
-      el.removeAttribute('hx-trigger');
-      htmx.process(el);
-    }
-  });
-
-  /* Event-driven regroup: an active card's status poll fires `jobsChanged` the
-   * moment it transitions to needs_review/done/failed/cancelled. Refresh the
-   * whole list once (debounced) so the card lands in the right section and the
-   * counts/badges update immediately — no waiting for the 12s poll. Skip while a
-   * review card is open or a field in the list is focused, to avoid clobbering
-   * in-progress edits (same guard as the periodic poll). Re-arms the poll if it
-   * had been stopped, since fresh active work may have appeared. */
-  var _regroupTimer = null;
-  document.body.addEventListener('jobsChanged', function() {
-    if (_regroupTimer) return;
-    _regroupTimer = setTimeout(function() {
-      _regroupTimer = null;
-      var list = document.getElementById('job-list');
-      if (!list) return;
-      if (list.querySelector('.card-review, .replacement-sources[open]')) return;
-      var a = document.activeElement;
-      if (a && list.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
-      if (!list.getAttribute('hx-trigger')) {
-        list.setAttribute('hx-trigger', 'every 12s');
-        htmx.process(list);
-      }
-      var queue = list.querySelector('.jobs-queue');
-      var view = queue ? queue.getAttribute('data-jobs-view') : '{{ jobs_view }}';
-      htmx.ajax('GET', '/jobs/list?view=' + encodeURIComponent(view), { target: '#job-list', swap: 'innerHTML' });
-    }, 400);
-  });
-</script>
+{% block scripts %}
+<script src="/static/jobs.js?v=20261224-redesign"></script>
 {% endblock %}

@@ -10,7 +10,7 @@
     <span style="color:var(--t2);margin-left:6px">{{ best.title }}</span>
     {% if best.artist %}<span style="margin-left:4px">· {{ best.artist }}</span>{% endif %}
     {% if best.duration_seconds %}<span style="margin-left:4px">· {{ best.duration_seconds // 60 }}:{{ '%02d' % (best.duration_seconds % 60) }}</span>{% endif %}
-    {% if best.is_official %}<span class="badge badge-done" style="font-size:9px;padding:1px 5px;margin-left:6px" title="Official audio channel — Topic / VEVO / Official">official</span>{% endif %}
+    {% if best.is_official %}<span class="badge badge-done" style="font-size:11px;padding:1px 5px;margin-left:6px" title="Official audio channel — Topic / VEVO / Official">official</span>{% endif %}
     <div class="source-preview-actions">
       <button class="play-btn" data-id="preview:{{ best.provider_ref|e }}" data-play-label="Listen"
               onclick="playPreview('{{ best.provider_ref|e }}','{{ best.title|e }}')"

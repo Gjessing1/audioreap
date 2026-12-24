@@ -25,7 +25,7 @@
 {% set show_discs = _discs | length > 1 %}
 
 {% if note %}
-<div style="font-size:11px;color:#e8a000;margin-bottom:8px">{{ note }}</div>
+<div style="font-size:12px;color:#e8a000;margin-bottom:8px">{{ note }}</div>
 {% endif %}
 
 {# ── Summary line ──────────────────────────────────────────────────────────── #}
@@ -35,9 +35,9 @@
   {% else %}
   <div style="font-size:12px;font-weight:600;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:baseline">
     <span style="color:{% if missing %}var(--danger){% else %}var(--success){% endif %}">{{ here }} / {{ total }} owned</span>
-    {% if elsewhere %}<span style="color:#e8a000;font-weight:500;font-size:11px">{{ elsewhere }} owned elsewhere</span>{% endif %}
-    {% if missing %}<span style="color:var(--danger);font-weight:500;font-size:11px">{{ missing }} missing</span>{% endif %}
-    {% if extra %}<span style="color:#e8a000;font-weight:500;font-size:11px">{{ extra }} not in MusicBrainz</span>{% endif %}
+    {% if elsewhere %}<span style="color:#e8a000;font-weight:500;font-size:12px">{{ elsewhere }} owned elsewhere</span>{% endif %}
+    {% if missing %}<span style="color:var(--danger);font-weight:500;font-size:12px">{{ missing }} missing</span>{% endif %}
+    {% if extra %}<span style="color:#e8a000;font-weight:500;font-size:12px">{{ extra }} not in MusicBrainz</span>{% endif %}
   </div>
   {% endif %}
 {% endif %}
@@ -46,10 +46,10 @@
 <div class="track-list" data-play-scope>
   {% for r in rows %}
   {% if show_discs and r.disc and (loop.previtem is undefined or loop.previtem.disc != r.disc) %}
-  <div style="font-size:10px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;margin:{% if loop.first %}0{% else %}8px{% endif %} 0 4px">Disc {{ r.disc }}</div>
+  <div style="font-size:12px;font-weight:600;color:var(--t3);margin:{% if loop.first %}0{% else %}8px{% endif %} 0 4px">Disc {{ r.disc }}</div>
   {% endif %}
   {% if r.status == 'extra' and (loop.previtem is undefined or loop.previtem.status != 'extra') %}
-  <div style="font-size:10px;font-weight:600;color:#e8a000;text-transform:uppercase;letter-spacing:.05em;margin:8px 0 4px;padding-top:8px;border-top:1px dashed var(--b1)">Also in your library · not in MusicBrainz</div>
+  <div style="font-size:12px;font-weight:600;color:#e8a000;margin:8px 0 4px;padding-top:8px;border-top:1px dashed var(--b1)">Also in your library · not in MusicBrainz</div>
   {% endif %}
   {% set t = r.track %}
   {% set safe_id = (t.id | replace(':', '_')) if t else loop.index %}
@@ -65,12 +65,12 @@
               hx-get="/library/tracks/{{ t.id }}/edit-card?album_id={{ album.id }}"
               hx-target="#altrack-{{ safe_id }}"
               hx-swap="outerHTML"
-              style="background:none;border:none;padding:0;text-align:left;cursor:pointer;color:var(--t1);font-size:inherit;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</button>
-      <span class="track-dur" style="font-family:var(--font-mono);font-size:11px;flex-shrink:0">
+              style="display:block;background:none;border:none;padding:0;text-align:left;cursor:pointer;color:var(--t1);font-size:inherit;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</button>
+      <span class="track-dur" style="font-family:var(--font-mono);font-size:12px;flex-shrink:0">
         {% if t.file and t.file.bitrate_kbps %}{{ t.file.bitrate_kbps }}k{% endif %}
       </span>
       {% if t.file %}
-      <button class="play-btn" data-id="{{ t.id }}" style="width:26px;height:26px;min-width:26px;min-height:26px;font-size:10px;flex-shrink:0"
+      <button class="play-btn" data-id="{{ t.id }}" style="width:26px;height:26px;min-width:26px;min-height:26px;font-size:12px;flex-shrink:0"
               onclick="playTrack('{{ t.id }}', '{{ t.title|e }}')">▶</button>
       {% endif %}
 
@@ -78,7 +78,7 @@
       {# Owned on a different album — offer to move it here #}
       <span style="flex:1;min-width:0;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</span>
       {% if r.owner_track_id %}
-      <button class="btn btn-sm btn-ghost" style="font-size:10px;padding:2px 8px;flex-shrink:0"
+      <button class="btn btn-sm btn-ghost" style="font-size:12px;padding:2px 8px;flex-shrink:0"
               hx-post="/library/tracks/{{ r.owner_track_id }}/move-to-album/{{ album.id }}"
               hx-target="closest .track-row" hx-swap="innerHTML">Move here</button>
       {% endif %}
@@ -97,7 +97,7 @@
         <input type="hidden" name="track_number" value="{{ r.number }}">
         {% if r.disc %}<input type="hidden" name="disc_number" value="{{ r.disc }}">{% endif %}
         {% if r.duration_seconds %}<input type="hidden" name="duration_seconds" value="{{ r.duration_seconds }}">{% endif %}
-        <button type="submit" class="btn btn-sm" style="font-size:10px;padding:2px 8px">Get</button>
+        <button type="submit" class="btn btn-sm" style="font-size:12px;padding:2px 8px">Get</button>
       </form>
 
     {% else %}

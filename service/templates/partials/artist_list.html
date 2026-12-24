@@ -16,14 +16,14 @@
       {{ entry.artist.name }}
     </div>
     {% if entry.artist.sort_name and entry.artist.sort_name != entry.artist.name %}
-    <div style="font-size:11px;color:var(--t3)">{{ entry.artist.sort_name }}</div>
+    <div style="font-size:12px;color:var(--t3)">{{ entry.artist.sort_name }}</div>
     {% endif %}
   </div>
   <div style="font-size:12px;color:var(--t3);white-space:nowrap">
     {{ entry.album_count }} album{% if entry.album_count != 1 %}s{% endif %}
     · {{ entry.track_count }} track{% if entry.track_count != 1 %}s{% endif %}
     {% if entry.artist.musicbrainz_artist_id %}
-    <span class="badge badge-done" style="font-size:10px;padding:2px 5px;margin-left:4px">MB</span>
+    <span class="badge badge-done" style="font-size:12px;padding:2px 5px;margin-left:4px">MB</span>
     {% endif %}
   </div>
 </div>

@@ -6,11 +6,11 @@
       <div class="mb-candidate-title">
         {{ rec.title }}
         {% if rec.score >= 0.85 %}
-        <span class="badge badge-done" style="font-size:10px">{{ "%.0f"|format(rec.score * 100) }}%</span>
+        <span class="badge badge-done" style="font-size:12px">{{ "%.0f"|format(rec.score * 100) }}%</span>
         {% elif rec.score >= 0.6 %}
-        <span class="badge badge-busy" style="font-size:10px">{{ "%.0f"|format(rec.score * 100) }}%</span>
+        <span class="badge badge-busy" style="font-size:12px">{{ "%.0f"|format(rec.score * 100) }}%</span>
         {% else %}
-        <span class="badge badge-queued" style="font-size:10px">{{ "%.0f"|format(rec.score * 100) }}%</span>
+        <span class="badge badge-queued" style="font-size:12px">{{ "%.0f"|format(rec.score * 100) }}%</span>
         {% endif %}
       </div>
       <div class="mb-candidate-sub">
@@ -22,7 +22,7 @@
     <button class="btn btn-sm btn-ghost"
             hx-post="/jobs/{{ job_id }}/mb-apply"
             hx-vals='{"recording_id": "{{ rec.recording_id }}"}'
-            hx-target="#job-{{ job_id }}"
+            hx-target="#review-{{ job_id }}"
             hx-swap="outerHTML">Link</button>
     {% elif track_id %}
     {% set safe_track_id = track_id | replace(':', '_') %}

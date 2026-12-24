@@ -1,114 +1,53 @@
-{% set state_badge = {
-  'done':         'badge-done',
-  'failed':       'badge-fail',
-  'queued':       'badge-queued',
-  'waiting':      'badge-queued',
-  'cancelled':    'badge-fail',
-  'needs_review': 'badge-review',
-}.get(job.state, 'badge-busy') %}
+{# One job in the list. A track waiting for review has a line of its own kind. #}
+{% if job.state == 'needs_review' %}
+{% include "partials/job_row.html" %}
+{% else %}
 {% set is_rejected = job.id in rejected_job_ids|default([]) %}
-
-<div class="card job-card"
-     id="job-{{ job.id }}"
+{% set running = job.state not in ('done', 'failed', 'cancelled') %}
+<div class="job-row" id="job-{{ job.id }}" role="listitem"
      data-job-id="{{ job.id }}"
      data-state="{{ job.state }}"
-     {% if job.state == 'needs_review' %}tabindex="0"{% endif %}
-     {% if job.state == 'needs_review' and confidence is defined and confidence %}data-confidence="{{ confidence }}"{% endif %}
-     {% if job.state not in ('done','failed','cancelled','needs_review') %}
+     {% if running %}
+     data-selectable
      hx-get="/jobs/status/{{ job.id }}"
      hx-trigger="every 3s"
      hx-target="#job-{{ job.id }}"
      hx-swap="outerHTML"
      {% endif %}>
-
-  {% if job.state not in ('done', 'failed', 'cancelled') %}
-  <input type="checkbox"
-         class="job-check"
-         name="job_id"
-         value="{{ job.id }}"
-         aria-label="Select {{ job.track_ref.title }}"
-         style="width:16px;height:16px;accent-color:var(--primary);flex-shrink:0;cursor:pointer">
+  {% if running %}
+  <input type="checkbox" class="job-check" id="check-{{ job.id }}" name="job_id" value="{{ job.id }}"
+         aria-label="Select {{ job.track_ref.title }}">
   {% endif %}
 
-  <div class="card-info">
-    {% if job.state == 'needs_review' %}
-    <div class="job-verdict job-verdict--{{ confidence|default('probable') }}">
-      <span class="job-verdict-label">{% if confidence|default('probable') == 'flagged' %}⚠ Check source{% elif confidence|default('probable') == 'verified' %}✓ Strong match{% else %}≈ Check metadata{% endif %}</span>
-      <span>{{ review_reason|default('Confirm the metadata before approving') }}</span>
+  <div class="job-row__text">
+    <div class="job-row__title">{{ job.track_ref.title }}</div>
+    <div class="job-row__sub">{{ job.track_ref.artist }}{% if job.track_ref.album %} · {{ job.track_ref.album }}{% endif %}</div>
+    {% if job.state == 'failed' %}
+    <div class="job-row__sub job-row__sub--danger">{{ job.error or 'Failed' }}</div>
+    {% elif job.state == 'cancelled' %}
+    <div class="job-row__sub">Cancelled</div>
+    {% elif job.state == 'waiting' %}
+    <div class="job-row__sub">{{ job.error or 'Pausing briefly to stay within provider limits' }}</div>
+    {% elif running %}
+    <div class="job-row__sub">
+      {% if job.state == 'queued' %}Waiting for its turn
+      {% elif job.state == 'downloading' %}Downloading{% if job.progress is not none %} · {{ (job.progress * 100)|int }}%{% endif %}
+      {% else %}Preparing the audio{% endif %}
     </div>
-    {% endif %}
-    <div class="job-identities">
-    <div class="job-destination">
-    {% if job.state == 'needs_review' %}
-    <div class="job-source-label job-destination-label">{% if enrich_changes is defined and enrich_changes is not none %}Suggested metadata{% else %}Will be saved as{% endif %}</div>
-    {% endif %}
-    <div class="card-title">{{ job.track_ref.title }}</div>
-    <div class="card-sub">{{ job.track_ref.artist }}{% if job.track_ref.album %}<span class="muted"> · {{ job.track_ref.album }}</span>{% endif %}</div>
-    </div>
-    {# What was actually downloaded — raw video title, channel, length, and
-       version hint chips — so a live/clean/remix pick is visible from the list
-       before hitting Approve. #}
-    {% if job.state == 'needs_review' and src is defined and src %}
-    {% include "partials/job_source.html" %}
-    {% endif %}
-    </div>
-    {% if job.state not in ('needs_review', 'failed') %}
-    <div class="card-reason">
-      {% if job.state == 'queued' %}Waiting for a worker
-      {% elif job.state == 'waiting' %}Paused briefly to respect provider limits
-      {% elif job.state == 'downloading' %}Downloading the selected source
-      {% elif job.state in ('processing', 'tagging', 'importing', 'placing') %}Preparing and saving the audio
-      {% elif job.state == 'done' %}Saved to the library
-      {% elif job.state == 'cancelled' %}Cancelled before completion
-      {% else %}{{ job.state.replace('_', ' ')|capitalize }}{% endif %}
-    </div>
-    {% endif %}
-    {# Review warnings already appear in the verdict above. #}
-    {% if job.error and job.state != 'needs_review' %}
-    <div class="card-error {% if job.state == 'failed' %}card-error--danger{% endif %}"
-         title="{{ job.error }}"
-         style="cursor:help">
-      {{ job.error }}
-    </div>
+    {% elif job.is_replacement %}
+    <div class="job-row__sub">Source replaced</div>
     {% endif %}
   </div>
 
-  <div class="card-actions">
-    {% if job.state == 'done' and job.is_replacement %}
-    <span class="badge badge-done" title="Source replaced — file swapped, metadata unchanged">replaced ✓</span>
-    {% elif job.state == 'needs_review' and confidence is defined and confidence %}
-    {% if enrich_changes is defined and enrich_changes is not none %}
-    <span class="badge badge-warn"
-          title="This enrichment suggestion changes {{ enrich_changes }} metadata field{{ 's' if enrich_changes != 1 }}">{{ enrich_changes }} field{{ 's' if enrich_changes != 1 }}</span>
-    {% endif %}
-    {% elif job.state == 'waiting' %}
-    <span class="badge badge-queued" title="{{ job.error or 'Pacing downloads to avoid YouTube rate limits' }}"><span class="spinner" style="width:10px;height:10px;margin-right:4px"></span>waiting</span>
-    {% else %}
-    <span class="badge {{ state_badge }}">{{ job.state.replace('_',' ') }}</span>
-    {% endif %}
-
+  <div class="job-row__actions">
     {% if job.state == 'done' and job.track_ref.status == 'available' %}
-    <button class="play-btn"
-            data-id="{{ job.track_ref.internal_id }}"
+    <button type="button" class="play-btn" data-id="{{ job.track_ref.internal_id }}" data-title="{{ job.track_ref.title }}"
             aria-label="Play {{ job.track_ref.title }}"
-            onclick="playTrack('{{ job.track_ref.internal_id }}','{{ job.track_ref.title|e }}')">▶</button>
-    {% endif %}
-
-    {% if job.state == 'needs_review' %}
-    <button class="play-btn"
-            data-id="staged:{{ job.id }}"
-            data-play-label="Listen"
-            onclick="playJobStaged('{{ job.id }}','{{ job.track_ref.title|e }}')"
-            title="Preview staged file" aria-label="Preview {{ job.track_ref.title }}">▶ <span>Listen</span></button>
-    <button class="btn btn-sm"
-            hx-get="/jobs/{{ job.id }}/review-card"
-            hx-target="#job-{{ job.id }}"
-            hx-swap="outerHTML"
-            data-review-open>Review →</button>
+            onclick="playTrack('{{ job.track_ref.internal_id }}', this.dataset.title)">▶</button>
     {% endif %}
 
     {% if job.state in ('failed','queued') and not is_rejected %}
-    <button class="btn btn-sm btn-ghost"
+    <button type="button" class="btn btn-sm btn-ghost"
             hx-post="/jobs/retry/{{ job.id }}"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML">Retry</button>
@@ -116,35 +55,34 @@
 
     {% if job.state == 'failed' %}
     {% if is_rejected %}
-    <button class="btn btn-sm btn-ghost"
+    <button type="button" class="btn btn-sm btn-ghost"
             hx-post="/jobs/{{ job.id }}/restore"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML"
-            title="Move the rejected staged file out of Trash and return it to Review">Restore</button>
+            title="Take the file out of Trash and return it to Review">Restore</button>
     {% else %}
-    <button class="btn btn-sm btn-ghost"
+    <button type="button" class="btn btn-sm btn-ghost"
             hx-get="/jobs/{{ job.id }}/fix-source"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML"
-            title="Swap to a different YouTube source — the original failed; metadata is kept">Different source</button>
+            title="Pick another YouTube source. The metadata is kept.">Different source</button>
     {% endif %}
     {% endif %}
 
     {% if job.state in ('queued','waiting','downloading','processing','tagging','importing') %}
-    <button class="btn btn-sm btn-ghost"
+    <button type="button" class="btn btn-sm btn-ghost"
             hx-post="/jobs/cancel/{{ job.id }}"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML"
             hx-confirm="Cancel this job?">Cancel</button>
     {% endif %}
 
-    {% if job.state in ('done','failed','cancelled') %}
-    <button class="btn btn-sm btn-ghost"
+    {% if not running %}
+    <button type="button" class="icon-btn"
             hx-delete="/jobs/dismiss/{{ job.id }}"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML swap:0.25s"
-            aria-label="Dismiss {{ job.track_ref.title }}"
-            style="color:var(--t4)">✕</button>
+            aria-label="Remove {{ job.track_ref.title }} from the list">✕</button>
     {% endif %}
   </div>
 
@@ -152,3 +90,4 @@
   <div class="dl-progress" style="width:{{ (job.progress * 100)|int }}%"></div>
   {% endif %}
 </div>
+{% endif %}

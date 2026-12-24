@@ -11,7 +11,7 @@
       {{ batch_result.success_count }} succeeded{% if batch_result.failed_count %} · {{ batch_result.failed_count }} failed{% endif %}
     </span>
     {% if batch_result.undo_ids %}
-    <form hx-post="/jobs/bulk-restore?view={{ jobs_view }}"
+    <form hx-post="/jobs/bulk-restore?{{ list_qs|default('view=' ~ jobs_view) }}"
           hx-target="#job-list" hx-swap="innerHTML">
       {% for job_id in batch_result.undo_ids %}<input type="hidden" name="job_id" value="{{ job_id }}">{% endfor %}
       <button type="submit" class="btn btn-sm btn-ghost">Undo rejected</button>

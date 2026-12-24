@@ -185,7 +185,7 @@ async def test_dismissing_in_the_jobs_page(client) -> None:
     assert await _marks(client) == []
 
 
-async def test_downloads_from_the_player_have_their_own_queue(client, factory) -> None:
+async def test_downloads_from_the_player_can_be_told_apart(client, factory) -> None:
     response = await client.post(f"/api/v1/albums/{WANTED}/download", headers=GUEST)
     assert response.json()["created"] is True
     async with factory() as session:
@@ -202,10 +202,15 @@ async def test_downloads_from_the_player_have_their_own_queue(client, factory) -
         ])
         await session.commit()
 
-        review = await _job_list_ctx(session, "review")
-        player = await _job_list_ctx(session, "jellysonic")
+        everything = await _job_list_ctx(session, "review")
+        web = await _job_list_ctx(session, "review", "web")
+        player = await _job_list_ctx(session, "review", "jellysonic")
+        # How that queue was linked to when it was a view of its own.
+        old_link = await _job_list_ctx(session, "jellysonic")
 
-    assert {job.id for job in review["review"]} == {"from-here", "from-here-album"}
+    assert len(everything["review"]) == 4
+    assert {job.id for job in web["review"]} == {"from-here", "from-here-album"}
     assert {job.id for job in player["review"]} == {"album-track", "own-song"}
-    assert review["queue_counts"]["review"] == 2
-    assert review["queue_counts"]["jellysonic"] == 2
+    assert old_link["list_qs"] == player["list_qs"] == "view=review&origin=jellysonic"
+    assert everything["origin_counts"] == {"all": 4, "web": 2, "jellysonic": 2}
+    assert everything["show_origins"] is True

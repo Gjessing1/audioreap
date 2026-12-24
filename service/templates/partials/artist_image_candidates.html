@@ -12,12 +12,12 @@
            document.getElementById('artist-img-url-input').value='{{ r.image_url }}'
          "
          alt="{{ r.name }}">
-    <div style="font-size:10px;color:var(--t3);margin-top:3px;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</div>
+    <div style="font-size:12px;color:var(--t3);margin-top:3px;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</div>
   </div>
   {% endfor %}
   {% if next_offset is not none %}
   <div id="artist-img-more-{{ grid_id }}" style="display:flex;align-items:center">
-    <button class="btn btn-sm btn-ghost" style="font-size:11px"
+    <button class="btn btn-sm btn-ghost" style="font-size:12px"
             hx-get="/library/artists/{{ artist_id }}/image-search?q={{ q|urlencode }}&offset={{ next_offset }}"
             hx-target="#artist-img-more-{{ grid_id }}"
             hx-swap="outerHTML">More</button>

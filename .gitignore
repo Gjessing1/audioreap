@@ -6,6 +6,7 @@ node_modules/
 data/*.sqlite
 .claude/
 CLAUDE.md
+AGENTS.md
 Documentation.md
 *.db
 *.db-shm

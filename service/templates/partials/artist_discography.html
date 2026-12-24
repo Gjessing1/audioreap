@@ -45,7 +45,7 @@
       <div style="font-size:12px;color:var(--t3)">{{ rg.release_type }}{% if rg.owned and rg.owned_track_count %} · {{ rg.owned_track_count }} track{% if rg.owned_track_count != 1 %}s{% endif %}{% endif %}</div>
     </div>
     {% if rg.owned %}
-    <span class="badge badge-done" style="font-size:11px">owned</span>
+    <span class="badge badge-done" style="font-size:12px">owned</span>
     {% else %}
     <form hx-post="/discography/{{ artist.musicbrainz_artist_id }}/{{ rg.release_group_id }}/acquire"
           hx-target="this"

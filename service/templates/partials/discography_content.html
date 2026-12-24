@@ -91,7 +91,7 @@
     </span>
     <button class="btn btn-sm btn-ghost"
             onclick="var el=document.getElementById('rg-tracks-{{ r.release_group_id }}');el.classList.toggle('hidden')"
-            style="font-size:11px">tracks ▾</button>
+            style="font-size:12px">tracks ▾</button>
     {% else %}
     <button class="btn btn-sm btn-ghost"
             hx-get="/discography/{{ artist_mbid }}/{{ r.release_group_id }}/tracks?artist={{ artist_name|urlencode }}"

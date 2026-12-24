@@ -24,7 +24,7 @@
         <span style="font-size:14px;font-weight:500">{{ g.name }}</span>
       </a>
       <span style="font-size:13px;color:var(--t3);white-space:nowrap">{{ g.count }} track{% if g.count != 1 %}s{% endif %}</span>
-      <button class="btn btn-sm btn-ghost" style="font-size:11px"
+      <button class="btn btn-sm btn-ghost" style="font-size:12px"
               onclick="(function(el){var p=el.closest('.card').querySelector('.genre-rename-panel');p.classList.toggle('hidden')})(this)">
         Rename
       </button>
@@ -34,7 +34,7 @@
             hx-confirm="Remove genre '{{ g.name }}' from all {{ g.count }} track{% if g.count != 1 %}s{% endif %}?"
             style="display:contents">
         <input type="hidden" name="genre" value="{{ g.name|e }}">
-        <button type="submit" class="btn btn-sm btn-ghost" style="font-size:11px;color:var(--danger)">Remove</button>
+        <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--danger)">Remove</button>
       </form>
     </div>
     <div class="genre-rename-panel hidden" style="display:flex;gap:6px;align-items:center;width:100%;padding-top:4px;border-top:1px solid var(--b1)">

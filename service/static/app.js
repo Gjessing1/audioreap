@@ -172,6 +172,19 @@ window.playJobStaged = function(jobId, title) {
     title + " (staged)", "/jobs/" + jobId + "/cover-art");
 };
 
+/* ── Sheets: dialogs over the page, opened and closed by what is in it ──────── */
+document.addEventListener('click', function (event) {
+  const opener = event.target.closest('[data-sheet-open]');
+  if (opener) {
+    const sheet = document.getElementById(opener.dataset.sheetOpen);
+    if (sheet && !sheet.open) sheet.showModal();
+    return;
+  }
+  const closer = event.target.closest('[data-sheet-close]');
+  if (closer) closer.closest('dialog').close();
+  else if (event.target.matches('dialog.sheet')) event.target.close();   // the backdrop
+});
+
 /* ── Toggle panels mutually exclusive ───────────────────────────────────── */
 window.togglePanel = function(showId, ...hideIds) {
   const show = document.getElementById(showId);
@@ -182,10 +195,7 @@ window.togglePanel = function(showId, ...hideIds) {
   if (show) show.classList.toggle('hidden');
 };
 
-/* ── Batch approve checkboxes ────────────────────────────────────────────── */
-/* Selected job IDs survive the 12s job-list polling swap (innerHTML wipes the
- * DOM checkboxes, so we re-apply from this set after each swap). */
-/* Shared confirmation dialog for HTMX, keyboard, and swipe mutations. */
+/* ── Confirmation dialog, shared by HTMX requests and the swipe gesture ─────── */
 (function () {
   const dialog = document.getElementById('confirm-dialog');
   if (!dialog) return;
@@ -279,61 +289,6 @@ window.togglePanel = function(showId, ...hideIds) {
     });
   });
 })();
-
-const _selectedJobs = new Set();
-
-function _updateBatchCount() {
-  const toolbar = document.getElementById('batch-toolbar');
-  const label   = document.getElementById('batch-count-label');
-  const queue = document.querySelector('.jobs-queue');
-  if (!queue) return;
-  const checked = queue.querySelectorAll('.job-check:checked').length;
-  const view = queue.dataset.jobsView || 'review';
-  if (toolbar) toolbar.classList.remove('hidden');
-  if (label) label.textContent = checked + ' selected in ' + view.charAt(0).toUpperCase() + view.slice(1);
-  queue.querySelectorAll('[data-requires-job-selection]').forEach(function (button) {
-    button.disabled = checked === 0;
-  });
-  queue.querySelectorAll('.job-card').forEach(function (card) {
-    card.classList.toggle('job-card--selected', Boolean(card.querySelector('.job-check:checked')));
-  });
-}
-
-/* Event delegation — no inline handlers needed, works after HTMX swaps */
-document.body.addEventListener('change', function(e) {
-  if (e.target.classList.contains('job-check')) {
-    if (e.target.checked) _selectedJobs.add(e.target.value);
-    else _selectedJobs.delete(e.target.value);
-    _updateBatchCount();
-  }
-});
-
-window.clearJobChecks = function() {
-  document.querySelectorAll('.job-check').forEach(cb => {
-    cb.checked = false;
-    _selectedJobs.delete(cb.value);
-  });
-  _updateBatchCount();
-};
-
-window.selectAllReview = function() {
-  document.querySelectorAll('.job-check').forEach(cb => {
-    cb.checked = true;
-    _selectedJobs.add(cb.value);
-  });
-  _updateBatchCount();
-};
-
-/* Select every track checkbox within a single album batch group. */
-window.selectAlbumChecks = function(groupId) {
-  const group = document.getElementById(groupId);
-  if (!group) return;
-  group.querySelectorAll('.job-check').forEach(cb => {
-    cb.checked = true;
-    _selectedJobs.add(cb.value);
-  });
-  _updateBatchCount();
-};
 
 /* ── Acquisition receipt return state ─────────────────────────────────────
  * A receipt links away to a stable Jobs anchor. Save the focused Acquire view
@@ -486,24 +441,6 @@ document.body.addEventListener('change', function (e) {
   if (button) button.disabled = !form.querySelector('.acquisition-failed-check:checked');
 });
 
-/* Reset after HTMX swaps */
-document.body.addEventListener('htmx:afterSwap', () => {
-  // Restore selection a poll-driven innerHTML swap would otherwise have wiped.
-  // IDs from other queue views remain in the set so tab switches are lossless.
-  document.querySelectorAll('.job-check').forEach(cb => {
-    cb.checked = _selectedJobs.has(cb.value);
-  });
-  const list = document.getElementById('job-list');
-  const queue = list && list.querySelector('.jobs-queue');
-  if (list && queue) {
-    const url = '/jobs/list?view=' + encodeURIComponent(queue.dataset.jobsView);
-    list.setAttribute('hx-get', url);
-    list.dataset.ptrUrl = url;
-  }
-  _updateBatchCount();
-  updatePlayBtns();
-});
-
 /* ── Library MB apply (fills edit form fields without full page swap) ─────── */
 window.applyMbToLibraryEditor = function(trackId, recordingId, title, artist, album, year) {
   const card = document.getElementById('browse-' + trackId);
@@ -608,248 +545,6 @@ window.closeJumpPalette = function () {
   });
 })();
 
-/* ── Review card keyboard shortcuts (a=approve, r=reject, s=MB search, p=play) ──
- * Actions follow the keyboard-focused card (or a selected card as fallback),
- * never whichever card happened to be under the mouse pointer. */
-let _focusedReviewCard = null;
-
-function _setFocusedReviewCard(card) {
-  document.querySelectorAll('.job-card--focused').forEach(function (el) {
-    el.classList.remove('job-card--focused');
-  });
-  _focusedReviewCard = card;
-  if (card && card.classList.contains('job-card')) card.classList.add('job-card--focused');
-}
-
-document.body.addEventListener('focusin', function (e) {
-  const card = e.target.closest('.card-review, .job-card[data-state="needs_review"]');
-  if (card) _setFocusedReviewCard(card);
-});
-document.body.addEventListener('click', function (e) {
-  const card = e.target.closest('.card-review, .job-card[data-state="needs_review"]');
-  if (card) _setFocusedReviewCard(card);
-});
-
-document.body.addEventListener('htmx:afterSwap', function (e) {
-  const target = (e.detail && e.detail.target) || e.target;
-  let card = target && target.matches && target.matches('.card-review') ? target : null;
-  if (!card && target && target.id) {
-    const replacement = document.getElementById(target.id);
-    if (replacement && replacement.matches('.card-review')) card = replacement;
-  }
-  if (!card && target && target.querySelector) card = target.querySelector('.card-review');
-  if (card) {
-    _setFocusedReviewCard(card);
-    card.focus({ preventScroll: true });
-  }
-});
-
-document.body.addEventListener('reviewApproved', function (e) {
-  if (!e.detail || !e.detail.openNext) return;
-  setTimeout(function () {
-    const next = Array.from(document.querySelectorAll('[data-review-open]')).find(function (button) {
-      return button.closest('.job-card')?.dataset.jobId !== e.detail.jobId;
-    });
-    if (next) {
-      next.click();
-      next.closest('.job-card').scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
-  }, 80);
-});
-
-document.addEventListener("keydown", function(e) {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const activeCard = document.activeElement && document.activeElement.closest
-    ? document.activeElement.closest('.card-review, .job-card[data-state="needs_review"]')
-    : null;
-  const selectedCard = document.querySelector('.job-check:checked')?.closest('.job-card[data-state="needs_review"]');
-  const card = activeCard || (_focusedReviewCard && _focusedReviewCard.isConnected ? _focusedReviewCard : null) || selectedCard;
-  if (!card) return;
-
-  if (e.key === "a") {
-    e.preventDefault();
-    const btn = card.querySelector(".rv-approve");
-    if (btn && !btn.disabled) btn.click();
-    else if (card.dataset.jobId) {
-      htmx.ajax('POST', '/jobs/' + card.dataset.jobId + '/approve', {
-        target: '#' + card.id, swap: 'outerHTML'
-      });
-    }
-  } else if (e.key === "r") {
-    e.preventDefault();
-    const btn = card.querySelector(".rv-reject");
-    if (btn) btn.click();
-    else if (card.dataset.jobId) {
-      window.requestConfirmation({
-        opener: card,
-        title: 'Reject this track?',
-        message: 'Reject this review item and move its staged file to Trash.',
-        recovery: 'You can undo this action or restore the file later from Failed jobs.',
-        actionLabel: 'Move to Trash',
-        variant: 'danger'
-      }).then(function (confirmed) {
-        if (confirmed) htmx.ajax('POST', '/jobs/' + card.dataset.jobId + '/reject', {
-          target: '#' + card.id, swap: 'outerHTML'
-        });
-      });
-    }
-  } else if (e.key === "s") {
-    e.preventDefault();
-    const mbBtn = card.querySelector('[data-review-mb]');
-    if (mbBtn) mbBtn.click();
-    else card.querySelector('[data-review-open]')?.click();
-  } else if (e.key === "p") {
-    e.preventDefault();
-    const playBtn = card.querySelector('[data-review-play], .play-btn');
-    if (playBtn) playBtn.click();
-  }
-});
-
-/* ── Swipe-to-triage review cards (touch): right = approve, left = reject ────
- * Compact needs_review cards in the jobs list only (the expanded review card
- * has form fields and its own buttons). Vertical scrolling wins: the gesture
- * captures only once horizontal movement clearly dominates (touch-action:
- * pan-y keeps native scrolling for everything else). Swipe right approves
- * with the stored metadata — identical to opening the review card and hitting
- * Approve untouched. Swipe left asks for confirmation first, since reject
- * trashes the staged file.
- */
-(function () {
-  if (!('ontouchstart' in window)) return;
-
-  var card = null, startX = 0, startY = 0, dx = 0, decided = false, horizontal = false;
-
-  function badgeFor(el, kind, label) {
-    var b = el.querySelector('.swipe-badge--' + kind);
-    if (!b) {
-      b = document.createElement('span');
-      b.className = 'swipe-badge swipe-badge--' + kind;
-      b.textContent = label;
-      el.appendChild(b);
-    }
-    return b;
-  }
-
-  function resetSwipe(el) {
-    el.classList.remove('swipe-return', 'swipe-commit');
-    el.style.transform = '';
-    el.querySelectorAll('.swipe-badge').forEach(function (b) { b.remove(); });
-  }
-
-  function swipeThresh(el) {
-    return Math.max(72, Math.min(el.offsetWidth * 0.35, 150));
-  }
-
-  document.addEventListener('touchstart', function (e) {
-    card = null;
-    if (e.target.closest('button, a, input, select, textarea')) return;
-    var c = e.target.closest('#job-list .card[data-state="needs_review"]');
-    if (!c || c.dataset.swipeBusy) return;
-    card = c;
-    startX = e.touches[0].clientX;
-    startY = e.touches[0].clientY;
-    dx = 0; decided = false; horizontal = false;
-  }, { passive: true });
-
-  document.addEventListener('touchmove', function (e) {
-    if (!card || !card.isConnected) return;
-    dx = e.touches[0].clientX - startX;
-    var dy = e.touches[0].clientY - startY;
-    if (!decided) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      decided = true;
-      horizontal = Math.abs(dx) > Math.abs(dy) * 1.4;
-    }
-    if (!horizontal) return;
-    e.preventDefault();   // suppress text selection / click-through while dragging
-    card.classList.remove('swipe-return');
-    card.style.transform = 'translateX(' + dx + 'px)';
-    var th = swipeThresh(card);
-    badgeFor(card, 'approve', '✓ Approve').style.opacity = dx > 0 ? Math.min(dx / th, 1) : 0;
-    badgeFor(card, 'reject', '✕ Reject').style.opacity = dx < 0 ? Math.min(-dx / th, 1) : 0;
-  }, { passive: false });
-
-  function endSwipe() {
-    var el = card;
-    card = null;
-    if (!el || !el.isConnected) return;
-    if (!horizontal || Math.abs(dx) < swipeThresh(el)) {
-      el.classList.add('swipe-return');
-      el.style.transform = '';
-      el.querySelectorAll('.swipe-badge').forEach(function (b) { b.style.opacity = 0; });
-      setTimeout(function () { if (el.isConnected) resetSwipe(el); }, 220);
-      return;
-    }
-    if (dx < 0) {
-      resetSwipe(el);
-      window.requestConfirmation({
-        opener: el,
-        title: 'Reject this track?',
-        message: 'Reject this review item and move its staged file to Trash.',
-        recovery: 'You can undo this action or restore the file later from Failed jobs.',
-        actionLabel: 'Move to Trash',
-        variant: 'danger'
-      }).then(function (confirmed) {
-        if (confirmed) commitSwipe(el, -1);
-      });
-      return;
-    }
-    commitSwipe(el, 1);
-  }
-
-  function commitSwipe(el, direction) {
-    var jobId = el.id.replace(/^job-/, '');
-    el.dataset.swipeBusy = '1';
-    el.classList.add('swipe-commit');
-    el.style.transform = 'translateX(' + direction * el.offsetWidth + 'px)';
-    var p = htmx.ajax('POST', '/jobs/' + jobId + (direction > 0 ? '/approve' : '/reject'),
-      { target: '#' + el.id, swap: 'outerHTML' });
-    if (p && typeof p.catch === 'function') {
-      p.catch(function () {
-        delete el.dataset.swipeBusy;
-        if (el.isConnected) resetSwipe(el);
-      });
-    }
-  }
-
-  document.addEventListener('touchend', endSwipe);
-  document.addEventListener('touchcancel', endSwipe);
-})();
-
-/* ── Pause the job-list poll while reviewing ─────────────────────────────────
- * #job-list refreshes every 12s with an innerHTML swap. If a review card is
- * expanded (or the user is typing in a field inside the list), that swap wipes
- * the card and discards in-progress edits. Cancel the *poll* (only the request
- * originating from #job-list itself) in those cases. The swap guard below
- * also protects an open review from an earlier poll or manual refresh response.
- * Active jobs keep updating because each active card self-polls /jobs/status.
- */
-document.body.addEventListener('htmx:beforeRequest', function(e) {
-  const elt = e.detail && e.detail.elt;
-  if (!elt || elt.id !== 'job-list') return;
-  const list = document.getElementById('job-list');
-  if (!list) return;
-  const reviewing = list.querySelector('.card-review, .replacement-sources[open]');
-  const active = document.activeElement;
-  const editing = active && list.contains(active) &&
-    /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
-  if (reviewing || editing) e.preventDefault();
-});
-
-// A poll can start before Review opens and finish after the user starts editing.
-// Check again at swap time so that late responses cannot discard those edits.
-document.body.addEventListener('htmx:beforeSwap', function(e) {
-  const detail = e.detail || {};
-  const source = detail.requestConfig && detail.requestConfig.elt;
-  if (!detail.target || detail.target.id !== 'job-list' || !source) return;
-  if (source.id !== 'job-list' && !source.hasAttribute('data-jobs-refresh')) return;
-  const list = detail.target;
-  const active = document.activeElement;
-  if (list.querySelector('.card-review, .replacement-sources[open]') || (active && list.contains(active) &&
-      /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) e.preventDefault();
-});
-
 /* ── HTMX global error handler ───────────────────────────────────────────── */
 /* Shared async feedback and recovery. Every HTMX mutation gets a stable-width,
  * action-specific busy button, then a success/warning or persistent retryable
@@ -901,6 +596,17 @@ document.body.addEventListener('htmx:beforeSwap', function(e) {
         options.retry();
       });
       body.appendChild(retry);
+    }
+    if (options.undoUrl) {
+      const undo = make('button', 'status-toast__retry', 'Undo');
+      undo.type = 'button';
+      undo.addEventListener('click', function () {
+        dismiss(toast);
+        // The row it came from is gone, and so is this button: the page itself asks,
+        // so that it also hears that the list changed.
+        htmx.ajax('POST', options.undoUrl, { source: document.body, target: document.body, swap: 'none' });
+      });
+      body.appendChild(undo);
     }
     if (options.requestId) {
       const details = make('details', 'status-toast__details');
@@ -1049,6 +755,8 @@ document.body.addEventListener('htmx:beforeSwap', function(e) {
     renderStatus({
       state: level === 'warning' ? 'warning' : 'success',
       message: responseMessage,
+      undoUrl: xhr.getResponseHeader('X-Feedback-Undo'),
+      duration: xhr.getResponseHeader('X-Feedback-Undo') ? 10000 : undefined,
       actionUrl: nextUrl,
       actionLabel: valueFrom(record.elements, 'feedbackNextLabel') || (nextUrl ? 'View Jobs' : '')
     }, record.toast);
@@ -1245,7 +953,10 @@ if ("serviceWorker" in navigator) {
   }
 
   window.addEventListener('touchstart', function (e) {
-    if (busy) { startY = null; return; }
+    if (busy || document.body.classList.contains('review-open') || document.querySelector('dialog[open]')) {
+      startY = null;
+      return;
+    }
     startY = window.scrollY > 0 ? null : e.touches[0].clientY;
   }, { passive: true });
 

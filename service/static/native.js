@@ -38,7 +38,7 @@
   if (isNative) document.documentElement.classList.add('is-android-app');
 
   /* ── System bars ──────────────────────────────────────────────────────────
-   * What sits behind both bars is the chrome, not the page body: the sticky top nav
+   * What sits behind both bars is the chrome, not the page body: the app bar
    * and the bottom tab bar, both --s1. Matching that is what makes the bars read as
    * part of audioreap instead of a strip of the launch theme.
    */
@@ -72,7 +72,7 @@
   });
 
   /* ── The device's own light/dark mode ─────────────────────────────────────
-   * What the theme button's "auto" resolves to. In a browser that is
+   * What the theme setting's "auto" resolves to. In a browser that is
    * prefers-color-scheme; in the app it is not, because the activity deliberately
    * survives a day/night flip (a recreate would reload the WebView and lose the page)
    * and an already-loaded WebView is then free to keep answering the query with the
@@ -113,18 +113,13 @@
       else palette.classList.add('hidden');
       return true;
     }
-    var dialog = document.getElementById('confirm-dialog');
-    if (dialog && dialog.open) {
-      dialog.close('cancel');
+    // Anything opened over the page: a confirmation, or a sheet in a track's review.
+    var dialogs = document.querySelectorAll('dialog[open]');
+    if (dialogs.length) {
+      dialogs[dialogs.length - 1].close('cancel');
       return true;
     }
-    var nav = document.getElementById('main-nav');
-    if (nav && nav.classList.contains('nav-open')) {
-      nav.classList.remove('nav-open');
-      var toggle = document.getElementById('nav-toggle');
-      if (toggle) toggle.setAttribute('aria-expanded', 'false');
-      return true;
-    }
+    if (window.audioreapStopSelecting && window.audioreapStopSelecting()) return true;
     return false;
   };
 

@@ -1,7 +1,7 @@
 """Tracks marked in the player to get another source: a live take where the studio
 version was wanted, the clean version instead of the explicit one.
 
-Marking downloads nothing. The mark waits in the Jobs page's Jellysonic queue until a
+Marking downloads nothing. The mark waits in the Jobs page, under Review, until a
 source is picked there, which starts an ordinary source replacement. It goes away by
 itself once that replacement is in the library, and comes back if it fails.
 """

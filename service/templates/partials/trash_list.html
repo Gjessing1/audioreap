@@ -3,16 +3,16 @@
 {% else %}
 
 {% if music_trash %}
-<div style="font-size:12px;color:var(--t3);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Library trash (/music/.trash)</div>
+<div style="font-size:12px;color:var(--t3);font-weight:600;margin-bottom:8px">Library trash (/music/.trash)</div>
 {% for item in music_trash %}
 <div class="card" id="trash-{{ item.ts }}-{{ item.filename | replace('.', '-') }}" style="padding:10px 14px;gap:10px">
   <div style="flex:1;min-width:0">
     <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.filename }}</div>
-    <div style="font-size:11px;color:var(--t3);margin-top:2px">
+    <div style="font-size:12px;color:var(--t3);margin-top:2px">
       {{ item.ts[:4] }}-{{ item.ts[4:6] }}-{{ item.ts[6:8] }} {{ item.ts[9:11] }}:{{ item.ts[11:13] }}
       · {{ item.size_mb }} MB
       {% if item.original_path %}
-      · <span style="font-family:monospace;font-size:10px">{{ item.original_path }}</span>
+      · <span style="font-family:monospace;font-size:12px">{{ item.original_path }}</span>
       {% endif %}
     </div>
   </div>
@@ -46,12 +46,12 @@
 {% endif %}
 
 {% if staging_trash %}
-<div style="font-size:12px;color:var(--t3);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-top:16px;margin-bottom:8px">Staging trash (/music-staging/.trash)</div>
+<div style="font-size:12px;color:var(--t3);font-weight:600;margin-top:16px;margin-bottom:8px">Staging trash (/music-staging/.trash)</div>
 {% for item in staging_trash %}
 <div class="card" id="strash-{{ item.ts }}-{{ item.filename | replace('.', '-') }}" style="padding:10px 14px;gap:10px">
   <div style="flex:1;min-width:0">
     <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.filename }}</div>
-    <div style="font-size:11px;color:var(--t3);margin-top:2px">
+    <div style="font-size:12px;color:var(--t3);margin-top:2px">
       {{ item.ts[:4] }}-{{ item.ts[4:6] }}-{{ item.ts[6:8] }} {{ item.ts[9:11] }}:{{ item.ts[11:13] }}
       · {{ item.size_mb }} MB
     </div>

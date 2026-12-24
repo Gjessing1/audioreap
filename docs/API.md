@@ -94,7 +94,7 @@ the current status. A failed album can be asked for again.
 ## Songs to replace
 
 A song that is the wrong version (live instead of studio, clean instead of explicit) can be marked. Nothing is
-downloaded: somebody picks another source in audioreap's Jobs page, under Jellysonic, and the mark goes away by
+downloaded: somebody picks another source in audioreap's Jobs page, under Review, and the mark goes away by
 itself once the new file is in the library.
 
 | Request | What it does |

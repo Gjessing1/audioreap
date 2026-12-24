@@ -23,7 +23,7 @@
         <span class="badge badge-queued">No MB ID</span>
         {% endif %}
         {% if track.file %}
-        <span class="badge badge-queued" style="font-family:var(--font-mono);font-size:10px">
+        <span class="badge badge-queued" style="font-family:var(--font-mono);font-size:12px">
           {{ track.file.codec }}{% if track.file.bitrate_kbps %} {{ track.file.bitrate_kbps }}k{% endif %}
         </span>
         {% endif %}
@@ -57,9 +57,9 @@
   {% set br_low = track.file and track.file.bitrate_kbps and min_bitrate_kbps and track.file.bitrate_kbps < min_bitrate_kbps %}
   {% if (q_low and not track.quality_suppressed) or track.quality_suppressed or (br_low and not track.bitrate_suppressed) or track.bitrate_suppressed %}
   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--b1)">
-    <span style="font-size:11px;color:var(--t4);font-weight:600;text-transform:uppercase;letter-spacing:.05em">Library filters</span>
+    <span style="font-size:12px;color:var(--t4);font-weight:600;">Library filters</span>
     {% if q_low and not track.quality_suppressed %}
-    <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;color:var(--t3)"
+    <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--t3)"
             hx-post="/library/tracks/{{ track.id }}/suppress-quality?from_edit=true"
             hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML"
             title="Hide this track from the Low Quality filter — quality is acceptable as-is">
@@ -67,7 +67,7 @@
     </button>
     {% endif %}
     {% if track.quality_suppressed %}
-    <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;color:var(--success)"
+    <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--success)"
             hx-post="/library/tracks/{{ track.id }}/unsuppress-quality?from_edit=true"
             hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML"
             title="Re-enable the Low Quality filter for this track">
@@ -75,7 +75,7 @@
     </button>
     {% endif %}
     {% if br_low and not track.bitrate_suppressed %}
-    <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;color:var(--t3)"
+    <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--t3)"
             hx-post="/library/tracks/{{ track.id }}/suppress-bitrate?from_edit=true"
             hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML"
             title="Hide this track from the Low Bitrate filter — bitrate is acceptable as-is">
@@ -83,7 +83,7 @@
     </button>
     {% endif %}
     {% if track.bitrate_suppressed %}
-    <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;color:var(--success)"
+    <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--success)"
             hx-post="/library/tracks/{{ track.id }}/unsuppress-bitrate?from_edit=true"
             hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML"
             title="Re-enable the Low Bitrate filter for this track">
@@ -103,7 +103,7 @@
                 hx-post="/library/tracks/{{ track.id }}/fetch-art"
                 hx-target="closest .fetch-art-btn"
                 hx-swap="innerHTML"
-                style="font-size:11px">
+                style="font-size:12px">
           Fetch from MusicBrainz
           <span class="htmx-indicator"><span class="spinner"></span></span>
         </button>
@@ -122,7 +122,7 @@
       </form>
     </div>
     {# Search row #}
-    <div style="font-size:11px;color:var(--t3);margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.05em">Search for cover art</div>
+    <div style="font-size:12px;color:var(--t3);margin-bottom:6px;font-weight:600;">Search for cover art</div>
     <form hx-get="/art/search"
           hx-target="#art-search-results-{{ safe_id }}"
           hx-swap="innerHTML"
@@ -139,7 +139,7 @@
       <input type="hidden" name="apply_url" value="/library/tracks/{{ track.id }}/apply-art">
       <input type="hidden" name="result_target" value="#art-apply-status-{{ safe_id }}">
       <input type="hidden" name="page_key" value="{{ safe_id }}">
-      <button type="submit" class="btn btn-sm btn-ghost" style="font-size:11px">
+      <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px">
         Search <span id="art-search-spin-{{ safe_id }}" class="htmx-indicator"><span class="spinner"></span></span>
       </button>
     </form>
@@ -298,7 +298,7 @@
 
   {# ── Replace source panel ────────────────────────────────────────────────── #}
   <div id="replace-panel-{{ safe_id }}" class="mb-panel hidden">
-    <div style="font-size:11px;color:var(--t3);margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.05em">
+    <div style="font-size:12px;color:var(--t3);margin-bottom:6px;font-weight:600;">
       Replace audio source
     </div>
     <div style="font-size:12px;color:var(--t3);margin-bottom:8px">
@@ -313,7 +313,7 @@
       <input class="rv-input" name="q"
              value="{{ track.artist.name }} - {{ track.title }}"
              placeholder="Artist - Title" style="flex:1;font-size:12px" autocomplete="off">
-      <button type="submit" class="btn btn-sm btn-ghost" style="font-size:11px">
+      <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px">
         Search <span id="replace-spin-{{ safe_id }}" class="htmx-indicator"><span class="spinner"></span></span>
       </button>
     </form>

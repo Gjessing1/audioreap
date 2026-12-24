@@ -1,0 +1,10 @@
+<div id="jobs-more-btn" class="jobs-more"
+     hx-get="/jobs/completed/more?{{ list_qs }}&after_ts={{ completed_cursor_ts|urlencode }}&after_id={{ completed_cursor_id|urlencode }}"
+     hx-trigger="click"
+     hx-target="#jobs-more-btn"
+     hx-swap="outerHTML">
+  <button type="button" class="btn btn-ghost">
+    Load older jobs
+    <span class="htmx-indicator"><span class="spinner"></span></span>
+  </button>
+</div>

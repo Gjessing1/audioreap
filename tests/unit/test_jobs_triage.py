@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from service.api.routes.jobs import (
     _REJECTION_META_KEY,
     _job_list_ctx,
+    _jobs_origin,
     _jobs_view,
+    _match_status,
     _reject_row,
     _restore_rejected_row,
     _source_summary,
@@ -19,7 +21,7 @@ from service.api.routes.jobs import (
 from service.config import settings
 from service.core.job_model import job_row_to_model
 from service.core.models import TrackCandidate
-from service.db.schema import AcquisitionJobRow, Base
+from service.db.schema import AcquisitionJobRow, AlbumAcquisitionJob, Base
 
 
 def _row(
@@ -126,7 +128,6 @@ async def test_default_queue_is_review_with_counts_and_risk_first_order(
     assert ctx["jobs_view"] == "review"
     assert ctx["queue_counts"] == {
         "review": 3,
-        "jellysonic": 0,
         "active": 1,
         "failed": 1,
         "completed": 1,
@@ -136,6 +137,10 @@ async def test_default_queue_is_review_with_counts_and_risk_first_order(
         "probable",
         "verified",
     ]
+    # Single tracks are one section of the list, with what each row says about its match.
+    [section] = ctx["review_sections"]
+    assert (section["type"], section["total_count"], section["flagged_count"]) == ("singles", 3, 1)
+    assert [item["match"]["chip"] for item in section["jobs"]] == ["Check", "70%", "Match"]
     assert ctx["review_groups"][0]["reason"] == "Artist mismatch"
     assert "audio fingerprint confirmed" in ctx["review_groups"][2]["reason"]
 
@@ -176,19 +181,23 @@ def test_queue_default_preference_and_interaction_contracts() -> None:
     assert _jobs_view(None, {"review": 0, "active": 4, "failed": 1, "completed": 9}) == "active"
     assert _jobs_view("completed", {"review": 2, "active": 4, "failed": 1, "completed": 9}) == "completed"
 
-    # What was marked in the player comes before work that needs nobody.
-    assert _jobs_view(None, {"review": 0, "jellysonic": 1, "active": 4, "failed": 1, "completed": 9}) == "jellysonic"
+    # Where a job was asked for is a filter, and the old address of that queue still works.
+    assert _jobs_origin("jellysonic", None) == ("review", "jellysonic")
+    assert _jobs_origin("failed", "web") == ("failed", "web")
+    assert _jobs_origin(None, "elsewhere") == (None, "all")
 
     root = Path(__file__).parents[2]
     app_js = (root / "service" / "static" / "app.js").read_text()
     review = (root / "service" / "templates" / "partials" / "review_card.html").read_text()
     queue = (root / "service" / "templates" / "partials" / "job_list.html").read_text()
-    assert "_hoveredCard" not in app_js
-    assert "_focusedReviewCard" in app_js
-    assert "reviewApproved" in app_js
+    jobs_js = (root / "service" / "static" / "jobs.js").read_text()
+    # Approving or rejecting is never one key press away.
+    for script in (app_js, jobs_js):
+        assert "_focusedReviewCard" not in script
+        assert "event.key === 'a'" not in script and "event.key === 'r'" not in script
+    assert "reviewSettled" in jobs_js
     assert 'name="advance" value="next"' in review
     assert "data-requires-job-selection disabled" in queue
-    assert "selected in " in app_js
     assert "window.confirm" not in app_js
     assert "requestConfirmation" in app_js
 
@@ -345,3 +354,50 @@ def test_source_summary_does_not_invent_original_title_or_link() -> None:
     src = _source_summary(row, {"source_url": "javascript:alert(1)", "source_title": "Upload"})
     assert src["url"] == ""
     assert src["title"] == "Upload"
+
+
+def test_match_status_says_one_thing_per_track() -> None:
+    def status(confidence: str, meta: dict[str, object], flag: str | None = None, staged: bool = True):
+        found = _match_status(confidence, flag, meta, staged=staged)
+        return found["tone"], found["label"], found["chip"]
+
+    fingerprint = {"mb_match_source": "locked_recording", "mb_from_acoustid": True, "acoustid_confidence": .97}
+    assert status("verified", fingerprint) == ("verified", "Fingerprint match", "97%")
+    # A warning is not softened by the score next to it.
+    assert status("flagged", fingerprint, "Expected 3:44, got 2:30") == ("flagged", "Check this track", "Check")
+    assert _match_status("flagged", "Expected", fingerprint, staged=True)["percent"] is None
+    text = {"mb_match_source": "text_search", "text_search_similarity": .93}
+    assert status("verified", text) == ("verified", "Strong match", "93%")
+    assert status("probable", {"mb_match_source": "locked_recording"}) == ("probable", "Not confirmed", "Unconfirmed")
+    assert status("verified", {"mb_match_source": "manual"})[1] == "Linked by you"
+    assert status("probable", {}) == ("probable", "No match", "No match")
+    assert status("flagged", fingerprint, "Staging file missing", staged=False)[1] == "File missing"
+    enrichment = {"is_enrichment": True, "title": "New", "current_title": "Old"}
+    assert status("probable", enrichment) == ("probable", "Suggested metadata", "1 change")
+
+
+async def test_an_album_is_one_section_with_its_flagged_tracks_first(tmp_path: Path) -> None:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    async with sessions() as session:
+        session.add(AlbumAcquisitionJob(
+            id="album", provider="musicbrainz", album_ref="mbid:x", album_title="Discovery",
+            album_artist="Daft Punk", state="done", created_at=now, updated_at=now))
+        for number in (3, 1, 2):
+            path = tmp_path / f"{number}.ogg"
+            path.touch()
+            row = _row(f"t{number}", "needs_review", now, staging_path=path, meta={
+                "title": f"Track {number}", "artist": "Daft Punk", "track_number": number,
+                "mb_from_acoustid": True, "force_staging_reason": "Too long" if number == 3 else None})
+            row.album_job_id = "album"
+            session.add(row)
+        await session.commit()
+        ctx = await _job_list_ctx(session, "review")
+    await engine.dispose()
+    [album] = ctx["review_sections"]
+    assert (album["title"], album["artist"]) == ("Discovery", "Daft Punk")
+    assert [item["job"].id for item in album["jobs"]] == ["t3", "t1", "t2"]
+    assert album["clean_ids"] == ["t1", "t2"]

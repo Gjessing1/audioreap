@@ -1,0 +1,133 @@
+// Drives the Jobs page in a browser against the isolated preview server.
+//
+//   .venv/bin/python -m uvicorn tests.e2e.acquisition_preview:app --port 8018
+//   docker run --rm --network host -v "$PWD/tests/e2e:/work" -w /tmp mcr.microsoft.com/playwright:v1.61.1-noble \
+//     sh -c "npm i --no-audit --no-fund playwright-core@1.61.1 >/dev/null && NODE_PATH=/tmp/node_modules node /work/jobs_review.js"
+//
+// Start the server fresh for every run: this approves and rejects its sample tracks.
+const { chromium } = require('playwright-core');
+const U = process.env.PREVIEW_URL || 'http://127.0.0.1:8018';
+let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' : 'FAIL ') + n + (c || x === undefined ? '' : ' → ' + JSON.stringify(x))); };
+(async () => {
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
+  const mk = async (o) => { const c = await b.newContext(o); const p = await c.newPage(); p.setDefaultTimeout(5000);
+    p.on('pageerror', e => ok('no page error', false, e.message)); p.posts = [];
+    p.on('request', r => { if (r.method() !== 'GET') p.posts.push(r.method() + ' ' + new URL(r.url()).pathname + ' ' + (r.postData() || '')); }); return p; };
+  const step = async (n, f) => { try { await f(); } catch (e) { ok(n + ' (threw)', false, e.message.split('\n').slice(0,12).join(' | ')); } };
+  const W = 700;
+  const m = await mk({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const cur = () => m.locator('.review-detail').getAttribute('data-job-id');
+
+  await step('open/back', async () => {
+    await m.goto(U + '/jobs'); await m.waitForTimeout(400);
+    ok('phone opens no review by itself', await m.locator('.review-detail').count() === 0);
+    await m.locator('#open-demo-long-3').scrollIntoViewIfNeeded(); const y = await m.evaluate(() => scrollY); ok('the list is scrolled', y > 100, y);
+    await m.click('#open-demo-long-3'); await m.waitForSelector('#review-demo-long-3');
+    ok('address has the job', m.url().includes('job=demo-long-3'), m.url());
+    const a = await m.locator('.review-actions').boundingBox();
+    ok('buttons are on screen', a.y + a.height <= 845 && a.y > 700, a);
+    await m.goBack(); await m.waitForTimeout(300);
+    ok('Back returns to the list', !(await m.evaluate(() => document.body.classList.contains('review-open'))) && m.url().endsWith('/jobs'), m.url());
+    ok('list kept its place', Math.abs(await m.evaluate(() => scrollY) - y) < 3);
+    ok('no focus-shortcut: "a" and "r" do nothing', await (async () => { const n = m.posts.length; await m.keyboard.press('a'); await m.keyboard.press('r'); await m.waitForTimeout(200); return m.posts.length === n; })());
+  });
+  await step('drafts', async () => {
+    await m.click('#open-demo-long-3'); await m.click('text=Edit details');
+    await m.fill('#rv-title-demo-long-3', 'Edited title'); await m.press('#rv-title-demo-long-3', 'Enter'); await m.waitForTimeout(200);
+    ok('Enter closes the editor and saves nothing', !(await m.locator('dialog[open]').count()) && !m.posts.length, m.posts);
+    ok('summary follows', await m.textContent('.review-title') === 'Edited title');
+    await m.click('[data-review-step="1"]'); await m.waitForSelector('#review-demo-long-4');
+    await m.click('[data-review-step="-1"]'); await m.waitForSelector('#review-demo-long-3');
+    await m.waitForTimeout(200);
+    ok('edit survives next and previous', await m.textContent('.review-title') === 'Edited title');
+    await m.click('[data-review-close]'); await m.waitForTimeout(300);
+    ok('row says edited', await m.locator('#job-demo-long-3 .job-row__edited').isVisible());
+    await m.reload(); await m.waitForTimeout(300);
+    ok('edit survives a reload', await m.locator('#job-demo-long-3 .job-row__edited').isVisible());
+  });
+  await step('save', async () => {
+    await m.click('#open-demo-long-3'); await m.waitForSelector('#review-demo-long-3'); await m.waitForTimeout(200);
+    await m.click('text=Save to library');
+    ok('buttons wait for the save', await m.evaluate(() => getComputedStyle(document.querySelector('.review-actions')).pointerEvents) === 'none' || await cur() !== 'demo-long-3');
+    await m.waitForSelector('#review-demo-long-4');
+    ok('saving sent the edit', /title=Edited(%20|\+)title/.test(m.posts.at(-1)), m.posts.at(-1));
+    await m.waitForTimeout(W);
+    ok('saved row left the list', await m.locator('#job-demo-long-3').count() === 0);
+    ok('still reviewing', (await cur()) === 'demo-long-4', await cur());
+  });
+  await step('reject', async () => {
+    await m.click('.review-actions .btn-reject'); await m.waitForSelector('dialog.confirm-dialog[open]');
+    await m.click('dialog.confirm-dialog button:has-text("Move to Trash")'); await m.waitForSelector('#review-demo-long-5');
+    const undo = m.locator('.status-toast button:has-text("Undo")'); ok('undo is offered', await undo.count() === 1); await undo.click(); await m.waitForTimeout(W + 300);
+    ok('undo brings it back', await m.locator('#job-demo-long-4').count() === 1);
+    await m.click('[data-review-close]'); await m.waitForTimeout(200);
+  });
+  await step('select', async () => {
+    const box = await m.locator('#job-demo-long-6 .job-row__title').boundingBox();
+    await m.locator('#job-demo-long-6').scrollIntoViewIfNeeded();
+    const bx = await m.locator('#job-demo-long-6 .job-row__title').boundingBox();
+    await m.mouse.move(bx.x + 10, bx.y + 5); await m.mouse.down(); await m.waitForTimeout(600); await m.mouse.up(); await m.waitForTimeout(150);
+    ok('long press selects, opens nothing', await m.textContent('#batch-count-label') === '1 selected' && !(await m.locator('.review-detail').count()));
+    await m.click('#job-demo-long-7 .job-row__title');
+    ok('a tap adds', await m.textContent('#batch-count-label') === '2 selected');
+    await m.waitForTimeout(100); await m.evaluate(() => htmx.trigger(document.body, 'jobsChanged')); await m.waitForTimeout(900);
+    ok('selection survives a refresh', await m.textContent('#batch-count-label') === '2 selected');
+    ok('native Back leaves selecting', await m.evaluate(() => window.audioreapStopSelecting()) === true && !(await m.locator('#batch-toolbar').isVisible()));
+  });
+  await step('swipe', async () => {
+    const swipe = (id, dx) => m.evaluate(async ([id, dx]) => { const el = document.getElementById('job-' + id); const r = el.getBoundingClientRect(); const t = el.querySelector('.job-row__title');
+      const T = x => new Touch({ identifier: 1, target: t, clientX: x, clientY: r.y + 20 }); const f = (n, x) => t.dispatchEvent(new TouchEvent(n, { bubbles: true, cancelable: true, touches: n === 'touchend' ? [] : [T(x)], changedTouches: [T(x)] }));
+      f('touchstart', 150); f('touchmove', 150 + dx / 2); f('touchmove', 150 + dx); f('touchend', 150 + dx); }, [id, dx]);
+    await swipe('demo-long-6', 40); await m.waitForTimeout(300); ok('a short swipe does nothing', !m.posts.some(p => p.includes('demo-long-6')));
+    await swipe('demo-long-6', 170); await m.waitForTimeout(1200);
+    ok('swipe approves with no fields', m.posts.some(p => p.trim() === 'POST /jobs/demo-long-6/approve'), m.posts.slice(-3));
+    const page = await (await m.request.get(U + '/jobs?view=completed')).text(); ok('the swiped track kept its title', page.includes('Superheroes') && !page.includes('Unknown'));
+    await swipe('demo-long-7', -170); await m.waitForTimeout(300); ok('swipe left asks first', await m.locator('dialog.confirm-dialog[open]').count() === 1);
+    await m.keyboard.press('Escape');
+  });
+  await step('album approve', async () => {
+    await m.click('#open-demo-long-9'); await m.click('text=Edit details'); await m.fill('#rv-genre-demo-long-9', 'House'); await m.click('[data-editor] [data-sheet-close]'); await m.click('[data-review-close]');
+    await m.waitForTimeout(200); await m.click('#album-demo-long .job-group__head button[type=submit]'); await m.waitForSelector('dialog.confirm-dialog[open]');
+    await m.click('dialog.confirm-dialog .confirm-dialog__actions .btn >> nth=-1'); await m.waitForSelector('.jobs-batch-result', { timeout: 15000 });
+    const post = decodeURIComponent(m.posts.at(-1)); ok('album approval carries the edit', post.includes('"demo-long-9":{"genre":"House"}'), post.slice(0, 300));
+    ok('flagged track stays', await m.locator('#album-demo-long [data-review-row]').count() === 1, await m.locator('#album-demo-long [data-review-row]').count());
+  });
+  const d = await mk({ viewport: { width: 1366, height: 860 } });
+  await step('desktop', async () => {
+    await d.goto(U + '/jobs'); await d.waitForSelector('.review-detail');
+    ok('desktop opens the first track, address untouched', d.url().endsWith('/jobs'));
+    await d.click('#jobs-tab-active'); await d.waitForSelector('[data-jobs-view="active"]');
+    ok('the tab is in the address, the pane is gone', d.url().endsWith('view=active') && !(await d.locator('.review-detail').count()));
+    ok('list poll follows the tab', (await d.getAttribute('#job-list', 'hx-get')).includes('view=active'));
+    await d.goBack(); await d.waitForSelector('[data-jobs-view="review"]'); await d.waitForSelector('.review-detail');
+    await d.click('#jobs-origin-jellysonic'); await d.waitForTimeout(400);
+    ok('origin filter', await d.locator('#album-demo-long').count() === 1 && await d.locator('#job-demo-flagged').count() === 0);
+    await d.click('#jobs-origin-all'); await d.waitForTimeout(400);
+    await d.click('#open-demo-flagged'); await d.waitForSelector('#review-demo-flagged');
+    await d.click('text=Replace source'); await d.waitForSelector('.source-option');
+    ok('sources load on demand', await d.locator('.source-option').count() >= 1);
+    await d.locator('.source-option button:has-text("Use this")').first().click(); await d.locator('.source-option button:has-text("Confirm")').first().click();
+    await d.waitForFunction(() => !document.getElementById('review-demo-flagged')); await d.waitForTimeout(900);
+    ok('a new source sends it back to downloading and opens the next', await d.locator('#job-demo-flagged').count() === 0 && await d.locator('.review-detail').count() === 1);
+    await d.click('#open-demo-probable'); await d.waitForSelector('#review-demo-probable');
+    await d.click('text=Save to library'); await d.click('[data-review-step="1"]'); await d.waitForTimeout(1500);
+    const at = await d.locator('.review-detail').getAttribute('data-job-id');
+    ok('moving on during a save stays where you went', at !== 'demo-probable' && await d.locator('#job-demo-probable').count() === 0, at);
+    ok('the message about it came too', !(await d.locator('.status-toast--working').count()));
+    await d.route('**/jobs/demo-enrichment/approve', async r => { await new Promise(s => setTimeout(s, 600)); await r.fulfill({ status: 500, body: 'no' }); });
+    await d.click('#open-demo-enrichment'); await d.waitForSelector('#review-demo-enrichment'); await d.click('text=Apply changes'); await d.click('[data-review-step="1"]'); await d.waitForTimeout(1200);
+    ok('a save that fails after moving on is reported', await d.locator('.status-toast--error').count() === 1 && await d.locator('#job-demo-enrichment').count() === 1);
+    await d.click('#open-demo-verified'); await d.waitForSelector('#review-demo-verified');
+    await d.click('.review-tech summary'); await d.waitForTimeout(700);
+    ok('the path is a technical detail', /\.wav|\//.test(await d.textContent('#dest-path-demo-verified')), await d.textContent('#dest-path-demo-verified'));
+    await d.goto(U + '/jobs?job=demo-album-1'); await d.waitForSelector('[data-keep-album]');
+    const suggest = d.waitForRequest(r => r.url().includes('suggest-track-number')); await d.click('text=Edit details'); await d.fill('#rv-album-demo-album-1', 'TRON'); await d.press('#rv-album-demo-album-1', 'Tab'); ok('track number is looked up with album and title', /album=TRON/.test((await suggest).url()) && /title=Album/.test((await suggest).url()), (await suggest).url()); await d.click('[data-editor] [data-sheet-close]'); await d.click('[data-review-discard]');
+    await d.uncheck('[data-keep-album]'); ok('leaving the album clears it', /Single/.test(await d.textContent('.review-album')), await d.textContent('.review-album'));
+    await d.click('[data-review-discard]'); ok('undo edits', !/Single/.test(await d.textContent('.review-album')) && await d.isChecked('[data-keep-album]'));
+    await d.goto(U + '/jobs?job=demo-missing'); await d.waitForSelector('text=Re-download'); ok('missing file offers a new download', !(await d.locator('text=Save to library').count()));
+    await d.goto(U + '/jobs?job=nope'); await d.waitForTimeout(400); ok('unknown job is just the list', await d.locator('#job-list [data-review-row]').count() > 0);
+    await d.goto(U + '/admin/config'); await d.check('input[name=ar-theme][value=dark]'); ok('theme from Settings', await d.getAttribute('html', 'data-theme') === 'dark');
+    await d.reload(); ok('theme remembered', await d.isChecked('input[name=ar-theme][value=dark]'));
+  });
+  console.log(bad ? bad + ' FAILED' : 'all passed'); await b.close(); process.exit(bad ? 1 : 0);
+})();

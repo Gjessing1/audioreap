@@ -20,7 +20,7 @@
 
   {# ── Tracks added per month, last 12 months ── #}
   <div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding:14px 16px">
-    <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--t3)">
+    <div style="font-size:12px;font-weight:600;color:var(--t3)">
       Added per month
     </div>
     <div style="position:relative;height:110px;margin-top:14px">
@@ -34,12 +34,12 @@
               stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
       </svg>
       {# y-axis ticks (HTML so they don't scale with the plot) #}
-      <span style="position:absolute;left:0;top:8%;transform:translateY(-100%);font-size:9px;color:var(--t3)">{{ y_max }}</span>
-      <span style="position:absolute;left:0;top:54%;transform:translateY(-100%);font-size:9px;color:var(--t3)">{{ y_mid }}</span>
+      <span style="position:absolute;left:0;top:8%;transform:translateY(-100%);font-size:11px;color:var(--t3)">{{ y_max }}</span>
+      <span style="position:absolute;left:0;top:54%;transform:translateY(-100%);font-size:11px;color:var(--t3)">{{ y_mid }}</span>
       {# end-of-series dot with surface ring + direct value label #}
       {% set last = months[-1] %}
       <div style="position:absolute;left:calc({{ last.x }}% - 4px);top:calc({{ last.y }}% - 4px);width:8px;height:8px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 2px var(--s2);pointer-events:none"></div>
-      <span style="position:absolute;right:0;top:calc({{ last.y }}% - 20px);font-size:10px;font-weight:600;color:var(--t2)">{{ last.count }}</span>
+      <span style="position:absolute;right:0;top:calc({{ last.y }}% - 20px);font-size:12px;font-weight:600;color:var(--t2)">{{ last.count }}</span>
       {# hover layer: one hit cell per month #}
       <div style="position:absolute;inset:0;display:flex">
         {% for m in months %}
@@ -47,7 +47,7 @@
         {% endfor %}
       </div>
     </div>
-    <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--t3);margin-top:4px">
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--t3);margin-top:4px">
       <span>{{ months[0].full }}</span>
       <span>{{ months[6].label }}</span>
       <span>{{ months[-1].full }}</span>
@@ -56,18 +56,18 @@
 
   {# ── Top genres by track count ── #}
   <div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding:14px 16px">
-    <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--t3)">
+    <div style="font-size:12px;font-weight:600;color:var(--t3)">
       Top genres
     </div>
     {% if genres %}
     <div style="margin-top:10px">
       {% for g in genres %}
       <div style="display:flex;align-items:center;gap:8px;margin-top:7px" title="{{ g.name }} — {{ g.count }} track{% if g.count != 1 %}s{% endif %}">
-        <span style="width:88px;flex-shrink:0;font-size:11px;color:var(--t2);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ g.name }}</span>
+        <span style="width:88px;flex-shrink:0;font-size:12px;color:var(--t2);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ g.name }}</span>
         <div style="flex:1;min-width:0">
           <div style="width:{{ g.pct }}%;height:12px;background:{% if g.other %}var(--b3){% else %}var(--primary){% endif %};border-radius:0 4px 4px 0;min-width:2px"></div>
         </div>
-        <span style="width:38px;flex-shrink:0;font-size:10px;color:var(--t3)">{{ g.count }}</span>
+        <span style="width:38px;flex-shrink:0;font-size:12px;color:var(--t3)">{{ g.count }}</span>
       </div>
       {% endfor %}
     </div>

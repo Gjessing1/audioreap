@@ -7,7 +7,7 @@
   <table style="width:100%;font-size:13px;border-collapse:collapse">
     {% for t in tracks %}
     {% if show_discs and t.disc and (loop.previtem is undefined or loop.previtem.disc != t.disc) %}
-    <tr><td colspan="5" style="padding:{% if loop.first %}2px{% else %}10px{% endif %} 0 4px;font-size:10px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Disc {{ t.disc }}</td></tr>
+    <tr><td colspan="5" style="padding:{% if loop.first %}2px{% else %}10px{% endif %} 0 4px;font-size:12px;font-weight:600;color:var(--muted);">Disc {{ t.disc }}</td></tr>
     {% endif %}
     {% set is_owned = (t.recording_id and t.recording_id in owned_recording_ids) or (t.title|lower|trim in owned_titles) %}
     {% set row_id = tracklist_prefix ~ (t.recording_id or loop.index) %}
@@ -23,9 +23,9 @@
       </td>
       <td style="padding:4px 0 4px 8px;text-align:right;white-space:nowrap">
         {% if is_owned %}
-        <span style="font-size:11px;color:var(--t3)">owned</span>
+        <span style="font-size:12px;color:var(--t3)">owned</span>
         {% elif t.recording_id %}
-        <button type="button" class="btn btn-sm btn-ghost" style="font-size:11px;padding:2px 6px"
+        <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px;padding:2px 6px"
                 title="Preview which YouTube source “Get” would download, with its match score — no download happens"
                 hx-get="/discography/{{ artist_mbid }}/{{ release_group_id }}/source-preview?title={{ t.title|urlencode }}&amp;artist={{ (t.artist or artist)|urlencode }}{% if t.duration_seconds %}&amp;duration_seconds={{ t.duration_seconds }}{% endif %}&amp;row_id={{ row_id|urlencode }}"
                 hx-target="#ytsrc-{{ row_id }}"
@@ -46,10 +46,10 @@
           <input type="hidden" name="track_number" value="{{ t.number }}">
           {% if t.disc %}<input type="hidden" name="disc_number" value="{{ t.disc }}">{% endif %}
           {% if t.duration_seconds %}<input type="hidden" name="duration_seconds" value="{{ t.duration_seconds }}">{% endif %}
-          <button type="submit" class="btn btn-sm" style="font-size:11px;padding:2px 8px">Get</button>
+          <button type="submit" class="btn btn-sm" style="font-size:12px;padding:2px 8px">Get</button>
         </form>
         {% else %}
-        <span style="font-size:11px;color:var(--muted)">no MB ID</span>
+        <span style="font-size:12px;color:var(--muted)">no MB ID</span>
         {% endif %}
       </td>
     </tr>
