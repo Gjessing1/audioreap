@@ -27,6 +27,7 @@ from service.core.models import CandidateScore, ResolvedTrackMetadata, TrackCand
 from service.core.normalize import clean_for_search, normalize
 from service.db.schema import AcquisitionJobRow
 from service.index.scanner import SourceProvenance, index_file
+from service.library import tempo
 from service.library.layout import track_path
 from service.library.tagger import has_cover_art, read_tags, write_cover_jpg, write_tags
 from service.library.writer import atomic_place
@@ -1035,6 +1036,9 @@ async def _stage_for_review(
         ext=ext,
         albumartist=albumartist,
     )
+
+    # Into the file itself: approving leaves alone what it has no value for.
+    await asyncio.to_thread(tempo.tag, audio_path)
 
     try:
         await asyncio.to_thread(atomic_place, audio_path, staging_dest)

@@ -133,6 +133,7 @@ class TaggedFile:
     mb_artist_id: str | None = None
     mb_recording_id: str | None = None
     mb_release_id: str | None = None
+    bpm: int | None = None
 
 
 def _parse_tracknum(value: str | None) -> int | None:
@@ -221,6 +222,7 @@ _FIELD_KEYS: dict[str, tuple[str | None, str | None, str | None]] = {
         "originalartist",
     ),
     "isrc": ("----:com.apple.iTunes:ISRC", "TSRC", "isrc"),
+    "bpm": ("tmpo", "TBPM", "bpm"),
     "mb_recording_id": (
         "----:com.apple.iTunes:MusicBrainz Track Id",
         "TXXX:MusicBrainz Track Id",
@@ -290,6 +292,8 @@ def _set_field(fmt: str, tags: object, field: str, value: str | int) -> None:
     if fmt == _MP4:
         if key in ("trkn", "disk"):
             tags[key] = [(int(value), 0)]  # type: ignore[index]
+        elif key == "tmpo":
+            tags[key] = [int(value)]  # type: ignore[index]
         elif key == "cpil":
             tags[key] = bool(value)  # type: ignore[index]
         elif key.startswith("----:"):
@@ -409,6 +413,7 @@ def read_tags(path: Path) -> TaggedFile | None:
         mb_artist_id=mb_artist_id,
         mb_recording_id=mb_recording_id,
         mb_release_id=mb_release_id,
+        bpm=_parse_tracknum(_get_field(fmt, tags, "bpm")) or None,
     )
 
 
@@ -464,6 +469,7 @@ def write_tags(
     mb_artist_id: str | None = None,
     mb_albumartist_id: str | None = None,
     isrc: str | None = None,
+    bpm: int | None = None,
     artwork_bytes: bytes | None = None,
 ) -> None:
     """Write normalized tags back to an audio file.
@@ -503,6 +509,7 @@ def write_tags(
         "mb_artist_id": mb_artist_id,
         "mb_albumartist_id": mb_albumartist_id,
         "isrc": isrc,
+        "bpm": bpm,
     }
     for field, value in fields.items():
         if value is not None:

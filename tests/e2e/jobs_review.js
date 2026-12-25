@@ -131,7 +131,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
       const T = x => new Touch({ identifier: 1, target: t, clientX: x, clientY: r.y + 20 }); const f = (n, x) => t.dispatchEvent(new TouchEvent(n, { bubbles: true, cancelable: true, touches: n === 'touchend' ? [] : [T(x)], changedTouches: [T(x)] }));
       f('touchstart', 150); f('touchmove', 150 + dx / 2); f('touchmove', 150 + dx); f('touchend', 150 + dx); }, [id, dx]);
     await swipe('demo-long-6', 40); await m.waitForTimeout(300); ok('a short swipe does nothing', !m.posts.some(p => p.includes('demo-long-6')));
-    await swipe('demo-long-6', 170); await m.waitForTimeout(1200);
+    await swipe('demo-long-6', 170); await m.waitForFunction(() => /Approved/.test(document.getElementById('feedback-stack').innerText), null, { timeout: 8000 }).catch(() => {});
     ok('and says so', /Approved/.test(await m.innerText('#feedback-stack')), await m.innerText('#feedback-stack'));
     ok('swipe approves with no fields', m.posts.some(p => p.trim() === 'POST /jobs/demo-long-6/approve'), m.posts.slice(-3));
     const page = await (await m.request.get(U + '/jobs?view=completed')).text(); ok('the swiped track kept its title', page.includes('Superheroes') && !page.includes('Unknown'));

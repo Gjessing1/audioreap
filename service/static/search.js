@@ -8,6 +8,7 @@
  */
 (function () {
   'use strict';
+  const on = window.audioreapPage();   // for what outlives the page, see pages.js
 
   const form = document.getElementById('search-form');
   if (!form) return;
@@ -121,7 +122,7 @@
 
   // Results come without Enter, so using them, or leaving them, also counts as a search.
   results.addEventListener('click', () => remember(shown));
-  document.addEventListener('visibilitychange', () => {
+  on(document, 'visibilitychange', () => {
     if (document.visibilityState === 'hidden') remember(shown);
   });
 
@@ -215,7 +216,7 @@
   });
 
   // Back can bring this page out of memory, with a list that has since changed.
-  window.addEventListener('pageshow', renderRecent);
+  on(window, 'pageshow', renderRecent);
   renderRecent();
 
   /* ── A playlist: how many of its tracks are chosen ───────────────────────── */
@@ -225,10 +226,10 @@
     playlist.querySelector('[data-playlist-count]').textContent = n + ' selected';
     playlist.querySelector('button[type=submit]').disabled = !n;
   }
-  document.addEventListener('change', (event) => {
+  on(document, 'change', (event) => {
     if (event.target.matches('[data-playlist] [name=candidates]')) countPlaylist(event.target.closest('[data-playlist]'));
   });
-  document.addEventListener('click', (event) => {
+  on(document, 'click', (event) => {
     if (!event.target.closest('[data-playlist-all]')) return;
     const playlist = event.target.closest('[data-playlist]');
     const boxes = Array.from(playlist.querySelectorAll('[name=candidates]'));

@@ -24,7 +24,7 @@
     <span class="pref__text"><span class="pref__title">Health</span><span class="pref__sub" hx-get="/library/health/brief" hx-trigger="load">Checking…</span></span>
     <span class="row-arrow">{{ icon('more') }}</span></a>
   <a class="pref" href="/library/maintenance"><span class="pref__icon">{{ icon('maintenance') }}</span>
-    <span class="pref__text"><span class="pref__title">Maintenance</span><span class="pref__sub">Scan, loudness and Trash</span></span>
+    <span class="pref__text"><span class="pref__title">Maintenance</span><span class="pref__sub">Scan, loudness, tempo and Trash</span></span>
     <span class="row-arrow">{{ icon('more') }}</span></a>
 </nav>
 {% endif %}
@@ -54,4 +54,4 @@
 <div hx-get="/library/navidrome-rails" hx-trigger="load" hx-swap="outerHTML"></div>
 <div id="library-viz" hx-get="/library/viz" hx-trigger="load"></div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-compact"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-player"></script>{% endblock %}

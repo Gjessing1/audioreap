@@ -271,3 +271,27 @@ async def test_failure_does_not_place_files(
     )
     placed = list(music_dir.rglob("*")) if music_dir.exists() else []
     assert placed == []
+
+
+async def test_the_tempo_is_in_the_file_before_the_review_and_after_it(
+    tmp_path: Path, db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approving writes the tags again, and leaves the BPM it says nothing about."""
+    from service.acquisition.pipeline import place_approved_track
+    from service.config import settings
+    from service.library import tempo
+    from service.library.tagger import read_tags
+
+    monkeypatch.setattr(settings, "music_dir", tmp_path / "music")
+    monkeypatch.setattr(settings, "staging_dir", tmp_path / "staging")
+    monkeypatch.setattr(tempo, "_decode", lambda path, start: None)
+    monkeypatch.setattr(tempo, "estimate", lambda samples: 124)
+    job_id = await _run(db, tmp_path, _CANDIDATE)
+    async with db() as session:
+        staged = read_tags(Path((await session.get(AcquisitionJobRow, job_id)).staging_path))
+    assert staged is not None and staged.bpm == 124
+
+    async with db() as session, session.begin():
+        await place_approved_track(job_id, {}, session, scan_trigger=AsyncMock())
+    placed = [tags for path in (tmp_path / "music").rglob("*") if path.is_file() and (tags := read_tags(path))]
+    assert [(tags.title, tags.bpm) for tags in placed] == [("Test Track One", 124)]

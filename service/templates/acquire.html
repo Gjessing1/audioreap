@@ -155,7 +155,7 @@
         var rail = document.getElementById('for-you-rail');
         if (rail) htmx.trigger(rail, 'reveal-discover');
       };
-      if (window.htmx && document.readyState !== 'loading') fire();
+      if (window.audioreapReady) fire();
       else document.body.addEventListener('htmx:load', fire, { once: true });
     }
     // Focus the tab's main input on desktop (skip on touch to avoid keyboard pop)
@@ -186,6 +186,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/search.js?v=20261225-editor"></script>
-<script src="/static/discography.js?v=20261225-music"></script>
+<script src="/static/search.js?v=20261225-player"></script>
+<script src="/static/discography.js?v=20261225-player"></script>
 {% endblock %}

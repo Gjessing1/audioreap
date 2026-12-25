@@ -1100,6 +1100,46 @@ async def _backfill_replaygain(ctx: dict[str, object], run: Run, full: bool) -> 
     )
 
 
+async def detect_missing_tempo(ctx: dict[str, object]) -> None:
+    """arq job: measure the BPM of every track that has none, and write it to the file.
+
+    New downloads get theirs before the review; this is for what was there already. A
+    track whose tempo isn't clear stays without, and is tried again the next time.
+    """
+    from service.db.schema import TrackFile as _TrackFile
+    from service.library import maintenance, tempo
+    from service.library.tagger import read_tags
+    from service.navidrome.client import trigger_scan
+
+    def bpm_of(path: Path) -> int | None:
+        tags = read_tags(path)
+        return tags.bpm if tags else None
+
+    session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
+    with maintenance.recorded("tempo") as run:
+        async with session_factory() as session:
+            paths = [Path(p) for p in (await session.execute(select(_TrackFile.path))).scalars()]
+        run.total = len(paths)
+        run.save()
+        found = unclear = 0
+        for path in paths:
+            if await asyncio.to_thread(path.exists) and not await asyncio.to_thread(bpm_of, path):
+                if await asyncio.to_thread(tempo.tag, path):
+                    found += 1
+                else:
+                    unclear += 1
+            run.step()
+        run.summary = f"BPM added to {found} track{'' if found == 1 else 's'}"
+        if unclear:
+            run.summary += f", {unclear} without a clear beat"
+        logger.info("detect_missing_tempo: %s", run.summary)
+    if found:
+        try:
+            await trigger_scan()
+        except Exception as exc:
+            logger.warning("detect_missing_tempo: Navidrome trigger failed: %s", exc)
+
+
 async def fetch_missing_lyrics(
     ctx: dict[str, object], upgrade_plain: bool = False, add_word_timing: bool = False
 ) -> None:

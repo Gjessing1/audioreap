@@ -6,13 +6,14 @@
  */
 (function () {
   'use strict';
+  const on = window.audioreapPage();   // for what outlives the page, see pages.js
   const one = (selector) => document.querySelector(selector);
 
   /* ── Saving ────────────────────────────────────────────────────────────── */
   const KEY = /^\/settings\/values\/(\w+)$/;
   document.querySelectorAll('.pref input[role=switch]').forEach((input) => { input.dataset.saved = String(input.checked); });
 
-  document.body.addEventListener('htmx:afterRequest', (event) => {
+  on(document.body, 'htmx:afterRequest', (event) => {
     const { elt, successful, requestConfig } = event.detail;
     if (!KEY.test(requestConfig.path) || !elt.matches('[role=switch]')) return;
     if (successful) elt.dataset.saved = String(requestConfig.formData.has('value'));
@@ -20,21 +21,21 @@
   });
   // The dialog goes away with its row: messages shown in it have to move out first, and
   // the focus belongs on the new row.
-  document.body.addEventListener('htmx:beforeSwap', (event) => {
+  on(document.body, 'htmx:beforeSwap', (event) => {
     const dialog = event.detail.shouldSwap && event.detail.elt.closest && event.detail.elt.closest('dialog.pick');
     if (!dialog) return;
     const stack = document.getElementById('feedback-stack');
     if (dialog.contains(stack)) document.body.appendChild(stack);
     dialog.close();
   });
-  document.body.addEventListener('htmx:afterSettle', (event) => {
+  on(document.body, 'htmx:afterSettle', (event) => {
     const key = event.detail.requestConfig && KEY.exec(event.detail.requestConfig.path);
     const row = key && document.getElementById('set-' + key[1]);
     if (row && document.activeElement === document.body) row.focus({ preventScroll: true });
   });
 
   /* ── Dialogs ───────────────────────────────────────────────────────────── */
-  document.addEventListener('change', (event) => {
+  on(document, 'change', (event) => {
     const form = event.target.closest('.pick__form');
     const number = form && event.target.type === 'radio' && form.querySelector('[name=custom]');
     if (!number) return;
@@ -42,7 +43,7 @@
     if (!number.disabled) number.focus();
   });
   // Cancelled: next time it opens with what is set, not with what was looked at.
-  document.addEventListener('close', (event) => {
+  on(document, 'close', (event) => {
     if (!event.target.matches('dialog.pick')) return;
     const form = event.target.querySelector('form');
     form.reset();
@@ -74,7 +75,7 @@
     const control = target.matches('a, button, input') ? target : row.querySelector('button, input');
     if (control) control.focus({ preventScroll: true });
   }
-  window.addEventListener('hashchange', arrive);
+  on(window, 'hashchange', arrive);
 
   /* ── Theme ─────────────────────────────────────────────────────────────── */
   const theme = one('[data-theme-form]');

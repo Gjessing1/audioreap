@@ -60,6 +60,12 @@ jobs:
               -t "$PUSH_IMAGE/$target:latest" -t "$PUSH_IMAGE/$target:$SHA_TAG" .
           done
 
+      # The image just built, so with the package versions that go live. Before the push, as
+      # the browser tests are: what fails here is neither published nor deployed.
+      - name: Unit and integration tests
+        timeout-minutes: 10
+        run: API_IMAGE="$IMAGE/api:${GITHUB_SHA::7}" scripts/unit-tests.sh
+
       # The image just built, driven in a real browser: the pages, the track editor and an
       # accessibility scan. Before the push on purpose, so that what fails here is neither
       # published nor deployed. Runs on the host daemon without bind mounts.

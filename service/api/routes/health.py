@@ -135,6 +135,7 @@ async def library_maintenance_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "library_maintenance.html", {
         "active": "library",
         "rescan": await maintenance.view("rescan"),
+        "tempo": await maintenance.view("tempo"),
         "trash": await asyncio.to_thread(_trash_summary),
     }, headers=NOT_STORED)
 

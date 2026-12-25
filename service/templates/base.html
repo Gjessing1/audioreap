@@ -33,7 +33,7 @@
   {# The fonts are ours to serve (static/fonts, declared in app.css). This one is on every
      page, and would otherwise only be asked for once app.css has been read. #}
   <link rel="preload" href="/static/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css?v=20261225-compact">
+  <link rel="stylesheet" href="/static/app.css?v=20261225-player">
   <title>{% block title %}Audioreap{% endblock %}</title>
 </head>
 <body>
@@ -45,7 +45,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
   </a>
   {% endif %}
-  <h1 class="app-bar__title" id="app-title">{% block heading %}Audioreap{% endblock %}</h1>
+  <h1 class="app-bar__title" id="app-title" tabindex="-1">{% block heading %}Audioreap{% endblock %}</h1>
   <nav class="nav-links" aria-label="Main">
     <a href="/acquire"   {% if active == 'acquire'  %}class="active" aria-current="page"{% endif %}>Find</a>
     <a href="/jobs"      {% if active == 'jobs'      %}class="active" aria-current="page"{% endif %}>
@@ -173,7 +173,8 @@
 <audio id="audio-el" preload="none"></audio>
 
 <script src="/static/htmx.min.js"></script>
-<script src="/static/app.js?v=20261225-compact"></script>
+<script src="/static/pages.js?v=20261225-player"></script>
+<script src="/static/app.js?v=20261225-player"></script>
 {# The Android shell's web half — inert in a browser. Loaded before the theme
    controller below, which announces its resolved theme to it. #}
 <script src="/static/app-updater.js?v=20261121-updater"></script>
@@ -224,6 +225,7 @@
     apply(get());
   })();
 </script>
-{% block scripts %}{% endblock %}
+{# In here, so that pages.js can tell them from the ones every page has. #}
+<div id="page-scripts" hidden>{% block scripts %}{% endblock %}</div>
 </body>
 </html>

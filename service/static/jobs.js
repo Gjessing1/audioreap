@@ -10,6 +10,7 @@
  */
 (function () {
   'use strict';
+  const on = window.audioreapPage();   // for what outlives the page, see pages.js
 
   const list = document.getElementById('job-list');
   const detail = document.getElementById('job-detail');
@@ -256,14 +257,14 @@
   })();
 
   /* Two quick steps can be answered out of order; only the last one asked for counts. */
-  document.body.addEventListener('htmx:beforeSwap', (event) => {
+  on(document.body, 'htmx:beforeSwap', (event) => {
     const info = event.detail;
     if (info.target !== detail) return;
     if (info.pathInfo.requestPath !== '/jobs/' + encodeURIComponent(openId) + '/review-card') info.shouldSwap = false;
   });
 
   let shown = null;
-  document.body.addEventListener('htmx:afterSwap', (event) => {
+  on(document.body, 'htmx:afterSwap', (event) => {
     const config = event.detail.requestConfig || {};
     // Linking a recording fills in new details; edits to the old ones no longer apply.
     if (/\/mb-apply$/.test(config.path || '')) dropDraft(openId);
@@ -280,11 +281,11 @@
 
   /* One decision per track: while one is on its way, the buttons wait for it. The
      arrows don't, because going on to the next track is no reason to hurry. */
-  document.body.addEventListener('htmx:beforeRequest', (event) => {
+  on(document.body, 'htmx:beforeRequest', (event) => {
     const { requestConfig, target } = event.detail;
     if (requestConfig.verb !== 'get' && target && target.id === 'review-' + openId) detail.dataset.settling = openId;
   });
-  document.body.addEventListener('htmx:afterRequest', (event) => {
+  on(document.body, 'htmx:afterRequest', (event) => {
     const { requestConfig, target } = event.detail;
     if (requestConfig.verb === 'get' || !target) return;
     if (target.id === 'review-' + detail.dataset.settling) delete detail.dataset.settling;
@@ -302,7 +303,7 @@
     delete detail.dataset.settling;
   }
 
-  document.body.addEventListener('htmx:afterRequest', (event) => {
+  on(document.body, 'htmx:afterRequest', (event) => {
     if (event.detail.elt !== detail || event.detail.successful) return;
     detail.removeAttribute('aria-busy');
     window.showStatus({
@@ -312,7 +313,7 @@
   });
 
   /* Saved, rejected or sent back for another download: on to the next track. */
-  document.body.addEventListener('reviewSettled', (event) => {
+  on(document.body, 'reviewSettled', (event) => {
     const { jobId, openNext } = event.detail;
     const all = rows();
     const index = all.findIndex((row) => row.dataset.jobId === jobId);
@@ -344,16 +345,16 @@
   /* The poll, as opposed to a list somebody asked for (goTo, refresh). */
   const isPoll = (event) => event.detail.target === list && event.detail.requestConfig.verb === 'get' &&
     !event.detail.requestConfig.headers['X-Jobs-Asked'];
-  document.body.addEventListener('htmx:beforeRequest', (event) => {
+  on(document.body, 'htmx:beforeRequest', (event) => {
     if (isPoll(event) && listInUse()) event.preventDefault();
   });
 
   // A poll can start before the user does something and be answered after.
-  document.body.addEventListener('htmx:beforeSwap', (event) => {
+  on(document.body, 'htmx:beforeSwap', (event) => {
     if (isPoll(event) && listInUse()) event.detail.shouldSwap = false;
   });
 
-  document.body.addEventListener('htmx:afterSwap', (event) => {
+  on(document.body, 'htmx:afterSwap', (event) => {
     if (event.detail.target !== list && !list.contains(event.detail.target)) return;
     // The next poll and pull-to-refresh ask for the view that is showing.
     const url = '/jobs/list?' + listQuery();
@@ -369,7 +370,7 @@
   });
 
   let regroup = null;
-  document.body.addEventListener('jobsChanged', () => {
+  on(document.body, 'jobsChanged', () => {
     if (regroup) return;
     regroup = setTimeout(() => {
       regroup = null;
@@ -385,8 +386,8 @@
     list.setAttribute('hx-trigger', 'every ' + time);
     htmx.process(list);
   }
-  document.body.addEventListener('stopJobPoll', () => pollEvery('60s'));
-  document.addEventListener('visibilitychange', () => {
+  on(document.body, 'stopJobPoll', () => pollEvery('60s'));
+  on(document, 'visibilitychange', () => {
     if (!document.hidden && !listInUse()) loadList(listQuery());
   });
 
@@ -404,7 +405,7 @@
     loadList(query, true);
   }
 
-  document.addEventListener('click', (event) => {
+  on(document, 'click', (event) => {
     const link = event.target.closest('#job-list [data-jobs-link], [data-origin]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
@@ -432,7 +433,7 @@
     button.addEventListener('click', () => loadList(listQuery(), true));
   });
 
-  window.addEventListener('popstate', () => {
+  on(window, 'popstate', () => {
     const job = new URLSearchParams(location.search).get('job');
     const wanted = listAddress();
     pushed = false;
@@ -521,7 +522,7 @@
       list.querySelectorAll('[data-selectable]').forEach((row) => toggleRow(row, true));
     }
   });
-  document.addEventListener('keydown', (event) => {
+  on(document, 'keydown', (event) => {
     if (event.key === 'Escape' && !document.querySelector('dialog[open]')) stopSelecting();
   });
 
@@ -583,7 +584,7 @@
   });
 
   /* Approving from the list saves edits that were left in a review. */
-  document.body.addEventListener('htmx:configRequest', (event) => {
+  on(document.body, 'htmx:configRequest', (event) => {
     const { path, parameters, elt } = event.detail;
     if (path.startsWith('/jobs/batch-approve')) {
       const ids = parameters.getAll ? parameters.getAll('job_id') : [].concat(parameters.job_id || []);
@@ -599,18 +600,18 @@
   const approving = new Set();
   const markApproving = () => rows().forEach((row) => row.classList.toggle('is-approving', approving.has(row.dataset.jobId)));
   const isBatchApproval = (event) => event.detail.requestConfig.path.startsWith('/jobs/batch-approve');
-  document.body.addEventListener('htmx:beforeRequest', (event) => {
+  on(document.body, 'htmx:beforeRequest', (event) => {
     if (!isBatchApproval(event)) return;
     const { parameters } = event.detail.requestConfig;
     (parameters.getAll ? parameters.getAll('job_id') : [].concat(parameters.job_id || [])).forEach((id) => approving.add(id));
     markApproving();
   });
-  document.body.addEventListener('htmx:afterRequest', (event) => {
+  on(document.body, 'htmx:afterRequest', (event) => {
     if (!isBatchApproval(event)) return;
     approving.clear();
     markApproving();
   });
-  document.body.addEventListener('htmx:afterSwap', (event) => {
+  on(document.body, 'htmx:afterSwap', (event) => {
     const path = (event.detail.requestConfig || {}).path || '';
     if (!path.startsWith('/jobs/batch-approve') && !path.startsWith('/jobs/bulk-action')) return;
     // Whatever was asked for and has left the list is settled.
@@ -716,7 +717,7 @@
   })();
 
   /* ── Start ────────────────────────────────────────────────────────────────── */
-  wide.addEventListener('change', openFirst);
+  on(wide, 'change', openFirst);
   markEdited();
   refreshSelection();
   if (detail.dataset.openJob) openReview(detail.dataset.openJob, { history: false });

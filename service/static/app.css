@@ -255,6 +255,8 @@ button, .btn {
 button:hover, .btn:hover { background: var(--primary-h); text-decoration: none; }
 button:disabled { opacity: 0.45; cursor: default; }
 :is(a, button, summary, input:is([type="checkbox"], [type="radio"]), [tabindex]):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Gets the focus when a page has been exchanged (pages.js), so that reading goes on there. */
+#app-title:focus-visible { outline: none; }
 
 .btn-lg { height: 44px; padding: 0 22px; }
 .btn-sm { height: 34px; padding: 0 13px; font-size: 13px; }

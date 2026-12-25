@@ -19,6 +19,7 @@
       <span id="loudness-coverage" class="pref__sub" role="status" hx-get="/library/maintenance/loudness/coverage" hx-trigger="load" hx-swap="outerHTML">Counting measured tracks…</span></span>
     <span class="row-arrow">{{ icon('more') }}</span>
   </a>
+  {% with t = tempo %}{% include "partials/maintenance_task.html" %}{% endwith %}
   {{ link_row('Trash', '/library/trash', trash) }}
 </div>
 </div>

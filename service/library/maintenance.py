@@ -57,6 +57,8 @@ TASKS: dict[str, Task] = {t.key: t for t in (
     Task("replaygain-full", "Measure all tracks again", "Measure all", _LOUDNESS, "Can take hours",
          job="backfill_replaygain", kwargs={"full": True},
          confirm="Measure every track again? This can take hours, and changes the loudness tags in all files."),
+    Task("tempo", "Detect tempo", "Detect", "/library/maintenance", "Adds BPM to tracks without it",
+         job="detect_missing_tempo"),
     Task("ytdlp", "Download engine", "Update", "/settings/server", job="update_ytdlp"),
     Task("rescan", "Scan library", "Rescan", "/library/maintenance",
          "Finds music that was added or changed outside Audioreap"),

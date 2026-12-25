@@ -6,6 +6,7 @@
  */
 (function () {
   'use strict';
+  const on = window.audioreapPage();   // for what outlives the page, see pages.js
 
   const sheet = document.getElementById('track-sheet');
   if (!sheet) return;
@@ -18,17 +19,17 @@
   };
 
   /* ── Opening ───────────────────────────────────────────────────────────── */
-  document.body.addEventListener('htmx:beforeRequest', (event) => {
+  on(document.body, 'htmx:beforeRequest', (event) => {
     if (event.detail.target !== body) return;
     save.disabled = true;
     note('Loading…', true);
   });
   ['htmx:responseError', 'htmx:sendError'].forEach((name) => {
-    document.body.addEventListener(name, (event) => {
+    on(document.body, name, (event) => {
       if (event.detail.target === body) note('The track could not be loaded. Close this and try again.');
     });
   });
-  document.body.addEventListener('htmx:afterSwap', (event) => {
+  on(document.body, 'htmx:afterSwap', (event) => {
     if (event.detail.target !== body) return;
     const form = document.getElementById('track-editor');
     save.disabled = !form;
@@ -70,7 +71,7 @@
   });
 
   // Saved, or gone: the row says the rest. A save that failed is told beside the fields.
-  document.body.addEventListener('htmx:afterRequest', (event) => {
+  on(document.body, 'htmx:afterRequest', (event) => {
     const { elt, successful, xhr } = event.detail;
     if (!successful || !sheet.open || !elt.matches('#track-editor, [data-editor-delete]')) return;
     if (xhr.getResponseHeader('X-Feedback-Level') === 'error') sheet.scrollTop = 0;
@@ -121,8 +122,8 @@
   // timeupdate comes four times a second, which is too late to judge a tenth by.
   let frame = 0;
   const tick = () => { follow(); frame = audio.paused || !sheet.open ? 0 : requestAnimationFrame(tick); };
-  audio.addEventListener('play', () => { if (!frame && sheet.open) tick(); });
-  audio.addEventListener('timeupdate', follow);
+  on(audio, 'play', () => { if (!frame && sheet.open) tick(); });
+  on(audio, 'timeupdate', follow);
 
   sheet.addEventListener('click', (event) => {
     const nudge = event.target.closest('[data-nudge]');

@@ -6,6 +6,7 @@
  */
 (function () {
   'use strict';
+  const on = window.audioreapPage();   // for what outlives the page, see pages.js
 
   /* ── A view keeps its search and filters while the tab is open ─────────── */
   const VIEWS = ['/library/browse', '/library/albums', '/library/artists'];
@@ -23,7 +24,7 @@
   }
   remember();
   restoreLinks();
-  document.body.addEventListener('htmx:afterSettle', remember);
+  on(document.body, 'htmx:afterSettle', remember);
 
   const current = document.querySelector('.library-nav [aria-current]');
   function showCurrent() {
@@ -37,11 +38,11 @@
 
   /* ── "Show more" goes on where it was pressed ──────────────────────────── */
   let before = null;
-  document.body.addEventListener('htmx:beforeSwap', (event) => {
+  on(document.body, 'htmx:beforeSwap', (event) => {
     const more = event.detail.target;
     before = more && more.matches && more.matches('[data-more]') ? more.previousElementSibling : null;
   });
-  document.body.addEventListener('htmx:afterSettle', () => {
+  on(document.body, 'htmx:afterSettle', () => {
     if (before && before.nextElementSibling && document.activeElement === document.body) {
       const next = before.nextElementSibling.querySelector('a, button');
       if (next) next.focus({ preventScroll: true });
@@ -97,8 +98,8 @@
       const box = row.querySelector('.lib-check');
       if (box) { box.checked = !box.checked; count(); }
     }, true);
-    document.body.addEventListener('htmx:afterSettle', count);
-    document.addEventListener('keydown', (event) => {
+    on(document.body, 'htmx:afterSettle', count);
+    on(document, 'keydown', (event) => {
       if (event.key === 'Escape' && !document.querySelector('dialog[open]')) stop();
     });
     window.audioreapStopSelecting = stop;   // Android's Back, see native.js
@@ -124,16 +125,16 @@
       document.getElementById('genre-no-match').hidden = !names.length || names.some((el) => !el.hidden);
     };
     genreFilter.addEventListener('input', apply);
-    document.body.addEventListener('htmx:afterSettle', apply);
+    on(document.body, 'htmx:afterSettle', apply);
   }
 
   // An empty list offers a rescan; afterwards there may be something in it.
-  document.body.addEventListener('libraryChanged', () => {
-    if (document.querySelector('[data-reload-page]')) location.reload();
+  on(document.body, 'libraryChanged', () => {
+    if (document.querySelector('[data-reload-page]')) window.audioreapReload();
   });
 
   /* ── Opening the folded part a button points at (the editor's cover, Edit album) ───── */
-  document.addEventListener('click', (event) => {
+  on(document, 'click', (event) => {
     const opener = event.target.closest('[data-open]');
     const target = opener && document.getElementById(opener.dataset.open);
     if (!target) return;
@@ -170,5 +171,5 @@
     (next || health.querySelector('[data-check-head]')).focus({ preventScroll: true });
     after = null;
   }
-  document.body.addEventListener('htmx:afterSettle', moveOn);
+  on(document.body, 'htmx:afterSettle', moveOn);
 })();

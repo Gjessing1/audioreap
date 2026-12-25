@@ -267,14 +267,14 @@ function updatePlayBtns() {
   });
 }
 
-updatePlayBtns();
-
-/* Re-attach after HTMX swaps */
-document.body.addEventListener("htmx:afterSwap", () => {
+/* The buttons on a new page, or in what htmx put on it, say what is playing. */
+function _showOnPage() {
   updatePlayBtns();
   _updateSkipBtns();
   if (currentId !== null) syncScrubber();
-});
+}
+window.audioreapEachPage(_showOnPage);
+document.body.addEventListener("htmx:afterSwap", _showOnPage);
 
 window.playPreview = function(ref, title) {
   const key = "preview:" + ref;
@@ -450,41 +450,44 @@ window.audioreapCloseSheet = function (sheet) {
     try { sessionStorage.setItem(KEY, JSON.stringify(snapshot(link))); } catch (err) {}
   });
 
-  const state = readSnapshot();
-  const back = document.getElementById('jobs-back-to-acquire');
-  if (back && state) {
-    back.href = state.path || '/acquire';
-    back.classList.remove('hidden');
-  }
+  window.audioreapEachPage(function () {
+    const on = window.audioreapPage();
+    const state = readSnapshot();
+    const back = document.getElementById('jobs-back-to-acquire');
+    if (back && state) {
+      back.href = state.path || '/acquire';
+      back.classList.remove('hidden');
+    }
 
-  if (!state || !document.querySelector('#acq-tabs, [data-releases]')) return;
-  const saved = new URL(state.path || '/acquire', location.origin);
-  if (location.pathname !== saved.pathname ||
-      new URLSearchParams(location.search).toString() !== saved.searchParams.toString()) return;
-  // Once: the next visit to this address starts at the top, like any other page.
-  if (!back) { try { sessionStorage.removeItem(KEY); } catch (e) {} }
+    if (!state || !document.querySelector('#acq-tabs, [data-releases]')) return;
+    const saved = new URL(state.path || '/acquire', location.origin);
+    if (location.pathname !== saved.pathname ||
+        new URLSearchParams(location.search).toString() !== saved.searchParams.toString()) return;
+    // Once: the next visit to this address starts at the top, like any other page.
+    if (!back) { try { sessionStorage.removeItem(KEY); } catch (e) {} }
 
-  let album = state.album;
-  let touched = false;
-  function restore() {
-    if (touched) return;
-    Object.keys(state.values).forEach(function (selector) {
-      const el = document.querySelector(selector);
-      if (!el || el.value === state.values[selector]) return;
-      el.value = state.values[selector];
-      if (selector === '[data-disco-filter]') el.dispatchEvent(new Event('input', { bubbles: true }));
+    let album = state.album;
+    let touched = false;
+    function restore() {
+      if (touched) return;
+      Object.keys(state.values).forEach(function (selector) {
+        const el = document.querySelector(selector);
+        if (!el || el.value === state.values[selector]) return;
+        el.value = state.values[selector];
+        if (selector === '[data-disco-filter]') el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      if (window.scrollY !== state.scrollY) window.scrollTo(0, state.scrollY || 0);
+      const opener = album && document.querySelector('[data-album="' + CSS.escape(album) + '"]');
+      if (opener) { album = ''; opener.click(); }
+    }
+    // Results arrive one by one; stop following them once the page is being used.
+    ['touchstart', 'wheel', 'keydown', 'pointerdown'].forEach(function (name) {
+      on(window, name, function () { touched = true; }, { once: true, passive: true });
     });
-    if (window.scrollY !== state.scrollY) window.scrollTo(0, state.scrollY || 0);
-    const opener = album && document.querySelector('[data-album="' + CSS.escape(album) + '"]');
-    if (opener) { album = ''; opener.click(); }
-  }
-  // Results arrive one by one; stop following them once the page is being used.
-  ['touchstart', 'wheel', 'keydown', 'pointerdown'].forEach(function (name) {
-    window.addEventListener(name, function () { touched = true; }, { once: true, passive: true });
+    on(document.body, 'htmx:afterSettle', restore);
+    requestAnimationFrame(restore);
+    setTimeout(function () { document.body.removeEventListener('htmx:afterSettle', restore); }, 5000);
   });
-  document.body.addEventListener('htmx:afterSettle', restore);
-  requestAnimationFrame(restore);
-  setTimeout(function () { document.body.removeEventListener('htmx:afterSettle', restore); }, 5000);
 })();
 
 /* ── Back in the app bar ──────────────────────────────────────────────────────
@@ -493,9 +496,7 @@ window.audioreapCloseSheet = function (sheet) {
 document.addEventListener('click', function (event) {
   const back = event.target.closest('[data-back]');
   if (!back || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  let from = '';
-  try { from = document.referrer && new URL(document.referrer).origin; } catch (e) {}
-  if (from !== location.origin || history.length < 2) return;
+  if (!window.audioreapCanGoBack()) return;
   event.preventDefault();
   history.back();
 });
@@ -902,7 +903,7 @@ function applyPersistedDetails(root) {
     }
   });
 }
-document.addEventListener('DOMContentLoaded', function() { applyPersistedDetails(document); });
+window.audioreapEachPage(function() { applyPersistedDetails(document); });
 document.body.addEventListener('htmx:afterSettle', function(e) { applyPersistedDetails(e.target); });
 
 /* ── Service worker registration ─────────────────────────────────────────── */
@@ -921,12 +922,14 @@ if ("serviceWorker" in navigator) {
  */
 (function () {
   if (!('ontouchstart' in window)) return;
-  var target = document.querySelector('[data-ptr-url]');
-  var reloadEl = document.querySelector('[data-ptr-reload]');
-  if (!target && !reloadEl) return;
-
-  document.documentElement.style.overscrollBehaviorY = 'contain';
-  document.body.style.overscrollBehaviorY = 'contain';
+  var target = null, reloadEl = null;
+  window.audioreapEachPage(function () {
+    target = document.querySelector('[data-ptr-url]');
+    reloadEl = document.querySelector('[data-ptr-reload]');
+    var ours = target || reloadEl ? 'contain' : '';
+    document.documentElement.style.overscrollBehaviorY = ours;
+    document.body.style.overscrollBehaviorY = ours;
+  });
 
   var THRESH = 70;
   var startY = null, pulling = false, dist = 0, busy = false;
@@ -966,12 +969,13 @@ if ("serviceWorker" in navigator) {
     } else if (window.audioreapRefresh && window.audioreapRefresh()) {
       setTimeout(done, 1500);
     } else {
-      location.reload();
+      window.audioreapReload();
+      setTimeout(done, 1500);
     }
   }
 
   window.addEventListener('touchstart', function (e) {
-    if (busy || document.body.classList.contains('review-open') || document.querySelector('dialog[open]')) {
+    if (busy || !(target || reloadEl) || document.body.classList.contains('review-open') || document.querySelector('dialog[open]')) {
       startY = null;
       return;
     }
@@ -1014,5 +1018,5 @@ function localMoments(root) {
     el.textContent = day + ', ' + at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   });
 }
-localMoments(document);
+window.audioreapEachPage(function () { localMoments(document); });
 document.body.addEventListener('htmx:afterSettle', function () { localMoments(document); });

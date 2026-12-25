@@ -8,6 +8,7 @@
  */
 (function () {
   'use strict';
+  const on = window.audioreapPage();   // for what outlives the page, see pages.js
 
   const root = () => document.querySelector('[data-disco]');
   const releases = () => Array.from(document.querySelectorAll('.release'));
@@ -80,7 +81,7 @@
   /* The list is replaced when the rest of a long discography arrives; what was ticked in
      the old one is ticked in the new. */
   let ticked = [];
-  document.body.addEventListener('htmx:beforeSwap', () => {
+  on(document.body, 'htmx:beforeSwap', () => {
     if (selecting) ticked = Array.from(document.querySelectorAll('.release__check:checked'), (box) => box.value);
   });
 
@@ -111,7 +112,7 @@
     (selecting && select(false)) || Boolean(stopSearchSelecting && stopSearchSelecting());
 
   // Capture: while selecting, a tap on an album ticks it, and must not open it as well.
-  document.addEventListener('click', (event) => {
+  on(document, 'click', (event) => {
     const opener = selecting && event.target.closest('.release__open');
     if (!opener) return;
     event.preventDefault();
@@ -120,7 +121,7 @@
     if (box) { box.checked = !box.checked; showSelection(); }
   }, true);
 
-  document.addEventListener('click', (event) => {
+  on(document, 'click', (event) => {
     const hit = (selector) => event.target.closest(selector);
     const page = root();
     if (!page) return;
@@ -149,20 +150,20 @@
       apply();
     }
   });
-  document.addEventListener('change', (event) => {
+  on(document, 'change', (event) => {
     if (event.target.matches('[data-disco-sort]')) set({ sort: event.target.value });
     else if (event.target.matches('.release__check')) showSelection();
   });
-  document.addEventListener('input', (event) => {
+  on(document, 'input', (event) => {
     if (event.target.matches('[data-disco-filter]')) set({ filter: event.target.value });
   });
-  document.addEventListener('keydown', (event) => {
+  on(document, 'keydown', (event) => {
     if (event.key === 'Enter' && event.target.matches('[data-disco-filter]')) event.preventDefault();
     if (event.key === 'Escape' && !document.querySelector('dialog[open]')) select(false);
   });
 
   // Selected and queued: the receipt under the list says so.
-  document.body.addEventListener('htmx:afterRequest', (event) => {
+  on(document.body, 'htmx:afterRequest', (event) => {
     if (event.detail.elt && event.detail.elt.id === 'disco-form' && event.detail.successful) {
       document.querySelectorAll('.release:has(.release__check:checked)').forEach((el) => { el.dataset.state = 'queued'; });
       select(false);
@@ -185,20 +186,20 @@
     if (selecting) page.querySelectorAll('.release__check').forEach((box) => { box.checked = ticked.includes(box.value); });
     apply();
   }
-  document.body.addEventListener('htmx:afterSettle', start);
+  on(document.body, 'htmx:afterSettle', start);
   start();
 
   /* ── The album sheet ─────────────────────────────────────────────────────── */
   const sheet = document.getElementById('album-sheet');
   const body = document.getElementById('album-sheet-body');
-  document.body.addEventListener('htmx:beforeRequest', (event) => {
+  on(document.body, 'htmx:beforeRequest', (event) => {
     if (!sheet || event.detail.target !== body) return;
     // Not the album that was open before, while this one is fetched.
     sheet.dataset.album = event.detail.elt.dataset.album || '';
     body.innerHTML = '<p class="search-note" role="status"><span class="spinner"></span> Loading tracks…</p>';
   });
   ['htmx:responseError', 'htmx:sendError'].forEach((name) => {
-    document.body.addEventListener(name, (event) => {
+    on(document.body, name, (event) => {
       if (sheet && event.detail.target === body) {
         body.innerHTML = '<p class="search-note" role="status">The track list could not be loaded. Close this and try again.</p>';
       }
@@ -206,7 +207,7 @@
   });
 
   // Closing the list of artists in a genre.
-  document.addEventListener('click', (event) => {
+  on(document, 'click', (event) => {
     if (event.target.closest('[data-genre-close]')) document.getElementById('genre-artists').replaceChildren();
   });
 })();

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "audioreap"
-version = "0.11.0"
+version = "0.12.0"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
@@ -25,6 +25,7 @@ dependencies = [
     "aiofiles>=24.1",
     "pyacoustid>=1.3",
     "pyyaml>=6.0",
+    "numpy>=2.0",
 ]
 
 [project.optional-dependencies]

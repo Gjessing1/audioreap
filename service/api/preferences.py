@@ -195,6 +195,7 @@ _OTHERS = (
     Entry("App version", "/settings/about#set-app", "About Audioreap", "android apk update install download shell"),
     Entry("Server version", "/settings/about#set-version", "About Audioreap", "release number"),
     Entry("Scan library", "/library/maintenance#task-rescan", "Library, Maintenance", "rescan index refresh files"),
+    Entry("Detect tempo", "/library/maintenance#task-tempo", "Library, Maintenance", "bpm beats per minute speed"),
     Entry("Loudness analysis", "/library/maintenance/loudness", "Library, Maintenance",
           "replaygain volume measure normalise normalize level"),
     Entry("Trash", "/library/trash", "Library, Maintenance", "deleted removed restore bin"),

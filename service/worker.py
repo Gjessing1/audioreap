@@ -322,8 +322,9 @@ async def auto_rescan(ctx: dict[str, object]) -> None:
 
 
 from arq.cron import cron  # noqa: E402
+from arq.worker import func  # noqa: E402
 
-from service.acquisition.jobs import acquire_album, acquire_album_from_mb, acquire_track, backfill_replaygain, compute_album_replaygain, enrich_track, fetch_missing_covers, fetch_missing_lyrics, fix_all_album_tags, gc_staging, update_ytdlp  # noqa: E402
+from service.acquisition.jobs import acquire_album, acquire_album_from_mb, acquire_track, backfill_replaygain, compute_album_replaygain, detect_missing_tempo, enrich_track, fetch_missing_covers, fetch_missing_lyrics, fix_all_album_tags, gc_staging, update_ytdlp  # noqa: E402
 
 # Before the class below: arq takes max_jobs from it once, long before startup() runs, and
 # "Concurrent downloads" from Settings would otherwise never be used.
@@ -332,7 +333,7 @@ load_config_overrides()
 
 class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    functions = [acquire_track, acquire_album, acquire_album_from_mb, enrich_track, gc_staging, fetch_missing_covers, fetch_missing_lyrics, fix_all_album_tags, compute_album_replaygain, backfill_replaygain, worker_heartbeat, auto_rescan, update_ytdlp]
+    functions = [acquire_track, acquire_album, acquire_album_from_mb, enrich_track, gc_staging, fetch_missing_covers, fetch_missing_lyrics, fix_all_album_tags, compute_album_replaygain, backfill_replaygain, func(detect_missing_tempo, timeout=6 * 3600), worker_heartbeat, auto_rescan, update_ytdlp]
     cron_jobs = [
         cron(gc_staging, hour=3, minute=0),
         cron(fix_all_album_tags, hour=4, minute=0),     # daily; no-op unless auto_fix_tags_enabled
