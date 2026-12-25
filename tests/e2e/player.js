@@ -13,7 +13,7 @@ const ok = (name, passed, got) => {
 };
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
-  let requests = [];
+  let requests = [], d, m;
   const open = async (options) => {
     const page = await (await browser.newContext(options)).newPage();
     page.setDefaultTimeout(6000);
@@ -22,7 +22,16 @@ const ok = (name, passed, got) => {
     page.on('request', (r) => requests.push(r.method() + ' ' + new URL(r.url()).pathname));
     return page;
   };
-  const step = async (name, run) => { try { await run(); } catch (e) { ok(name + ' (threw)', false, e.message.split('\n').slice(0, 8).join(' | ')); } };
+  // What was going on when something didn't come: a timeout alone says nothing about why.
+  const scene = () => ({ url: location.href, ready: window.audioreapReady, stops: window.stops,
+    waiting: [...document.querySelectorAll('.htmx-request')].map((el) => el.outerHTML.slice(0, 160)),
+    dialogs: [...document.querySelectorAll('dialog[open]')].map((el) => el.id + ': ' + el.innerText.slice(0, 200)),
+    said: document.getElementById('feedback-stack').innerText });
+  const step = async (name, run) => {
+    try { await run(); } catch (e) {
+      ok(name + ' (threw)', false, [e.message.split('\n').slice(0, 8).join(' | '), (e.stack.match(/player\.js:\d+/g) || []).slice(0, 3), requests.slice(-10), await (name === 'phone' ? m : d).evaluate(scene)]);
+    }
+  };
   const shot = async (page, name) => { if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
   const settle = async (page) => { await page.waitForLoadState('domcontentloaded'); await page.waitForTimeout(80); await page.waitForFunction(() => window.audioreapReady && !document.querySelector('.htmx-request')); };
   const asked = (start) => requests.filter((r) => r.startsWith(start)).length;
@@ -42,7 +51,7 @@ const ok = (name, passed, got) => {
   const go = async (page, selector, path) => { await page.click(selector); await page.waitForURL('**' + path); await settle(page); };
   const top = (href) => `.nav-links a[href="${href}"]`;
 
-  const d = await open({ viewport: { width: 1280, height: 860 } });
+  d = await open({ viewport: { width: 1280, height: 860 } });
   await step('from page to page', async () => {
     await play(d);
     for (const [href, name, title] of [['/acquire', 'Find', 'Find'], ['/jobs', 'Jobs', 'Jobs'], ['/settings', 'Settings', 'Settings'], ['/library', 'Library', 'Library'], ['/jobs', 'Jobs', 'Jobs'], ['/acquire', 'Find', 'Find']]) {
@@ -135,7 +144,7 @@ const ok = (name, passed, got) => {
     ok('the link is followed', await heading(d) === 'Settings'); await d.unroute(U + '/settings');
   });
 
-  const m = await open({ viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true });
+  m = await open({ viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true });
   await step('phone', async () => {
     await play(m);
     await go(m, '#tab-bar a[href="/jobs"]', '/jobs**'); await m.locator('[data-review-open]').first().click(); await m.waitForSelector('#job-detail .review-detail'); await settle(m);

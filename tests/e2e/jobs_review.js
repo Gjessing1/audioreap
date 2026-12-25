@@ -115,8 +115,9 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     await m.click('[data-review-close]'); await m.waitForTimeout(200);
   });
   await step('select', async () => {
-    const box = await m.locator('#job-demo-long-6 .job-row__title').boundingBox();
-    await m.locator('#job-demo-long-6').scrollIntoViewIfNeeded();
+    // The list is loaded again after the undo above, and takes the row it scrolls to with it.
+    await m.waitForTimeout(700); await m.waitForFunction(() => !document.querySelector('.htmx-request'));
+    await m.evaluate(() => document.getElementById('job-demo-long-6').scrollIntoView({ block: 'center' }));
     const bx = await m.locator('#job-demo-long-6 .job-row__title').boundingBox();
     await m.mouse.move(bx.x + 10, bx.y + 5); await m.mouse.down(); await m.waitForTimeout(600); await m.mouse.up(); await m.waitForTimeout(150);
     ok('long press selects, opens nothing', await m.textContent('#batch-count-label') === '1 selected' && !(await m.locator('.review-detail').count()));
@@ -131,7 +132,9 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
       const T = x => new Touch({ identifier: 1, target: t, clientX: x, clientY: r.y + 20 }); const f = (n, x) => t.dispatchEvent(new TouchEvent(n, { bubbles: true, cancelable: true, touches: n === 'touchend' ? [] : [T(x)], changedTouches: [T(x)] }));
       f('touchstart', 150); f('touchmove', 150 + dx / 2); f('touchmove', 150 + dx); f('touchend', 150 + dx); }, [id, dx]);
     await swipe('demo-long-6', 40); await m.waitForTimeout(300); ok('a short swipe does nothing', !m.posts.some(p => p.includes('demo-long-6')));
-    await swipe('demo-long-6', 170); await m.waitForFunction(() => /Approved/.test(document.getElementById('feedback-stack').innerText), null, { timeout: 8000 }).catch(() => {});
+    // Its own answer: the message about the track before it may still be there.
+    const answered = m.waitForResponse((r) => r.url().endsWith('/jobs/demo-long-6/approve'), { timeout: 15000 });
+    await swipe('demo-long-6', 170); await answered; await m.waitForFunction(() => !/Approving/.test(document.getElementById('feedback-stack').innerText)); await m.waitForTimeout(300);
     ok('and says so', /Approved/.test(await m.innerText('#feedback-stack')), await m.innerText('#feedback-stack'));
     ok('swipe approves with no fields', m.posts.some(p => p.trim() === 'POST /jobs/demo-long-6/approve'), m.posts.slice(-3));
     const page = await (await m.request.get(U + '/jobs?view=completed')).text(); ok('the swiped track kept its title', page.includes('Superheroes') && !page.includes('Unknown'));
