@@ -15,9 +15,9 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from service.db.schema import PushDevice
@@ -58,6 +58,18 @@ async def revoke_device_token(session: AsyncSession, token: str) -> bool:
     return True
 
 
+async def forget_silent_devices(session: AsyncSession, unseen_for: timedelta) -> int:
+    """Delete the devices that stopped asking, and return how many. Uninstalling the app
+    leaves its row behind, because only the app can hand the credential back."""
+    since = _now() - unseen_for
+    result = await session.execute(
+        delete(PushDevice)
+        .where(func.coalesce(PushDevice.last_seen_at, PushDevice.created_at) < since)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount
+
+
 async def device_for_auth_header(
     session: AsyncSession, header: str | None
 ) -> PushDevice | None:
@@ -88,6 +100,6 @@ async def _device_for_token(session: AsyncSession, token: str) -> PushDevice | N
 
 
 async def touch_device(session: AsyncSession, device: PushDevice) -> None:
-    """Record that this device asked. Purely diagnostic — nothing depends on it."""
+    """Record that this device asked, which is what keeps it from being swept."""
     device.last_seen_at = _now()
     await session.flush()

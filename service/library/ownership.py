@@ -11,14 +11,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from service.core.normalize import normalize
 from service.db.schema import Album, Artist, Track
 from service.library.visibility import is_private_path
-from service.metadata.musicbrainz import MBReleaseGroup, MBReleaseTracks
+from service.metadata.musicbrainz import MBReleaseGroup, MBReleaseGroupMatch, MBReleaseTracks
 from service.search.matcher import title_similarity
 
 _ARTIST_MATCH = 0.85
@@ -93,6 +93,29 @@ async def owned_track_counts(
         held = sum(1 for t in album.tracks if _visible(t, include_private))
         counts[album.mb_release_group_id or ""] = counts.get(album.mb_release_group_id or "", 0) + held
     return counts
+
+
+async def owned_matches(
+    session: AsyncSession, found: Iterable[MBReleaseGroupMatch]
+) -> dict[str, int]:
+    """Release-group ID → how many of its tracks we have, for albums by any artist.
+
+    By release-group ID, and by title and artist for local albums linked to none.
+    """
+    found = list(found)
+    counts = await owned_track_counts(session, [m.release_group_id for m in found])
+    unlinked = (await session.execute(
+        select(Album.title, Artist.name, func.count(Track.id))
+        .join(Album.artist).join(Album.tracks).join(Track.file)
+        .where(Album.mb_release_group_id.is_(None))
+        .group_by(Album.id)
+    )).all()
+    by_name = {(normalize(title), normalize(artist)): n for title, artist, n in unlinked}
+    for match in found:
+        held = by_name.get((normalize(match.title), normalize(match.artist)))
+        if held:
+            counts.setdefault(match.release_group_id, held)
+    return {rg_id: n for rg_id, n in counts.items() if n}
 
 
 def match_releases(

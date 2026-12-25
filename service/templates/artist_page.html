@@ -4,6 +4,7 @@
 {% set back_url = "/library/artists" %}
 {% block heading %}{{ artist.name }}{% endblock %}
 {% block content %}
+<div data-ptr-reload></div>
 
 {# ── Artist header with image ─────────────────────────────────────────── #}
 <div style="display:flex;gap:16px;align-items:flex-start;margin-bottom:20px">
@@ -220,30 +221,20 @@
 {% endfor %}
 {% endif %}
 
+<h2 class="section-title section-title--spaced">All releases</h2>
 {% if artist.musicbrainz_artist_id %}
-{# Fetched after the page (artists.artist_discography): a cold MusicBrainz lookup
-   is one rate-limited call per 100 release groups, and the page used to send
-   nothing until it had finished. #}
-<div id="artist-discography"
-     hx-get="/library/artists/{{ artist.id }}/discography"
-     hx-trigger="load"
-     hx-swap="outerHTML">
-  <div style="margin-top:24px;font-size:13px;color:var(--t3);display:flex;align-items:center;gap:8px">
-    <span class="spinner"></span> Loading MusicBrainz discography…
-  </div>
+{# Fetched after the page: a cold MusicBrainz lookup takes seconds. #}
+<div id="releases" data-releases hx-get="/discography/{{ artist.musicbrainz_artist_id }}/releases?embed=1" hx-trigger="load">
+  <p class="search-note" role="status"><span class="spinner"></span> Loading releases…</p>
 </div>
+{% include "partials/album_sheet.html" %}
 {% else %}
-<div style="margin-top:16px;font-size:13px;color:var(--t3)">
-  No MusicBrainz artist ID —
-  <a href="/discography?q={{ artist.name|urlencode }}" style="color:var(--accent)">search discography ↗</a>
-</div>
-{% endif %}
-
-{% if artist.musicbrainz_artist_id %}
-<div style="margin-top:8px;font-size:12px;color:var(--t3)">
-  <a href="/discography?q={{ artist.name|urlencode }}" style="color:var(--t3)">Open in discography search ↗</a>
-</div>
+<p class="search-note">This artist is not linked to MusicBrainz yet. <a href="/acquire?q={{ artist.name|urlencode }}">Search for {{ artist.name }}</a></p>
 {% endif %}
 
 <div id="album-list" style="display:none"></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/discography.js?v=20261225-music"></script>
 {% endblock %}

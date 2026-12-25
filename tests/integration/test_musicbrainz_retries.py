@@ -159,10 +159,29 @@ def test_albums_come_before_the_rest_and_nothing_twice(monkeypatch, tmp_path) ->
     assert musicbrainz.get_early_release_groups(ARTIST, tmp_path) is None  # cleaned up
 
 
-def test_one_page_needs_no_extra_request(monkeypatch, tmp_path) -> None:
+def test_one_page_asks_only_which_albums_are_official(monkeypatch, tmp_path) -> None:
     mb = _MusicBrainz(monkeypatch, count=12)
     assert len(musicbrainz.get_artist_release_groups(ARTIST, tmp_path)[1]) == 12
+    assert mb.requests == [("artist", 0), ("all", 0), ("albums", 0)]
+
+
+def test_without_albums_there_is_nothing_to_ask(monkeypatch, tmp_path) -> None:
+    mb = _MusicBrainz(monkeypatch, count=12)
+    mb.groups = [{**group, "type": "Live"} for group in mb.groups]
+    musicbrainz.get_artist_release_groups(ARTIST, tmp_path)
     assert mb.requests == [("artist", 0), ("all", 0)]
+
+
+def test_albums_that_are_not_official_say_so(monkeypatch, tmp_path) -> None:
+    mb = _MusicBrainz(monkeypatch, count=12)
+    listed = mb.groups
+    monkeypatch.setattr(
+        musicbrainz, "_browse_albums",
+        lambda mbid, offset: {"release-group-list": listed[:1], "release-group-count": 1},
+    )
+    groups = musicbrainz.get_artist_release_groups(ARTIST, tmp_path)[1]
+    albums = {g.release_group_id: g.official for g in groups if g.release_type == "Album"}
+    assert albums == {"rg-000": True, "rg-010": False}
 
 
 def test_goes_on_where_it_stopped(monkeypatch, tmp_path) -> None:

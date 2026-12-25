@@ -69,6 +69,13 @@
     }
   });
 
+  /* Pulling down on results asks for them again; on anything else it reloads. */
+  window.audioreapRefresh = () => {
+    if (document.getElementById('acq-panel-search').hidden || !input.value.trim()) return false;
+    htmx.trigger(form, 'submit');
+    return true;
+  };
+
   /* ── Searching ───────────────────────────────────────────────────────────── */
   let shown = input.value.trim();   // the query the results below belong to
   let timer = 0;
@@ -117,6 +124,63 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') remember(shown);
   });
+
+  /* ── Choosing what to see of the results ───────────────────────────────── */
+  results.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-show]');
+    if (chip) {
+      const found = document.getElementById('search-found');
+      found.dataset.only = chip.dataset.show;
+      found.querySelectorAll('[data-show]').forEach((other) => {
+        other.classList.toggle('chip--on', other === chip);
+        other.setAttribute('aria-pressed', String(other === chip));
+      });
+    }
+  });
+  results.addEventListener('change', (event) => {
+    if (event.target.name === 'track-source') {
+      document.getElementById('search-found').dataset.source = event.target.value;
+    } else if (event.target.matches('.cloud-check')) {
+      countSelected();
+    }
+  });
+
+  /* ── Several tracks from YouTube at once ───────────────────────────────── */
+  const cloud = () => document.getElementById('cloud-results');
+
+  function countSelected() {
+    const bar = document.getElementById('cloud-batch-bar');
+    if (!bar) return;
+    const count = results.querySelectorAll('.cloud-check:checked').length;
+    bar.hidden = !cloud().classList.contains('is-selecting');
+    document.getElementById('cloud-batch-count').textContent = count + ' selected';
+    bar.querySelector('[data-cloud-get]').disabled = !count;
+  }
+
+  function stopSelecting() {
+    if (!cloud() || !cloud().classList.contains('is-selecting')) return false;
+    cloud().classList.remove('is-selecting');
+    results.querySelectorAll('.cloud-check:checked').forEach((box) => { box.checked = false; });
+    countSelected();
+    return true;
+  }
+
+  results.addEventListener('click', (event) => {
+    if (event.target.closest('[data-cloud-select]')) {
+      cloud().classList.add('is-selecting');
+      event.target.closest('.search-track-card').querySelector('.cloud-check').checked = true;
+      countSelected();
+    } else if (event.target.closest('[data-cloud-get]')) {
+      results.querySelectorAll('.cloud-check:checked').forEach((box) => {
+        box.closest('.search-track-card').querySelector('form').requestSubmit();
+      });
+      stopSelecting();
+    } else if (event.target.closest('[data-cloud-stop]')) {
+      stopSelecting();
+    }
+  });
+  results.addEventListener('htmx:afterSettle', countSelected);
+  window.audioreapStopSelecting = stopSelecting;   // Android's Back, see native.js
 
   /* ── Clear and Paste ─────────────────────────────────────────────────────── */
   document.querySelectorAll('.search-field').forEach((field) => {

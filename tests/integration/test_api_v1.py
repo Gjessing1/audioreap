@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from service.api.routes import discography
 from service.api.routes import jobs as job_routes
-from service.api.v1 import ROUTERS, api_app, auth, discovery, images
+from service.api.v1 import ROUTERS, api_app, auth, discovery
 from service.config import settings
 from service.db import session as session_module
 from service.db.schema import (
@@ -33,7 +33,7 @@ from service.db.schema import (
     TrackFile,
 )
 from service.main import app
-from service.metadata import musicbrainz, revalidate
+from service.metadata import artwork, musicbrainz, revalidate
 from service.metadata.musicbrainz import MBReleaseGroup, MBReleaseTracks, MBTrack
 
 NOW = datetime.now(UTC).replace(tzinfo=None)
@@ -279,7 +279,7 @@ async def test_an_old_answer_is_served_at_once_and_refreshed_behind(tmp_path, mo
                         lambda *a, **k: {"artist": {"name": "New"}})
     monkeypatch.setattr(musicbrainz.musicbrainzngs, "browse_release_groups",
                         lambda **k: {"release-group-list": [], "release-group-count": 0})
-    key = f"artist_rg_v2:{ARTIST}"
+    key = musicbrainz._release_groups_key(ARTIST)
     musicbrainz._save_cache(tmp_path, key, {"artist_name": "Old", "release_groups": []})
     long_ago = datetime.now().timestamp() - 61 * 86400
     os.utime(musicbrainz._cache_path(tmp_path, key), (long_ago, long_ago))
@@ -509,7 +509,7 @@ async def test_images_need_a_signature_and_misses_are_remembered(client, monkeyp
         calls.append(url)
         return None
 
-    monkeypatch.setattr(images, "get_with_backoff", fetch)
+    monkeypatch.setattr(artwork, "get_with_backoff", fetch)
     url = auth.signed_url(f"/images/albums/{WANTED}")
     assert (await client.get(url)).status_code == 404
     assert (await client.get(url)).status_code == 404

@@ -1,5 +1,6 @@
 {# One track waiting for review, as a line in the list. The whole line opens its
    review; everything there is to know about the track is said there. #}
+{% from "partials/media.html" import tone_icon %}
 {% set in_album = in_album|default(false) %}
 {% set match = match|default({'tone': confidence|default('probable'), 'chip': confidence|default('probable'), 'label': '', 'detail': review_reason|default('')}) %}
 <div class="job-row" id="job-{{ job.id }}" role="listitem"
@@ -33,7 +34,7 @@
       <span class="job-row__edited">Edited, not saved</span>
     </span>
     <span class="match-chip match-chip--{{ match.tone }}" title="{{ match.label }}{% if match.detail %}: {{ match.detail }}{% endif %}">
-      <span class="sr-only">{{ match.label }}, </span>{{ match.chip }}
+      {{ tone_icon(match.tone) }}<span class="sr-only">{{ match.label }}, </span>{{ match.chip }}
     </span>
   </a>
   <button type="button" class="play-btn" data-id="staged:{{ job.id }}" data-title="{{ job.track_ref.title }}"

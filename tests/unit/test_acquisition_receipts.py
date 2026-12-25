@@ -14,8 +14,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.requests import Request
 
 from service.acquisition.jobs import create_or_get_active_job
+from service.api.routes import acquire as acquire_routes
 from service.api.routes import discography
-from service.api.routes.discography import discography_acquire_missing
+from service.api.routes.discography import discography_acquire_selected
 from service.api.routes.jobs import _job_list_ctx
 from service.api.routes.playlists import acquire_playlist, retry_failed_playlist
 from service.api.shared import _acquisition_batch_receipt
@@ -217,6 +218,7 @@ async def test_discover_album_search_and_acquire_with_an_empty_library(monkeypat
             yield session
 
     app = FastAPI()
+    app.include_router(acquire_routes.router)
     app.include_router(discography.router)
     app.dependency_overrides[get_session] = session_dep
     release_id = "4d46800d-5712-4d58-abf8-a818357a61e8"
@@ -237,13 +239,12 @@ async def test_discover_album_search_and_acquire_with_an_empty_library(monkeypat
             patch("service.metadata.musicbrainz.get_release_group_tracks", return_value=release),
             patch("arq.create_pool", AsyncMock(return_value=redis)),
         ):
-            results = await client.get("/discography/album-search", params={"album": " Title by an Unowned Artist "})
+            results = await client.get("/search/albums", params={"q": " Title by an Unowned Artist "})
             assert results.status_code == 200
             assert "New Artist &amp; Guest" in results.text
             assert f'{album_url}/tracks?artist=New%20Artist' in results.text
-            search.assert_called_once_with(limit=12, releasegroup="Title by an Unowned Artist", primarytype="album")
-            await client.get("/discography/album-search", params={"album": "Title by an Unowned Artist", "artist": "New Artist"})
-            assert search.call_args.kwargs["artist"] == "New Artist"
+            assert "In library" not in results.text
+            search.assert_called_once()
 
             tracklist = await client.get(f"{album_url}/tracks")
             assert tracklist.status_code == 200
@@ -375,8 +376,9 @@ async def test_discography_batch_creates_trackable_album_rows_before_enqueue() -
         await conn.run_sync(Base.metadata.create_all)
 
     releases = [
-        {"release_group_id": "rg-1", "title": "First", "owned": False},
-        {"release_group_id": "rg-2", "title": "Second", "owned": False},
+        {"release_group_id": "rg-1", "title": "First", "owned_track_count": 0},
+        {"release_group_id": "rg-2", "title": "Second", "owned_track_count": 0},
+        {"release_group_id": "rg-3", "title": "Not chosen", "owned_track_count": 0},
     ]
     redis = AsyncMock()
     async with sessions() as session:
@@ -390,18 +392,13 @@ async def test_discography_batch_creates_trackable_album_rows_before_enqueue() -
                 lambda: _pool(redis),
             ),
         ):
-            response = await discography_acquire_missing(
-                _request("/discography/artist/acquire-missing"),
-                "artist-id",
-                [],
-                session,
-            )
-            repeated = await discography_acquire_missing(
-                _request("/discography/artist/acquire-missing"),
-                "artist-id",
-                [],
-                session,
-            )
+            chosen = ["rg-1", "rg-2", "not-by-this-artist"]
+            response, repeated = [
+                await discography_acquire_selected(
+                    _request("/discography/artist/acquire-selected"), "artist-id", chosen, session,
+                )
+                for _ in range(2)
+            ]
         albums = (await session.execute(select(AlbumAcquisitionJob))).scalars().all()
 
     await engine.dispose()

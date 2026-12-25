@@ -1,0 +1,7 @@
+{% from "partials/media.html" import artist_tile with context %}
+{% if artists %}
+<section aria-labelledby="connected">
+  <h2 class="section-title" id="connected">Around the artists you have</h2>
+  <div class="tile-rail">{% for s in artists %}{{ artist_tile(s.name, '/discography/' ~ s.artist_id ~ '?name=' ~ s.name|urlencode, s.reasons[0]) }}{% endfor %}</div>
+</section>
+{% endif %}

@@ -19,8 +19,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from service.acquisition.album_status import STALLED_AFTER, utc_now
 from service.api.routes import jobs as job_routes
-from service.api.v1.albums import STALLED_AFTER, utc_now
 from service.api.v1.auth import ApiUser, require_signature, signed_url
 from service.api.v1.common import Session, User
 from service.core.job_model import job_row_to_model

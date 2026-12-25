@@ -1,0 +1,24 @@
+{% from "partials/media.html" import album_cover, in_library %}
+{% macro album(a) %}
+<button type="button" class="list-row" data-album="{{ a.release_group_id }}" data-sheet-open="album-sheet"
+        hx-get="/discography/album/{{ a.release_group_id|urlencode }}/tracks?artist={{ a.artist|urlencode }}" hx-target="#album-sheet-body">
+  {{ album_cover(a.release_group_id, None, 'cover--md') }}
+  <span class="list-row__text">
+    <span class="list-row__title">{{ a.title }}</span>
+    <span class="list-row__sub">{% if owned.get(a.release_group_id) %}{{ in_library() }} · {% endif %}{{ a.artist_credit or a.artist or 'Unknown artist' }}{% if a.year %} · {{ a.year }}{% endif %}{% if a.release_type not in ('Album', '') %} · {{ a.release_type }}{% endif %}{% if a.disambiguation %} · {{ a.disambiguation }}{% endif %}</span>
+  </span>
+</button>
+{% endmacro %}
+{% if error %}
+<p class="search-note" role="status">{{ error }} <button class="btn btn-sm btn-text" hx-get="/search/albums?q={{ q|urlencode }}" hx-target="#search-albums">Try again</button></p>
+{% elif albums %}
+{% for a in albums[:4] %}{{ album(a) }}{% endfor %}
+{% if albums|length > 4 %}
+<details class="search-more">
+  <summary>{{ albums|length - 4 }} more</summary>
+  {% for a in albums[4:] %}{{ album(a) }}{% endfor %}
+</details>
+{% endif %}
+{% else %}
+<p class="search-note">No albums match “{{ q }}”.</p>
+{% endif %}

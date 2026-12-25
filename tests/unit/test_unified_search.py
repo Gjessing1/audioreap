@@ -176,20 +176,35 @@ async def test_empty_search_renders_nothing() -> None:
     assert response.headers["HX-Replace-Url"] == "/acquire"
 
 
-async def test_acquire_artist_result_opens_inline_discography(monkeypatch) -> None:
+async def _with_artist(name: str, call):
+    """What ``call(session)`` answers when the library has this one artist."""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        session.add(Artist(id="local", name=name, created_at=now, updated_at=now))
+        await session.commit()
+        response = await call(session)
+    await engine.dispose()
+    return response.body.decode()
+
+
+async def test_artist_result_opens_the_artist_and_says_what_is_owned(monkeypatch) -> None:
     from types import SimpleNamespace
 
     from service.metadata import musicbrainz
 
-    monkeypatch.setattr(musicbrainz, "search_artists", lambda *args: [SimpleNamespace(
-        artist_id="artist-id", name="Björk", disambiguation="Icelandic musician", score=1.0,
-    )])
-    response = await acquire_artist_results(_request("/search/artists"), "Björk")
-    body = response.body.decode()
-    assert "Björk" in body
-    assert '/discography/artist-id?search_q=Bj%C3%B6rk' in body
-    assert 'hx-target="#acquire-results"' in body
-    assert '/acquire?q=Bj%C3%B6rk&amp;artist=artist-id' in body
+    monkeypatch.setattr(musicbrainz, "search_artists", lambda *args: [
+        SimpleNamespace(artist_id="artist-id", name="Björk", disambiguation="Icelandic musician", score=1.0),
+        SimpleNamespace(artist_id="other-id", name="Björk Tribute", disambiguation="", score=0.7),
+    ])
+    body = await _with_artist("Björk", lambda session: acquire_artist_results(
+        _request("/search/artists"), "Björk", session))
+    assert 'href="/discography/artist-id?' in body
+    assert "Icelandic musician" in body
+    assert body.count("In library") == 1
+    assert "%" not in body.replace("%C3%B6", "").replace("%20", "")
 
 
 async def test_acquire_artist_lookup_failure_has_retry(monkeypatch) -> None:
@@ -199,23 +214,25 @@ async def test_acquire_artist_lookup_failure_has_retry(monkeypatch) -> None:
         raise RuntimeError("offline")
 
     monkeypatch.setattr(musicbrainz, "search_artists", unavailable)
-    response = await acquire_artist_results(_request("/search/artists"), "Björk")
-    body = response.body.decode()
+    body = await _with_artist("Björk", lambda session: acquire_artist_results(
+        _request("/search/artists"), "Björk", session))
     assert "unavailable" in body
     assert "Try again" in body
 
 
-async def test_inline_discography_keeps_related_artists_in_search(monkeypatch) -> None:
-    from types import SimpleNamespace
+async def test_similar_artists_are_kept_apart_from_those_played_with(monkeypatch) -> None:
+    from service.api.routes import discography
+    from service.metadata.musicbrainz import MBRelatedArtist
 
-    from service.api.routes.discography import discography_related_artists
-    from service.metadata import musicbrainz
-
-    monkeypatch.setattr(musicbrainz, "get_related_artists", lambda *args: [SimpleNamespace(
-        artist_id="related-id", name="Related Artist", relation="member", disambiguation="",
-    )])
-    response = await discography_related_artists(_request("/discography/id/related"), "id", "Björk")
-    body = response.body.decode()
-    assert '/discography/related-id?search_q=Bj%C3%B6rk' in body
-    assert 'hx-target="#acquire-results"' in body
-    assert '/acquire?q=Bj%C3%B6rk&amp;artist=related-id' in body
+    monkeypatch.setattr(discography, "get_similar_artists", lambda name, cache_dir: ["Sounds Alike"])
+    monkeypatch.setattr(discography, "get_related_artists", lambda *args: [
+        MBRelatedArtist("side-id", "Side Project", "member", "", "Björk is a member", "group"),
+        MBRelatedArtist("guest-id", "Session Player", "supporting musician", "", "Has played with Björk", "guest"),
+    ])
+    body = await _with_artist("Side Project", lambda session: discography.discography_related_artists(
+        _request("/discography/id/related"), "id", "Björk", session))
+    order = [body.index(text) for text in (
+        "Similar artists", "Sounds Alike", "Members and projects", "Side Project", "Has played with", "Session Player")]
+    assert order == sorted(order)
+    assert "Björk is a member" in body or "In library" in body
+    assert "supporting musician" not in body

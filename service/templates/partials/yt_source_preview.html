@@ -1,27 +1,19 @@
-{# Inline source preview for one discography tracklist row: the YouTube candidate
-   the auto-picker would download, scored but NOT downloaded. Replaces the hidden
-   placeholder <tr id="ytsrc-…"> so repeat clicks swap in place. #}
-<tr class="source-preview-row" id="ytsrc-{{ row_id }}">
+{# The upload that "Get" would download for one track: scored, not downloaded. Replaces
+   its own placeholder in release_tracklist.html, so asking again swaps in place. #}
+<div class="track-row__source" id="ytsrc-{{ row_id }}">
   {% if best %}
-  <td></td>
-  <td colspan="4" style="padding:2px 0 8px;font-size:12px;color:var(--t3)">
-    <span style="font-family:var(--font-mono);color:{% if best.score >= 0.60 %}var(--success){% elif best.score >= 0.35 %}var(--warn){% else %}var(--danger){% endif %}"
-          title="Source match score — title similarity, artist, duration proximity, live/cover penalty.">Source score {{ '%.2f'|format(best.score) }}</span>
-    <span style="color:var(--t2);margin-left:6px">{{ best.title }}</span>
-    {% if best.artist %}<span style="margin-left:4px">· {{ best.artist }}</span>{% endif %}
-    {% if best.duration_seconds %}<span style="margin-left:4px">· {{ best.duration_seconds // 60 }}:{{ '%02d' % (best.duration_seconds % 60) }}</span>{% endif %}
-    {% if best.is_official %}<span class="badge badge-done" style="font-size:11px;padding:1px 5px;margin-left:6px" title="Official audio channel — Topic / VEVO / Official">official</span>{% endif %}
-    <div class="source-preview-actions">
-      <button class="play-btn" data-id="preview:{{ best.provider_ref|e }}" data-play-label="Listen"
-              onclick="playPreview('{{ best.provider_ref|e }}','{{ best.title|e }}')"
-              aria-label="Preview {{ best.title }}" title="Preview source">▶ Listen</button>
-      <a class="btn btn-sm btn-ghost" href="{{ best.provider_ref|e }}" target="_blank" rel="noopener noreferrer">YouTube ↗</a>
-    </div>
-  </td>
+  <p class="track-row__title">{{ best.title }}</p>
+  <p class="track-row__sub">
+    {%- if best.artist %}{{ best.artist }} · {% endif -%}
+    {%- if best.duration_seconds %}{{ best.duration_seconds // 60 }}:{{ '%02d' % (best.duration_seconds % 60) }} · {% endif -%}
+    {% if best.is_official %}Official audio · {% endif -%}
+    <span class="{{ '' if best.score >= 0.60 else 'text-warn' if best.score >= 0.35 else 'text-danger' }}" title="From its title, artist, length and whether it looks live or a cover">{{ 'Good match' if best.score >= 0.60 else 'Uncertain match' if best.score >= 0.35 else 'Poor match' }}</span></p>
+  <div class="source-preview-actions">
+    <button class="play-btn play-btn--wide" data-id="preview:{{ best.provider_ref|e }}" data-play-label="Listen"
+            onclick="playPreview('{{ best.provider_ref|e }}','{{ best.title|e }}')" aria-label="Preview {{ best.title }}">▶ Listen</button>
+    <a class="btn btn-sm btn-text" href="{{ best.provider_ref|e }}" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
+  </div>
   {% else %}
-  <td></td>
-  <td colspan="4" style="padding:2px 0 8px;font-size:12px;color:var(--danger)">
-    No YouTube source found — “Get” would park this track for manual source search.
-  </td>
+  <p class="text-danger">Nothing on YouTube matches. “Get” would put this track in Jobs, for you to find a source.</p>
   {% endif %}
-</tr>
+</div>

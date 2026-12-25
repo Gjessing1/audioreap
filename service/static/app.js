@@ -88,8 +88,8 @@ function _startPlayback(key, src, title, artUrl) {
   currentId = key;
   audio.src = src;
   playerTitle.textContent = title;
-  playerBar.classList.remove("hidden");
   _setPlayerArt(artUrl);
+  syncScrubber();
   audio.play().catch(() => {});
   updatePlayBtns();
   _updateSkipBtns();
@@ -99,6 +99,51 @@ function _startPlayback(key, src, title, artUrl) {
 window.playTrack = function(internalId, title) {
   _startPlayback(internalId, "/api/stream/" + internalId, title,
     "/library/tracks/" + internalId + "/cover-art?size=144");
+};
+
+/* ── A track's own player ─────────────────────────────────────────────────────
+ * A [data-scrubber="<id>"] on the page (the review has one) controls the same audio
+ * for that id: while it is there the player bar would only say it twice. */
+const _clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+
+function _scrubber() {
+  return currentId === null ? null
+    : Array.from(document.querySelectorAll("[data-scrubber]")).find((el) => el.dataset.scrubber === currentId) || null;
+}
+
+function syncScrubber() {
+  const el = _scrubber();
+  playerBar.classList.toggle("hidden", currentId === null || Boolean(el));
+  if (!el) return;
+  const range = el.querySelector("input");
+  const known = Number.isFinite(audio.duration) && audio.duration > 0;
+  const now = _clock(audio.currentTime || 0);
+  if (!range.matches(":active")) range.value = known ? (audio.currentTime / audio.duration) * range.max : 0;
+  range.setAttribute("aria-valuetext", now);
+  el.querySelector("[data-scrubber-now]").textContent = now;
+}
+
+/* Moving the handle of a track that isn't playing starts it there. */
+document.addEventListener("change", (event) => {
+  const el = event.target.closest("[data-scrubber]");
+  if (!el) return;
+  const share = event.target.value / event.target.max;
+  const seek = () => { if (Number.isFinite(audio.duration)) audio.currentTime = share * audio.duration; };
+  if (el.dataset.scrubber !== currentId) {
+    el.querySelector(".play-btn").click();
+    audio.addEventListener("loadedmetadata", seek, { once: true });
+  } else {
+    seek();
+  }
+});
+
+/* The preview of a track that has been left, or saved, is over. */
+window.audioreapStopPreview = function(id) {
+  if (currentId !== id) return;
+  audio.pause();
+  currentId = null;
+  updatePlayBtns();
+  syncScrubber();
 };
 
 function togglePlay() {
@@ -127,8 +172,11 @@ if (audio) {
     if (audio.duration && playerProgress) {
       playerProgress.value = (audio.currentTime / audio.duration) * 100;
     }
+    syncScrubber();
   });
   audio.addEventListener("ended", () => {
+    // Under review it is this one track that is listened to, not the list.
+    if (_scrubber()) { audio.currentTime = 0; syncScrubber(); return; }
     if (playerSkip(1)) return;   // advance within the current context
     currentId = null;
     updatePlayBtns();
@@ -156,6 +204,7 @@ function updatePlayBtns() {
 document.body.addEventListener("htmx:afterSwap", () => {
   updatePlayBtns();
   _updateSkipBtns();
+  if (currentId !== null) syncScrubber();
 });
 
 window.playPreview = function(ref, title) {
@@ -290,65 +339,39 @@ window.togglePanel = function(showId, ...hideIds) {
   });
 })();
 
-/* ── Acquisition receipt return state ─────────────────────────────────────
- * A receipt links away to a stable Jobs anchor. Save the focused Acquire view
- * just before that navigation so Back (or the explicit Jobs return button)
- * restores the user's query, client-side release filter, and scroll position.
+/* ── The way back from Jobs ───────────────────────────────────────────────
+ * A receipt links away to Jobs. What was on the page is saved just before, so Back (or
+ * the button on Jobs) finds the same search, tab, open album and scroll position.
+ * An artist's page keeps its own type, sorting and layout: static/discography.js.
  */
 (function () {
   const KEY = 'ar-acquire-return-state';
+  const FIELDS = ['#q', '#disco-genre-q', '#playlist-url', '[data-disco-filter]'];
 
-  function value(selector) {
-    const el = document.querySelector(selector);
-    return el ? el.value : '';
-  }
-
-  function acquireSnapshot(link) {
-    const active = document.querySelector('#acq-tabs .acq-tab.active');
-    const tab = active ? active.dataset.tab : 'search';
-    const activeMode = document.querySelector('#disco-modes .disco-mode.active');
-    const discoMode = activeMode?.dataset.mode || 'artist';
-    const release = link.closest('[data-discover-release]');
-    const values = {
-      q: value('#q'),
-      discoQ: value('#disco-q'),
-      genreQ: value('#disco-genre-q'),
-      discoRelease: release?.dataset.discoverRelease || '',
-      discoFilter: value('#search-disco-filter') || value('#disco-search'),
-      searchArtist: (document.getElementById('search-discography') || {}).dataset?.artistMbid || '',
-      playlistUrl: value('#playlist-form input[name="url"]')
-    };
-    const innerScrolls = {};
-    document.querySelectorAll('[data-acquire-scroll][id]').forEach(function (el) {
-      innerScrolls[el.id] = el.scrollTop;
+  function snapshot(link) {
+    const tab = document.querySelector('#acq-tabs .acq-tab.active');
+    const sheet = link.closest('#album-sheet');
+    const values = {};
+    FIELDS.forEach(function (selector) {
+      const el = document.querySelector(selector);
+      if (el) values[selector] = el.value;
     });
-
     let path = location.pathname + location.search;
-    if (tab === 'search') {
-      path = '/acquire' + (values.q ? '?q=' + encodeURIComponent(values.q) : '');
-      if (values.searchArtist) path += (values.q ? '&' : '?') + 'artist=' + encodeURIComponent(values.searchArtist);
-    } else if (tab === 'playlists') {
-      path = '/playlists' + (values.playlistUrl ? '?url=' + encodeURIComponent(values.playlistUrl) : '');
-    } else if (discoMode !== 'album' && !/^\/discography\/[^/]+/.test(location.pathname)) {
-      const discoverQ = discoMode === 'genre' ? values.genreQ : values.discoQ;
-      path = '/discography' + (discoverQ ? '?q=' + encodeURIComponent(discoverQ) : '');
+    if (tab && tab.dataset.tab === 'search') {
+      path = '/acquire' + (values['#q'] ? '?q=' + encodeURIComponent(values['#q']) : '');
+    } else if (tab && tab.dataset.tab === 'playlists') {
+      path = '/playlists' + (values['#playlist-url'] ? '?url=' + encodeURIComponent(values['#playlist-url']) : '');
     }
     return {
-      version: 1,
-      savedAt: Date.now(),
-      path: path,
-      tab: tab,
-      discoMode: discoMode,
-      values: values,
-      scrollY: window.scrollY,
-      innerScrolls: innerScrolls
+      version: 2, savedAt: Date.now(), path: path, values: values, scrollY: window.scrollY,
+      album: sheet ? sheet.dataset.album || '' : ''
     };
   }
 
   function readSnapshot() {
     try {
       const state = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-      if (!state || state.version !== 1 || Date.now() - state.savedAt > 2 * 60 * 60 * 1000) return null;
+      if (!state || state.version !== 2 || Date.now() - state.savedAt > 2 * 60 * 60 * 1000) return null;
       return state;
     } catch (e) {
       return null;
@@ -357,8 +380,8 @@ window.togglePanel = function(showId, ...hideIds) {
 
   document.body.addEventListener('click', function (e) {
     const link = e.target.closest('[data-acquire-jobs-link]');
-    if (!link || !document.getElementById('acq-tabs')) return;
-    try { sessionStorage.setItem(KEY, JSON.stringify(acquireSnapshot(link))); } catch (err) {}
+    if (!link || !document.querySelector('#acq-tabs, [data-releases]')) return;
+    try { sessionStorage.setItem(KEY, JSON.stringify(snapshot(link))); } catch (err) {}
   });
 
   const state = readSnapshot();
@@ -368,69 +391,61 @@ window.togglePanel = function(showId, ...hideIds) {
     back.classList.remove('hidden');
   }
 
-  const tabs = document.getElementById('acq-tabs');
-  if (!tabs || !state) return;
-  const savedUrl = new URL(state.path || '/acquire', location.origin);
-  if (location.pathname !== savedUrl.pathname ||
-      new URLSearchParams(location.search).toString() !== savedUrl.searchParams.toString()) return;
+  if (!state || !document.querySelector('#acq-tabs, [data-releases]')) return;
+  const saved = new URL(state.path || '/acquire', location.origin);
+  if (location.pathname !== saved.pathname ||
+      new URLSearchParams(location.search).toString() !== saved.searchParams.toString()) return;
+  // Once: the next visit to this address starts at the top, like any other page.
+  if (!back) { try { sessionStorage.removeItem(KEY); } catch (e) {} }
 
-  const setters = {
-    '#q': state.values.q,
-    '#disco-q': state.values.discoQ,
-    '#disco-genre-q': state.values.genreQ,
-    '#playlist-form input[name="url"]': state.values.playlistUrl
-  };
-  Object.keys(setters).forEach(function (selector) {
-    const el = document.querySelector(selector);
-    if (el && setters[selector] != null) el.value = setters[selector];
+  let album = state.album;
+  let touched = false;
+  function restore() {
+    if (touched) return;
+    Object.keys(state.values).forEach(function (selector) {
+      const el = document.querySelector(selector);
+      if (!el || el.value === state.values[selector]) return;
+      el.value = state.values[selector];
+      if (selector === '[data-disco-filter]') el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    if (window.scrollY !== state.scrollY) window.scrollTo(0, state.scrollY || 0);
+    const opener = album && document.querySelector('[data-album="' + CSS.escape(album) + '"]');
+    if (opener) { album = ''; opener.click(); }
+  }
+  // Results arrive one by one; stop following them once the page is being used.
+  ['touchstart', 'wheel', 'keydown', 'pointerdown'].forEach(function (name) {
+    window.addEventListener(name, function () { touched = true; }, { once: true, passive: true });
   });
-
-  const wantedTab = document.querySelector('#acq-tabs [data-tab="' + state.tab + '"]');
-  if (wantedTab && !wantedTab.classList.contains('active')) wantedTab.click();
-  if (state.discoMode === 'genre') {
-    const genre = document.querySelector('#disco-modes [data-mode="genre"]');
-    if (genre && !genre.classList.contains('active')) genre.click();
-  }
-
-  if (state.tab === 'discover' && state.discoMode === 'album' && state.values.discoRelease) {
-    function reopenAlbum(event) {
-      if (event.detail.target?.id !== 'disco-album-results') return;
-      document.body.removeEventListener('htmx:afterSettle', reopenAlbum);
-      const result = document.getElementById('album-tracks-' + state.values.discoRelease);
-      if (result && result.getClientRects().length) {
-        result.parentElement.querySelector('button').click();
-      }
-    }
-    document.body.addEventListener('htmx:afterSettle', reopenAlbum);
-  }
-
-  function restoreDynamicState() {
-    const filter = document.getElementById('search-disco-filter') || document.getElementById('disco-search');
-    if (filter && state.values.discoFilter != null) {
-      filter.value = state.values.discoFilter;
-      if (window.filterDiscoReleases) window.filterDiscoReleases(filter.value);
-    }
-    Object.keys(state.innerScrolls || {}).forEach(function (id) {
-      const el = document.getElementById(id);
-      if (el) el.scrollTop = state.innerScrolls[id];
-    });
-    window.scrollTo(0, state.scrollY || 0);
-  }
-
-  if (state.tab === 'discover' && state.discoMode === 'genre' && state.values.genreQ) {
-    htmx.ajax('GET', '/discography/genre-search?q=' + encodeURIComponent(state.values.genreQ), {
-      target: '#artist-candidates', swap: 'innerHTML'
-    });
-  }
-
-  document.body.addEventListener('htmx:afterSettle', restoreDynamicState);
-  requestAnimationFrame(restoreDynamicState);
-  setTimeout(restoreDynamicState, 300);
-  setTimeout(restoreDynamicState, 1000);
-  setTimeout(function () {
-    document.body.removeEventListener('htmx:afterSettle', restoreDynamicState);
-  }, 2500);
+  document.body.addEventListener('htmx:afterSettle', restore);
+  requestAnimationFrame(restore);
+  setTimeout(function () { document.body.removeEventListener('htmx:afterSettle', restore); }, 5000);
 })();
+
+/* ── Back in the app bar ──────────────────────────────────────────────────────
+ * Goes to where you came from, as Back does everywhere else; the address in the link is
+ * for a page that was opened directly. */
+document.addEventListener('click', function (event) {
+  const back = event.target.closest('[data-back]');
+  if (!back || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  let from = '';
+  try { from = document.referrer && new URL(document.referrer).origin; } catch (e) {}
+  if (from !== location.origin || history.length < 2) return;
+  event.preventDefault();
+  history.back();
+});
+
+/* ── Menus behind three dots ──────────────────────────────────────────────── */
+document.addEventListener('click', function (event) {
+  document.querySelectorAll('details.menu[open]').forEach(function (menu) {
+    // Choosing something closes it too, unless the answer is shown in the menu itself.
+    const chosen = event.target.closest('.menu__items > *');
+    if (!menu.contains(event.target) || (chosen && !chosen.hasAttribute('hx-get'))) menu.open = false;
+  });
+});
+document.addEventListener('keydown', function (event) {
+  const menu = event.key === 'Escape' && document.querySelector('details.menu[open]');
+  if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
+});
 
 /* Keep partial-failure retry scoped to the rows the user leaves selected. */
 document.body.addEventListener('change', function (e) {
@@ -804,46 +819,6 @@ window.closeJumpPalette = function () {
   });
 })();
 
-/* ── Discography type filter (called from inline onclick in swapped content) */
-window.toggleDiscoType = function(artistMbid, type, currentTypes) {
-  var types = currentTypes ? currentTypes.split(',').filter(function(t){ return t; }) : [];
-  var idx = types.indexOf(type);
-  if (idx >= 0) { types.splice(idx, 1); } else { types.push(type); }
-  var params = types.map(function(t){ return 'types=' + encodeURIComponent(t); }).join('&');
-  var url = '/discography/' + artistMbid + (params ? '?' + params : '');
-  var search = document.querySelector('#acq-panel-search:not([hidden]) #search-discography');
-  if (search) {
-    url += (params ? '&' : '?') + 'search_q=' + encodeURIComponent(search.dataset.searchQuery);
-    htmx.ajax('GET', url, {target: '#acquire-results', swap: 'innerHTML'});
-  } else {
-    htmx.ajax('GET', url, {target: '#disco-detail', swap: 'innerHTML'});
-    try { history.replaceState(null, '', url); } catch (e) {}
-  }
-};
-
-/* ── Discography text search (client-side filter within loaded releases) ─── */
-var _discoFilter = '';
-window.filterDiscoReleases = function(q) {
-  _discoFilter = q || '';
-  var lower = _discoFilter.toLowerCase();
-  document.querySelectorAll('.acq-panel:not([hidden]) [data-disco-title]').forEach(function(el) {
-    var title = (el.getAttribute('data-disco-title') || '').toLowerCase();
-    el.style.display = (!lower || title.indexOf(lower) !== -1) ? '' : 'none';
-  });
-};
-
-/* Toggling a release-type chip reloads #disco-detail, which re-renders the
- * "Filter releases…" box empty. Restore the in-flight text filter and re-apply
- * it once the new content settles so the user's filter survives the chip click. */
-document.body.addEventListener('htmx:afterSettle', function(e) {
-  if (e.target && e.target.id === 'acquire-results' && !e.target.querySelector('#search-discography')) _discoFilter = '';
-  if (!_discoFilter) return;
-  if (!e.target || (e.target.id !== 'disco-detail' && !e.target.querySelector('[data-disco-filter]'))) return;
-  var box = document.querySelector('.acq-panel:not([hidden]) [data-disco-filter]');
-  if (box) box.value = _discoFilter;
-  window.filterDiscoReleases(_discoFilter);
-});
-
 /* ── Persisted <details> (open state survives HTMX poll swaps) ───────────────
  * Any <details data-persist-key="..."> remembers its open/closed state in
  * localStorage and re-applies it after the element is re-rendered (e.g. the
@@ -898,7 +873,8 @@ if ("serviceWorker" in navigator) {
 /* ── Pull-to-refresh (opt-in per page) ───────────────────────────────────────
  * Pages opt in with either:
  *   data-ptr-url + data-ptr-target  — htmx GET into a target (Jobs list)
- *   data-ptr-reload                 — full page reload (Library overview)
+ *   data-ptr-reload                 — full page reload (Library overview), unless
+ *                                     window.audioreapRefresh() says it did it itself
  * Touch-only; activates when the page is scrolled to the top and the user
  * drags down past a threshold. Native browser pull-to-refresh is suppressed
  * (overscroll-behavior) only on opted-in pages so the two never fight.
@@ -947,6 +923,8 @@ if ("serviceWorker" in navigator) {
       });
       if (p && typeof p.then === 'function') p.then(done, done);
       else setTimeout(done, 1500);
+    } else if (window.audioreapRefresh && window.audioreapRefresh()) {
+      setTimeout(done, 1500);
     } else {
       location.reload();
     }

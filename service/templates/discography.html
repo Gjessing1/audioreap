@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ artist_name or 'Artist' }} — audioreap{% endblock %}
+{% block heading %}{{ artist_name or 'Artist' }}{% endblock %}
+{% block content %}
+<div id="releases" data-releases data-ptr-reload hx-get="{{ releases_url }}" hx-trigger="load">
+  <p class="search-note" role="status"><span class="spinner"></span> Loading releases…</p>
+</div>
+{% include "partials/album_sheet.html" %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/discography.js?v=20261225-music"></script>
+{% endblock %}

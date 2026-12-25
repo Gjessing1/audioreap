@@ -1,3 +1,4 @@
+{% from "partials/media.html" import tone_icon %}
 {# Status is what the tabs choose; who asked for it is a filter on any of them. #}
 <div class="jobs-queue" data-jobs-view="{{ jobs_view }}" data-jobs-origin="{{ jobs_origin }}" data-list-qs="{{ list_qs }}">
   {% set origin_qs = '' if jobs_origin == 'all' else '&origin=' ~ jobs_origin %}
@@ -29,7 +30,7 @@
 
 {% include "partials/jobs_batch_result.html" %}
 
-{% if queue_counts[jobs_view] == 0 and not album_placeholders and not album_batches %}
+{% if queue_counts[jobs_view] == 0 %}
   <div class="empty-state jobs-empty-state">
     {% if jobs_origin == 'jellysonic' and jobs_view == 'review' %}
     <p>Nothing from Jellysonic. Mark a song there with “Replace source…”, or ask for an album, and it shows up here.</p>
@@ -38,7 +39,7 @@
     {% if queue_counts.active %}<a class="btn" href="/jobs?view=active">See what is downloading</a>{% else %}<a class="btn" href="/acquire">Find music</a>{% endif %}
     {% elif jobs_view == 'active' %}
     <p>Nothing is downloading.</p>
-    <a class="btn" href="/acquire">Find music</a>
+    {% if queue_counts.review %}<a class="btn" href="/jobs?view=review{{ origin_qs }}">Review {{ queue_counts.review }} track{{ 's' if queue_counts.review != 1 }}</a>{% else %}<a class="btn" href="/acquire">Find music</a>{% endif %}
     {% elif jobs_view == 'failed' %}
     <p>No failed jobs.</p>
     {% else %}
@@ -112,9 +113,25 @@
       <p class="job-group__sub">
         {%- if section.type == 'album' %}{{ section.artist }} · {% endif -%}
         {{ section.total_count }} track{{ 's' if section.total_count != 1 }}
-        {%- if section.flagged_count %} · <span class="text-warn">{{ section.flagged_count }} to check</span>{% endif -%}
+        {%- if section.flagged_count %} · <span class="text-warn">{{ tone_icon('flagged') }}{{ section.flagged_count }} to check</span>{% endif -%}
         {%- if section.from_player|default(false) and jobs_origin == 'all' %} · Jellysonic{% endif -%}
       </p>
+      {# One decision for the whole album; a review of one of its tracks only says so. #}
+      {% set placement = section.placement|default(none) %}
+      {% if placement and placement.visibility_on %}
+      {% if placement.visibility_locked %}
+      <p class="job-group__sub">Visible to {{ 'only you' if placement.is_private else 'everyone' }}</p>
+      {% else %}
+      <label class="job-group__visibility">Visible to
+        <select name="visibility"
+                hx-post="/jobs/albums/{{ section.album_job_id }}/visibility?{{ list_qs }}"
+                hx-trigger="change" hx-target="#job-list" hx-swap="innerHTML">
+          <option value="shared"{% if not placement.is_private %} selected{% endif %}>Everyone</option>
+          <option value="private"{% if placement.is_private %} selected{% endif %}>Only me</option>
+        </select>
+      </label>
+      {% endif %}
+      {% endif %}
     </div>
     {% if section.type == 'album' and section.clean_count %}
     <form hx-post="/jobs/batch-approve?{{ list_qs }}"
@@ -153,7 +170,7 @@
 </section>
 {% endfor %}
 
-{% if jobs_view == 'active' and status_counts %}
+{% if jobs_view == 'active' and status_counts.values()|sum %}
 <p class="job-summary">
   {%- set parts = [] -%}
   {%- for key, label in [('downloading', 'downloading'), ('working', 'processing'), ('waiting', 'waiting'), ('queued', 'queued')] if status_counts[key] -%}
@@ -163,43 +180,57 @@
 </p>
 {% endif %}
 
-{% macro batch_group(batch, anchor, title) %}
-<section class="job-group" id="{{ anchor }}" aria-label="{{ title }}">
+{% macro batch_group(batch, anchor) %}
+{% set percent = (100 * batch.settled / batch.total)|round|int %}
+<section class="job-group" id="{{ anchor }}" aria-label="{{ batch.title }}">
   <header class="job-group__head">
+    <span class="cover cover--md" aria-hidden="true">{% if batch.art %}<img src="{{ batch.art }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}</span>
     <div class="job-group__text">
-      <h2 class="job-group__title">{{ title }}</h2>
+      <h2 class="job-group__title">{{ batch.title }}</h2>
       <p class="job-group__sub">
-        {% if batch.fetching|default(false) %}<span class="spinner"></span> Fetching the track list…
-        {% else %}{{ batch.active }} active · {{ batch.review }} to review · {{ batch.done }} done
-        {%- if batch.owned|default(0) %} · {{ batch.owned }} already owned{% endif %}
-        {%- if batch.failed or batch.state|default('') == 'failed' %} · <span class="text-danger">{{ batch.failed or 1 }} failed</span>{% endif %}
-        {% endif %}
+        {{- batch.artist }}{% if batch.artist %} · {% endif %}{{ batch.settled }} of {{ batch.total }} downloaded
+        {%- if batch.review %} · {{ batch.review }} to review{% endif %}
+        {%- if batch.failed %} · <span class="text-danger">{{ batch.failed }} failed</span>{% endif -%}
       </p>
+      <div class="progress" role="progressbar" aria-label="{{ batch.title }}" aria-valuemin="0" aria-valuemax="{{ batch.total }}" aria-valuenow="{{ batch.settled }}"><span style="width:{{ percent }}%"></span></div>
     </div>
   </header>
   {% if batch_jobs[batch.id] %}
   <div class="job-rows" role="list">
-    {% for job in batch_jobs[batch.id] %}{% include "partials/job_card.html" %}{% endfor %}
+    {% for job in batch_jobs[batch.id] %}{% with in_batch = true %}{% include "partials/job_card.html" %}{% endwith %}{% endfor %}
   </div>
   {% endif %}
 </section>
 {% endmacro %}
 
-{% for batch in playlist_batches %}{{ batch_group(batch, 'playlist-' ~ batch.id, batch.title) }}{% endfor %}
-{% for batch in album_batches %}{{ batch_group(batch, 'album-' ~ batch.id, batch.label) }}{% endfor %}
+{% for batch in playlist_batches %}{{ batch_group(batch, 'playlist-' ~ batch.id) }}{% endfor %}
+{% for batch in album_batches %}{{ batch_group(batch, 'album-' ~ batch.id) }}{% endfor %}
 
+{# Albums whose track list isn't here yet, and those that never got one. #}
 {% for ph in album_placeholders %}
-<section class="job-group" id="album-{{ ph.album_job_id }}">
+<section class="job-group" id="album-{{ ph.album_job_id }}" aria-label="{{ ph.title }}">
   <header class="job-group__head">
+    <span class="cover cover--md" aria-hidden="true">{% if ph.art %}<img src="{{ ph.art }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}</span>
     <div class="job-group__text">
-      <h2 class="job-group__title">{{ ph.label }}</h2>
-      <p class="job-group__sub"><span class="spinner"></span> Fetching the track list…</p>
+      <h2 class="job-group__title">{{ ph.title }}</h2>
+      {% if ph.failed %}
+      <p class="job-group__sub">{% if ph.artist %}{{ ph.artist }} · {% endif %}<span class="text-danger">Could not get the track list</span></p>
+      {% else %}
+      <p class="job-group__sub">{% if ph.artist %}{{ ph.artist }} · {% endif %}<span class="spinner"></span> Getting the track list…</p>
+      {% endif %}
     </div>
+    {% if ph.failed %}
+    <button type="button" class="btn btn-sm btn-tonal" hx-post="/jobs/albums/{{ ph.album_job_id }}/retry?{{ list_qs }}"
+            hx-target="#job-list" hx-swap="innerHTML">Retry</button>
+    <button type="button" class="icon-btn" hx-delete="/jobs/albums/{{ ph.album_job_id }}?{{ list_qs }}"
+            hx-target="#job-list" hx-swap="innerHTML" aria-label="Remove {{ ph.title }} from the list">✕</button>
+    {% endif %}
   </header>
 </section>
 {% endfor %}
 
 {% if active_jobs and loose_jobs %}
+{% if album_batches or playlist_batches or album_placeholders %}<h2 class="job-group__title job-rows-title">Single tracks</h2>{% endif %}
 <div class="job-rows" role="list">
   {% for job in loose_jobs %}{% include "partials/job_card.html" %}{% endfor %}
 </div>
@@ -210,6 +241,8 @@
   {% for job in failed_jobs %}{% include "partials/job_card.html" %}{% endfor %}
   {% if completed_has_more %}{% include "partials/jobs_more_button.html" %}{% endif %}
 </div>
+{% endif %}
+{% if jobs_view == 'failed' %}
 <div class="jobs-view-actions">
   <button type="button" class="btn btn-ghost"
           hx-post="/jobs/retry-all-failed?{{ list_qs }}"

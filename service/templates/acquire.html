@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% from "partials/search_field.html" import search_field %}
+{% set has_search_bar = true %}
 {% block title %}Find — audioreap{% endblock %}
 
 {% block heading %}Find{% endblock %}
 {% block content %}
-<div class="acq-tabs" id="acq-tabs" role="tablist">
+<div class="acq-tabs" id="acq-tabs" role="tablist" data-ptr-reload>
   <a href="/acquire"      role="tab" data-tab="search"    class="acq-tab">Search</a>
   <a href="/discography"  role="tab" data-tab="discover"  class="acq-tab">Discover</a>
   <a href="/playlists"    role="tab" data-tab="playlists" class="acq-tab">Playlists</a>
@@ -24,15 +25,11 @@
                     'Artist, album, track or link', q|default(''), spinner='search-spin') }}
   </form>
 
-  <div id="acquire-results"{% if search_artist|default('') %}
-       hx-get="/discography/{{ search_artist|urlencode }}?search_q={{ q|urlencode }}"
-       hx-trigger="load" hx-swap="innerHTML"{% elif q %}
+  <div id="acquire-results"{% if q %}
        hx-get="/search/unified?q={{ q|urlencode }}"
        hx-trigger="load" hx-swap="innerHTML"{% endif %}>
-    {% if search_artist|default('') %}
-      <p class="search-loading" role="status"><span class="spinner"></span> Loading artist discography…</p>
-    {% elif q %}
-      <p class="search-loading" role="status"><span class="spinner"></span> Searching…</p>
+    {% if q %}
+      <p class="search-note" role="status"><span class="spinner"></span> Searching…</p>
     {% endif %}
   </div>
 
@@ -60,70 +57,24 @@
 
 {# ── Discover ─────────────────────────────────────────────────────────────── #}
 <section class="acq-panel" id="acq-panel-discover" hidden>
-  <div id="disco-modes" aria-label="Discover by" role="group">
-    <button type="button" class="btn btn-sm disco-mode" data-mode="artist">Artist</button>
-    <button type="button" class="btn btn-sm disco-mode" data-mode="album">Album</button>
-    <button type="button" class="btn btn-sm disco-mode" data-mode="genre">Genre / tag</button>
-  </div>
-  <div id="disco-artist-browser">
-    <input id="disco-q" name="q" type="search"
-           placeholder="Search artist (e.g. Radiohead, Daft Punk)…"
-           aria-label="Search artists"
-           inputmode="search" enterkeyhint="search" autocomplete="off"
-           value="{{ disco_q|default('') }}"
-           style="width:100%;margin-bottom:10px"
-           hx-get="/discography/search"
-           hx-trigger="input changed delay:400ms, keyup[key=='Enter']{% if disco_q %}, load{% endif %}"
-           hx-target="#artist-candidates">
-    <input id="disco-genre-q" name="q" type="search" hidden
-           placeholder="Browse by genre or tag (e.g. shoegaze, jazz, synthwave)…"
-           aria-label="Browse by genre or tag"
-           inputmode="search" enterkeyhint="search" autocomplete="off"
-           style="width:100%;margin-bottom:10px"
-           hx-get="/discography/genre-search"
-           hx-trigger="input changed delay:500ms, keyup[key=='Enter']"
-           hx-target="#artist-candidates">
-    <div id="artist-candidates"></div>
-    {% if disco_preload_url %}
-    {# Deep link to one artist's discography (bookmark / refresh / artist page) #}
-    <div id="disco-detail" style="margin-top:8px"
-         hx-get="{{ disco_preload_url }}" hx-trigger="load" hx-swap="innerHTML">
-      <span class="muted" style="font-size:12px"><span class="spinner" style="width:10px;height:10px"></span> Loading…</span>
+  <section aria-labelledby="genres-title">
+    <h2 class="section-title" id="genres-title">Genres</h2>
+    <div class="genre-tiles">
+      {% for genre in genres|default([]) %}
+      <button type="button" class="genre-tile" style="--n:{{ loop.index0 }}" data-genre="{{ genre }}"
+              hx-get="/discography/genre-search?q={{ genre|urlencode }}" hx-target="#genre-artists">{{ genre }}</button>
+      {% endfor %}
     </div>
-    {% else %}
-    <div id="disco-detail" style="margin-top:8px"></div>
-    {% endif %}
-  </div>
-  <div id="disco-album-browser" hidden>
-    <form id="disco-album-form" class="search-bar disco-album-search"
-          action="/discography" method="get"
-          hx-get="/discography/album-search"
-          hx-trigger="submit{% if disco_album_q %}, load{% endif %}"
-          hx-sync="this:replace" hx-target="#disco-album-results"
-          hx-indicator="#disco-album-spin">
-      <input id="disco-album-q" name="album" type="search"
-             aria-label="Album title" placeholder="Album title…"
-             value="{{ disco_album_q|default('') }}"
-             enterkeyhint="search" autocomplete="off" required>
-      <input id="disco-album-artist" name="artist" type="search"
-             aria-label="Artist (optional)" placeholder="Artist (optional)"
-             value="{{ disco_album_artist|default('') }}"
-             enterkeyhint="search" autocomplete="off">
-      <button type="submit" class="btn">
-        Search
-        <span id="disco-album-spin" class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
+    <form class="genre-form" hx-get="/discography/genre-search" hx-target="#genre-artists" hx-trigger="submit">
+      <input id="disco-genre-q" name="q" type="search" placeholder="Another genre, such as shoegaze"
+             aria-label="Another genre" enterkeyhint="search" autocomplete="off" required>
+      <button type="submit" class="btn btn-tonal">Show</button>
     </form>
-    <div id="disco-album-results" aria-live="polite"></div>
-  </div>
-  {# "For you" suggestions: built from MB caches + library DB, so it loads
-     lazily the first time the Discover tab is actually shown (custom event
-     fired by the tab JS below) — never on plain page loads of other tabs. #}
-  <div id="for-you-rail" style="margin-top:16px"
-       hx-get="/discography/for-you"
-       hx-trigger="reveal-discover once"
-       hx-swap="innerHTML">
-    <span class="muted" style="font-size:12px"><span class="spinner" style="width:10px;height:10px"></span> Finding artists for you…</span>
+    <div id="genre-artists" aria-live="polite"></div>
+  </section>
+  {# Fetched the first time this tab is shown, not with the page: see show() below. #}
+  <div id="for-you-rail" hx-get="/discography/for-you" hx-trigger="reveal-discover once" hx-swap="innerHTML">
+    <p class="search-note" role="status"><span class="spinner"></span> Finding music for you…</p>
   </div>
 </section>
 
@@ -174,30 +125,6 @@
   var tabs = document.querySelectorAll('#acq-tabs .acq-tab');
   var serverHint = {{ active_section|default('')|tojson }};
   var railFired = false;
-  var modeBtns = document.querySelectorAll('#disco-modes .disco-mode');
-  var albumForm = document.getElementById('disco-album-form');
-  var discoInputs = {
-    artist: document.getElementById('disco-q'),
-    album: document.getElementById('disco-album-q'),
-    genre: document.getElementById('disco-genre-q')
-  };
-  var discoMode = {{ ('album' if disco_album_q else 'artist')|tojson }};
-  var albumPath = discoMode === 'album' ? location.pathname + location.search : '/discography';
-
-  function setDiscoMode(mode) {
-    discoMode = mode;
-    modeBtns.forEach(function (button) {
-      var on = button.dataset.mode === mode;
-      button.classList.toggle('active', on);
-      button.classList.toggle('btn-ghost', !on);
-      button.setAttribute('aria-pressed', String(on));
-    });
-    document.getElementById('disco-artist-browser').hidden = mode === 'album';
-    document.getElementById('disco-album-browser').hidden = mode !== 'album';
-    discoInputs.artist.hidden = mode === 'genre';
-    discoInputs.genre.hidden = mode !== 'genre';
-  }
-
   function replaceUrl(path) {
     try { history.replaceState(null, '', path); } catch (err) {}
   }
@@ -211,13 +138,7 @@
       if (panel) panel.hidden = !on;
     });
     try { localStorage.setItem(KEY, name); } catch (e) {}
-    // Search and Discover share release/track controls. Keep one expanded
-    // discography in the DOM so their targets always address the visible view.
-    var detail = document.getElementById('search-discography');
-    if (name === 'discover' && detail) detail.remove();
     if (name === 'search') {
-      var browseDetail = document.getElementById('disco-detail');
-      if (browseDetail) browseDetail.replaceChildren();
       var results = document.getElementById('acquire-results');
       if (results && !results.children.length && window.htmx && document.getElementById('q').value.trim()) {
         htmx.trigger(document.getElementById('search-form'), 'submit');
@@ -238,8 +159,7 @@
     }
     // Focus the tab's main input on desktop (skip on touch to avoid keyboard pop)
     if (!('ontouchstart' in window)) {
-      var input = name === 'discover' ? discoInputs[discoMode] :
-        document.querySelector('#acq-panel-' + name + ' input[type=search], #acq-panel-' + name + ' input[type=url]');
+      var input = name !== 'discover' && document.querySelector('#acq-panel-' + name + ' input[type=search], #acq-panel-' + name + ' input[type=url]');
       if (input) input.focus();
     }
   }
@@ -248,30 +168,11 @@
     t.addEventListener('click', function (e) {
       e.preventDefault();  // client-side switch; the href stays a real deep link
       show(t.dataset.tab);
-      replaceUrl(t.dataset.tab === 'discover' && discoMode === 'album' ? albumPath : t.getAttribute('href'));
+      var q = t.dataset.tab === 'search' && document.getElementById('q').value.trim();
+      replaceUrl(t.getAttribute('href') + (q ? '?q=' + encodeURIComponent(q) : ''));
     });
   });
 
-  modeBtns.forEach(function (b) {
-    b.addEventListener('click', function () {
-      var wasAlbum = discoMode === 'album';
-      setDiscoMode(b.dataset.mode);
-      if (discoMode === 'album') replaceUrl(albumPath);
-      else if (wasAlbum) replaceUrl('/discography');
-      if (!('ontouchstart' in window)) discoInputs[discoMode].focus();
-    });
-  });
-  albumForm.addEventListener('submit', function (e) {
-    var album = discoInputs.album.value.trim();
-    if (!album) { e.preventDefault(); return; }
-    var params = new URLSearchParams({ album: album });
-    var artist = document.getElementById('disco-album-artist').value.trim();
-    if (artist) params.set('artist', artist);
-    albumPath = '/discography?' + params;
-    replaceUrl(albumPath);
-  });
-
-  setDiscoMode(discoMode);
   var initial = 'search';
   if (serverHint) initial = serverHint;
   else { try { initial = localStorage.getItem(KEY) || 'search'; } catch (e) {} }
@@ -280,8 +181,10 @@
   show(initial);
 })();
 </script>
+{% include "partials/album_sheet.html" %}
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/search.js?v=20261224-find"></script>
+<script src="/static/search.js?v=20261225-music"></script>
+<script src="/static/discography.js?v=20261225-music"></script>
 {% endblock %}

@@ -1,126 +1,83 @@
-<div class="disco-header">
-  <div class="disco-heading">
-    <div style="font-weight:600;font-size:16px">{{ artist_name }}</div>
-    <div class="card-sub">{{ owned_count }} / {{ total_count }} releases owned</div>
-  </div>
-  {% if search_q is defined and search_q is not none %}
-  <a class="btn btn-ghost btn-sm" href="/acquire?q={{ search_q|urlencode }}"
-     hx-get="/search/unified?q={{ search_q|urlencode }}" hx-target="#acquire-results"
-     hx-push-url="/acquire?q={{ search_q|urlencode }}">← Search results</a>
-  {% else %}
-  <button class="btn btn-ghost btn-sm"
-          onclick="document.getElementById('disco-detail').innerHTML='';document.getElementById('artist-candidates').innerHTML='';try{history.replaceState(null,'','/discography')}catch(e){}">
-    ← Back
-  </button>
-  {% endif %}
-</div>
-
-{% set unowned_count = total_count - owned_count %}
-{% if unowned_count > 0 %}
-{# One-action full-discography grab — works before anything by this artist is
-   owned. Queues one album job per un-owned release group; the type-filter
-   chips scope what gets queued (empty selection = everything). #}
-<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-  <form hx-post="/discography/{{ artist_mbid }}/acquire-missing"
-        hx-target="#disco-acquire-missing-result"
-        hx-swap="innerHTML"
-        hx-disabled-elt="find button"
-        hx-indicator="#disco-acquire-missing-spinner"
-        hx-confirm="Queue all {{ unowned_count }} missing release group(s){% if selected_types %} of the selected type(s){% endif %} for download? Each becomes a full album job."
-        style="display:contents">
-    {% for t in selected_types %}
-    <input type="hidden" name="types" value="{{ t|e }}">
-    {% endfor %}
-    <button type="submit" class="btn btn-sm">
-      Acquire all missing ({{ unowned_count }})
-      <span id="disco-acquire-missing-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
-  </form>
-  <span id="disco-acquire-missing-result"></span>
-</div>
-{% endif %}
-
-<input id="{% if search_q is defined and search_q is not none %}search-disco-filter{% else %}disco-search{% endif %}" data-disco-filter type="search" placeholder="Filter releases…" aria-label="Filter releases"
-       oninput="filterDiscoReleases(this.value)"
-       autocomplete="off"
-       style="width:100%;margin-bottom:10px;box-sizing:border-box">
-
-{% if all_types %}
-<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
-  {% for t in all_types %}
-  {% set is_active = t in selected_types %}
-  <button onclick="toggleDiscoType('{{ artist_mbid }}', '{{ t }}', '{{ selected_types|join(',') }}')"
-          style="border:1px solid {% if is_active %}var(--primary){% else %}var(--b2){% endif %};
-                 background:{% if is_active %}var(--primary){% else %}transparent{% endif %};
-                 color:var(--text);
-                 border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer">
-    {{ t }}
-  </button>
-  {% endfor %}
-</div>
-{% endif %}
-
-{% if releases %}
-{% for r in releases %}
-<div class="card disco-release-card" style="margin-bottom:6px" data-disco-title="{{ r.title|e }}">
-  {# Cover thumb: local art for owned releases, else Cover Art Archive
-     release-group front (hotlinked like art_search_results.html); the
-     onerror chain falls from local → CAA → placeholder. #}
-  <div style="width:44px;height:44px;flex-shrink:0;border-radius:6px;overflow:hidden;background:var(--s3);display:flex;align-items:center;justify-content:center">
-    {% if r.cover_track_id %}
-    <img src="/library/tracks/{{ r.cover_track_id }}/cover-art?size=96"
-         loading="lazy" alt="" style="width:100%;height:100%;object-fit:cover"
-         onerror="this.onerror=function(){this.style.display='none';this.nextElementSibling.style.display='block'};this.src='https://coverartarchive.org/release-group/{{ r.release_group_id }}/front-250'">
-    {% else %}
-    <img src="https://coverartarchive.org/release-group/{{ r.release_group_id }}/front-250"
-         loading="lazy" alt="" style="width:100%;height:100%;object-fit:cover"
-         onerror="this.style.display='none';this.nextElementSibling.style.display='block'">
-    {% endif %}
-    <span style="display:none;color:var(--t4);font-size:16px">♪</span>
-  </div>
-  <div class="card-info">
-    <div class="card-title">{{ r.title }}</div>
-    <div class="card-sub">
-      {{ r.release_type }}{% if r.year %} · {{ r.year }}{% endif %}
-    </div>
-  </div>
-  <div class="card-actions">
-    {% if r.owned %}
-    <span class="badge badge-done" style="white-space:nowrap">
-      ✓ {{ r.owned_track_count }} track{% if r.owned_track_count != 1 %}s{% endif %}
+{# Everything an artist has released. Choosing a type, sorting, the layout and selecting
+   happen in the browser (static/discography.js), so nothing is asked for twice. #}
+{% from "partials/media.html" import artist_picture, album_cover, in_library with context %}
+{% macro release(r, edition_of='') %}
+<li class="release" data-kind="{{ r.kind }}" data-title="{{ r.title }}" data-year="{{ r.year or '' }}" data-state="{{ r.state }}"{% if edition_of %} data-edition-of="{{ edition_of }}" hidden{% endif %}>
+  <button type="button" class="release__open" data-album="{{ r.release_group_id }}" data-sheet-open="album-sheet"
+          hx-get="/discography/{{ artist_mbid }}/{{ r.release_group_id }}/tracks?artist={{ artist_name|urlencode }}" hx-target="#album-sheet-body">
+    {{ album_cover(r.release_group_id, r.cover_track_id, 'release__cover') }}
+    <span class="release__text">
+      <span class="release__title">{{ r.title }}</span>
+      <span class="release__sub">{{ r.year or 'Year unknown' }}{% if r.kind in ('other', 'unofficial') %} · {{ r.release_type }}{% endif %}</span>
+      {% if r.state == 'in_library' %}<span class="release__sub">{{ in_library('%d track%s'|format(r.owned_track_count, '' if r.owned_track_count == 1 else 's')) }}</span>
+      {% elif r.state in ('queued', 'downloading') %}<span class="release__sub release__sub--busy">Downloading</span>
+      {% elif r.state == 'needs_review' %}<span class="release__sub release__sub--busy">Ready to review</span>
+      {% elif r.state == 'failed' %}<span class="release__sub text-warn">Download failed</span>{% endif %}
     </span>
-    <button class="btn btn-sm btn-ghost"
-            onclick="var el=document.getElementById('rg-tracks-{{ r.release_group_id }}');el.classList.toggle('hidden')"
-            style="font-size:12px">tracks ▾</button>
-    {% else %}
-    <button class="btn btn-sm btn-ghost"
-            hx-get="/discography/{{ artist_mbid }}/{{ r.release_group_id }}/tracks?artist={{ artist_name|urlencode }}"
-            hx-target="#rg-tracks-{{ r.release_group_id }}"
-            hx-swap="innerHTML"
-            hx-indicator="#rg-spinner-{{ r.release_group_id }}">
-      Show tracks
-      <span id="rg-spinner-{{ r.release_group_id }}" class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
-    {% endif %}
+  </button>
+  {% if not r.owned_track_count %}<input type="checkbox" class="release__check" name="release_group_ids" value="{{ r.release_group_id }}" aria-label="Select {{ r.title }}">{% endif %}
+  {% if r.editions|default([]) %}<button type="button" class="release__editions" data-editions="{{ r.release_group_id }}" aria-expanded="false">{{ r.editions|length }} more edition{{ '' if r.editions|length == 1 else 's' }}</button>{% endif %}
+</li>
+{% endmacro %}
+{% if not embed %}
+<title>{{ artist_name }} — audioreap</title>
+<h1 class="app-bar__title" id="app-title" hx-swap-oob="true">{{ artist_name }}</h1>
+<header class="artist-head">
+  {{ artist_picture(artist_name, 'avatar--lg') }}
+  <div class="artist-head__text">
+    <p class="artist-head__name">{{ artist_name }}</p>
+    <p class="muted">{% if owned_count %}{{ owned_count }} release{{ '' if owned_count == 1 else 's' }} in your library{% else %}Not in your library yet{% endif %}</p>
+    {% if library_url %}<a class="btn btn-sm btn-tonal" href="{{ library_url }}">Open in library</a>{% endif %}
   </div>
-</div>
-{% if r.owned %}
-<div id="rg-tracks-{{ r.release_group_id }}" style="padding:0 8px 8px" data-disco-title="{{ r.title|e }}"
-     hx-get="/discography/{{ artist_mbid }}/{{ r.release_group_id }}/tracks?artist={{ artist_name|urlencode }}"
-     hx-trigger="load"
-     hx-swap="innerHTML">
-  <span class="muted" style="font-size:12px"><span class="spinner" style="width:10px;height:10px"></span> Loading…</span>
-</div>
-{% else %}
-<div id="rg-tracks-{{ r.release_group_id }}" style="padding:0 8px 8px" data-disco-title="{{ r.title|e }}"></div>
+</header>
 {% endif %}
-{% endfor %}
+<div class="disco" data-disco="{{ artist_mbid }}">
+{% if releases %}
+  <div class="chip-row" role="group" aria-label="Type of release">
+    {% for kind, label, count in kinds %}
+    <button type="button" class="chip" data-kind-choice="{{ kind }}" aria-pressed="false">{{ label }} <span class="chip__count">{{ count }}</span></button>
+    {% endfor %}
+  </div>
+  <div class="disco-tools">
+    <input class="disco-tools__filter" type="search" data-disco-filter placeholder="Filter by title" aria-label="Filter releases by title" autocomplete="off">
+    <select class="disco-tools__sort" data-disco-sort aria-label="Sort by">
+      <option value="new">Newest first</option>
+      <option value="old">Oldest first</option>
+      <option value="title">Title</option>
+      <option value="have">In library first</option>
+      <option value="missing">Missing first</option>
+    </select>
+    <button type="button" class="icon-btn" data-disco-layout aria-label="Show as a list" aria-pressed="false">
+      <svg class="when-grid" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg>
+      <svg class="when-list" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z"/></svg>
+    </button>
+    <button type="button" class="btn btn-sm btn-text" data-disco-select>Select</button>
+  </div>
+  {% if not complete %}
+  <p class="search-note" role="status" hx-get="{{ url }}" hx-trigger="load delay:3s" hx-target="closest [data-releases]" hx-swap="innerHTML">
+    <span class="spinner"></span> Singles and the rest are still being fetched…
+  </p>
+  {% endif %}
+  <form id="disco-form" hx-post="/discography/{{ artist_mbid }}/acquire-selected" hx-target="#disco-result" hx-swap="innerHTML"
+        hx-disabled-elt="[data-bulk-get]" data-feedback-working="Queueing…">
+    <ul class="releases" data-layout="grid">
+      {% for r in releases %}
+      {{ release(r) }}
+      {% for e in r.editions %}{{ release(e, r.release_group_id) }}{% endfor %}
+      {% endfor %}
+    </ul>
+    <p class="search-note" data-disco-none hidden>Nothing here matches.</p>
+    <div class="bulk-bar" data-disco-bulk hidden>
+      <button type="button" class="icon-btn" data-bulk-cancel aria-label="Stop selecting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      <span data-bulk-count role="status">0 selected</span>
+      <button type="button" class="btn btn-sm btn-text" data-bulk-missing>All missing</button>
+      <button type="submit" class="btn btn-sm" data-bulk-get disabled>Get</button>
+    </div>
+  </form>
+  <div id="disco-result"></div>
 {% else %}
-<p class="empty">No releases found for the selected types.</p>
+  <p class="search-note">MusicBrainz lists no releases by {{ artist_name }}.</p>
 {% endif %}
-
-{# Related-artists rail — lazy so the discography itself never waits on the extra MB call #}
-<div id="disco-related"
-     hx-get="/discography/{{ artist_mbid }}/related{% if search_q is defined and search_q is not none %}?search_q={{ search_q|urlencode }}{% endif %}"
-     hx-trigger="load"
-     hx-swap="innerHTML"></div>
+</div>
+{# After the releases, which never wait for it. #}
+{% if complete %}<div class="disco-related" hx-get="/discography/{{ artist_mbid }}/related?name={{ artist_name|urlencode }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}

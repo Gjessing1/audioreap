@@ -90,12 +90,49 @@ const ok = (name, passed, got) => {
   });
   await step('artist and back', async () => {
     await d.fill('#q', 'Daft Punk'); await d.press('#q', 'Enter');
-    await d.locator('#search-artists .acquire-artist').first().click(); await d.waitForSelector('#search-discography');
+    await d.locator('#search-artists .acquire-artist').first().click(); await d.waitForSelector('.releases');
+    ok('an artist has a page of their own', /\/discography\/artist-0/.test(d.url()) && await d.textContent('#app-title') === 'Daft Punk', d.url());
     await d.goBack(); await d.waitForSelector('#search-artists .acquire-artist');
     ok('Back from an artist keeps the query', await d.inputValue('#q') === 'Daft Punk', await d.inputValue('#q'));
     d.searches.length = 0;
     await d.fill('#q', 'Air'); await d.press('#q', 'Enter'); await d.waitForTimeout(900);
     ok('the bar still searches, once', d.searches.join('|') === 'Air', d.searches);
+  });
+  await step('filters', async () => {
+    await d.goto(U + '/acquire?q=Daft+Punk');
+    for (const id of ['search-artists', 'search-albums', 'local-results', 'cloud-results']) await d.waitForSelector(`#${id} .list-row`);
+    const shown = async () => (await d.locator('#acquire-results .list-row:visible').count());
+    const all = await shown();
+    await d.click('[data-show="albums"]'); const albums = await shown();
+    ok('one kind of result at a time', albums > 0 && albums < all && !(await d.locator('#search-artists').isVisible()), [albums, all]);
+    await d.click('[data-show="tracks"]'); await d.check('[name=track-source][value=library]');
+    ok('tracks from one source', await d.locator('#local-results').isVisible() && !(await d.locator('#cloud-results').isVisible()));
+    await d.check('[name=track-source][value=""]'); await d.click('[data-show=""]');
+    ok('no search button beside a search bar', !(await d.locator('#jump-btn').isVisible()));
+  });
+  await step('releases', async () => {
+    await d.goto(U + '/discography/artist-0'); await d.waitForSelector('.releases');
+    const titles = () => d.locator('.release:visible .release__title').allInnerTexts();
+    ok('studio albums first, newest first', (await titles()).join('|') === 'Random Access Memories|Human After All|Discovery|Homework', await titles());
+    await d.locator('[data-editions]').first().click();
+    ok('other editions on request', (await titles())[1].includes('10th Anniversary'), await titles());
+    await d.selectOption('[data-disco-sort]', 'title'); ok('sorted by title', (await titles())[0] === 'Discovery', await titles());
+    await d.click('[data-disco-layout]'); ok('as a list', await d.getAttribute('.releases', 'data-layout') === 'list');
+    await d.fill('[data-disco-filter]', 'lucky'); ok('the filter looks everywhere', (await titles()).join() === 'Get Lucky', await titles());
+    await d.fill('[data-disco-filter]', '');
+    await d.locator('.release__open:visible').first().click(); await d.waitForSelector('#album-sheet[open] .track-list');
+    ok('an album opens its tracks', await d.locator('#album-sheet .track-row').count() > 0);
+    await d.keyboard.press('Escape'); await d.waitForTimeout(100);
+    ok('nothing to tick until selecting', !(await d.locator('.release__check:visible').count()));
+    await d.click('[data-disco-select]'); await d.locator('.release__open:visible').first().click();
+    ok('a tap selects, and opens nothing', await d.textContent('[data-bulk-get]') === 'Get 1 release' && !(await d.locator('#album-sheet[open]').count()), await d.textContent('[data-bulk-get]'));
+    await d.evaluate(() => htmx.ajax('GET', '/discography/artist-0/releases', { target: '[data-releases]', swap: 'innerHTML' })); await d.waitForTimeout(300);
+    ok('the rest arriving keeps what is ticked', await d.textContent('[data-bulk-get]') === 'Get 1 release', await d.textContent('[data-bulk-get]'));
+    await d.evaluate(() => window.audioreapStopSelecting());
+    ok("Android's Back leaves selecting", !(await d.locator('[data-disco-bulk]').isVisible()));
+    await d.click('[data-disco-layout]');
+    await d.goto(U + '/discography'); await d.waitForSelector('.artist-tile');
+    ok('Discover says why', /Because you have Daft Punk/.test(await d.textContent('#acq-panel-discover')));
   });
   await step('library and back', async () => {
     await d.goto(U + '/library'); await d.locator('[hx-push-url="/library/albums"]').first().click();

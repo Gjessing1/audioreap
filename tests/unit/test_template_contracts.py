@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from service.api.comparison import compare_recordings
 from service.api.routes.jobs import _match_status
 
 TEMPLATES_DIR = Path(__file__).parent.parent.parent / "service" / "templates"
@@ -147,6 +148,8 @@ def _review_ctx(**overrides: Any) -> dict:
         "artist_names": ["Test Artist"],
         "album_names": ["Test Album"],
         "candidate_track_number": None,
+        "comparison": None,
+        "length": "3:00",
         "error": None,
     }
     ctx.update(overrides)
@@ -233,10 +236,11 @@ def test_unified_musicbrainz_results() -> None:
         "score": 0.96,
     })
     html = _render("partials/jump_musicbrainz_results.html", {
-        "artists": [artist], "q": "Test Artist", "error": None,
+        "artists": [artist], "q": "Test Artist", "error": None, "owned_ids": {"mb-artist-id"},
     })
-    assert "/acquire?q=Test%20Artist&amp;artist=mb-artist-id" in html
-    assert "96%" in html
+    assert 'href="/discography/mb-artist-id' in html
+    assert "In library" in html
+    assert "96%" not in html  # which artist it is, the user knows
 
 
 def test_unified_youtube_results_can_acquire() -> None:
@@ -265,7 +269,6 @@ def test_acquire_jobs_round_trip_state_contract() -> None:
     ).read_text()
 
     assert "ar-acquire-return-state" in app_js
-    assert "discoFilter" in app_js
     assert "scrollY" in app_js
     assert "data-acquire-jobs-link" in receipt
     assert 'id="jobs-back-to-acquire"' in jobs
@@ -278,15 +281,19 @@ def test_review_card_minimal() -> None:
 
 
 def test_review_shows_original_title_and_direct_source_link() -> None:
-    src = {"title": "Artist — Original Upload (Official Video)",
-           "url": "https://www.youtube.com/watch?v=original", "channel": "Channel",
-           "duration": "3:21", "hints": []}
-    html = _render("partials/review_card.html", _review_ctx(src=src, source_url=src["url"]))
+    comparison = {"wanted_label": "Requested", "lines": compare_recordings(
+        title="Original Upload", artist="Artist", seconds=240,
+        source_title="Artist — Original Upload (Official Video)", source_channel="Channel",
+        source_seconds=201,
+    )}
+    html = _render("partials/review_card.html", _review_ctx(
+        comparison=comparison, source_url="https://www.youtube.com/watch?v=original"))
     assert "Artist — Original Upload (Official Video)" in html
     assert 'href="https://www.youtube.com/watch?v=original"' in html
     assert "Open source ↗" in html
     assert 'target="_blank" rel="noopener noreferrer"' in html
-    assert "3:21" in html
+    assert "3:21" in html and "4:00" in html
+    assert "0:39 shorter" in html
 
 
 def test_review_row_opens_the_review_and_shows_a_risky_source() -> None:
@@ -647,7 +654,7 @@ def _dest_vis_ctx(**over: Any) -> dict:
         "is_private": True,
         "visibility_reason": "artist_folder",
         "visibility_locked": False,
-        "in_album_batch": True,
+        "in_album_batch": False,
     }
     ctx.update(over)
     return ctx
@@ -658,6 +665,13 @@ def test_dest_preview_visibility_choice() -> None:
     assert 'hx-post="/jobs/job-1/visibility"' in html
     assert re.search(r'aria-pressed="true"[^>]*>Only me<', html)
     assert re.search(r'aria-pressed="false"[^>]*>Everyone<', html)
+
+
+def test_dest_preview_of_an_album_track_follows_the_album() -> None:
+    html = _render("partials/dest_preview.html", _dest_vis_ctx(in_album_batch=True))
+    assert "/visibility" not in html
+    assert "Only me" in html
+    assert "follows the album" in html
 
 
 def test_dest_preview_visibility_locked() -> None:
@@ -736,27 +750,3 @@ def test_health_artist_credits_empty_all_good() -> None:
     html = _render("partials/health_artist_credits.html",
                    {"tracks": [], "credits_populated": 42})
     assert "No mismatched artist credits" in html
-
-
-def test_artist_discography_marks_owned_and_missing() -> None:
-    html = _render("partials/artist_discography.html", {
-        "artist": _Obj({"id": "artist:1", "name": "Disco Artist", "musicbrainz_artist_id": "mb-artist-1"}),
-        "mb_release_groups": [
-            {"release_group_id": "rg-1", "title": "Owned LP", "year": 2001, "release_type": "Album",
-             "owned": True, "owned_track_count": 9, "cover_track_id": "track:1"},
-            {"release_group_id": "rg-2", "title": "Missing EP", "year": 2003, "release_type": "EP",
-             "owned": False, "owned_track_count": 0, "cover_track_id": None},
-        ],
-    })
-    assert "Acquire all missing (1)" in html
-    assert "/discography/mb-artist-1/rg-2/acquire" in html
-    assert "/discography/mb-artist-1/rg-1/acquire" not in html
-    assert "cover-art?size=96" in html
-
-
-def test_artist_discography_lookup_failure_says_so() -> None:
-    html = _render("partials/artist_discography.html", {
-        "artist": _Obj({"id": "artist:1", "name": "Disco Artist", "musicbrainz_artist_id": "mb-artist-1"}),
-        "mb_release_groups": [],
-    })
-    assert "Couldn't load the MusicBrainz discography" in html

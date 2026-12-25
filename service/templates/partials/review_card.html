@@ -2,6 +2,7 @@
    two buttons. Everything editable is in the editor sheet, everything technical is
    folded away. The form itself is empty: its fields live in the sheet and point here
    with form="…", because the search boxes beside them are forms of their own. #}
+{% from "partials/media.html" import tone_icon %}
 {% set form_id = 'rv-form-' ~ job_id %}
 {% set album_name = meta.album or '' %}
 {% macro field(label, name, value, type='text', extra='') %}
@@ -51,10 +52,12 @@
           <span data-mirror="year" data-mirror-prefix=" · ">{% if meta.year %} · {{ meta.year }}{% endif %}</span>
           <span data-mirror="track_number" data-mirror-prefix=" · Track ">{% if meta.track_number %} · Track {{ meta.track_number }}{% endif %}</span>
         </p>
-        {% if staging_exists %}
-        <button type="button" class="btn btn-sm btn-ghost" data-sheet-open="edit-sheet-{{ job_id }}">Edit details</button>
-        {% endif %}
       </div>
+      {% if staging_exists %}
+      <button type="button" class="icon-btn review-hero__edit" data-sheet-open="edit-sheet-{{ job_id }}" aria-label="Edit details" title="Edit details">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4"/></svg>
+      </button>
+      {% endif %}
     </div>
 
     {% if error|default(none) %}
@@ -62,8 +65,9 @@
     {% endif %}
 
     <section class="review-status review-status--{{ match.tone }}" aria-label="Match">
-      <p class="review-status__label">{{ match.label }}{% if match.percent %}<span class="review-status__percent">{{ match.percent }}%</span>{% endif %}</p>
-      <p>{{ match.detail }}</p>
+      <p class="review-status__label">{{ tone_icon(match.tone) }}<span>{{ match.label }}{% if match.percent %} · {{ match.percent }}%{% endif %}</span></p>
+      {# A confirmed match needs no explaining. #}
+      {% if match.tone != 'verified' %}<p>{{ match.detail }}</p>{% endif %}
       {% if album_consistency_warning %}<p>{{ album_consistency_warning }}</p>{% endif %}
       {% if staging_exists and match.tone == 'flagged' and album_batch_label and album_name and not is_enrichment %}
       <label class="review-status__choice">
@@ -87,23 +91,35 @@
     {% endif %}
 
     <section class="review-section">
-      <h3 class="review-section__title">{% if is_enrichment %}Your file{% else %}Downloaded source{% endif %}</h3>
-      {% if not is_enrichment %}
-      <p class="source-title">{{ (src.title if src|default(none) else '') or 'Original title unavailable' }}</p>
-      {% if src|default(none) and (src.channel or src.duration or src.hints) %}
-      <p class="source-meta">
-        {% if src.channel %}<span>{{ src.channel }}</span>{% endif %}
-        {% if src.duration %}<span>{{ src.duration }}</span>{% endif %}
-        {% for h in src.hints %}<span class="src-hint src-hint--{{ h.kind }}">{{ h.label }}</span>{% endfor %}
-      </p>
+      {% if comparison %}
+      <table class="compare">
+        <caption class="sr-only">{{ comparison.wanted_label }} and downloaded</caption>
+        <thead><tr><td></td><th scope="col">{{ comparison.wanted_label }}</th><th scope="col">Downloaded</th></tr></thead>
+        <tbody>
+          {% for line in comparison.lines %}
+          <tr class="compare__line compare__line--{{ line.state }}">
+            <th scope="row">{{ line.label }}</th>
+            <td>{{ line.wanted or '–' }}</td>
+            <td>
+              {{ line.got or 'Unknown' }}
+              {% if line.state == 'same' %}<span class="compare__same">{{ tone_icon('same') }}<span class="sr-only">Matches</span></span>
+              {% elif line.note %}<span class="compare__note">{% if line.state == 'differs' %}{{ tone_icon('differs') }}{% endif %}{{ line.note }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
       {% endif %}
+      {% if staging_exists %}
+      {# Plays through the page's one player, which steps aside for this. #}
+      <div class="scrubber" data-scrubber="staged:{{ job_id }}">
+        <button type="button" class="play-btn" data-id="staged:{{ job_id }}" data-title="{{ meta.title or 'Track' }}"
+                onclick="playJobStaged('{{ job_id }}', this.dataset.title)" aria-label="Listen to the downloaded file">▶</button>
+        <input type="range" min="0" max="1000" value="0" step="1" aria-label="Position in the track" aria-valuetext="0:00">
+        <span class="scrubber__time"><span data-scrubber-now>0:00</span>{% if length %} / {{ length }}{% endif %}</span>
+      </div>
       {% endif %}
       <div class="review-section__actions">
-        {% if staging_exists %}
-        <button type="button" class="btn btn-tonal play-btn play-btn--wide" data-id="staged:{{ job_id }}" data-play-label="Listen"
-                data-title="{{ meta.title or 'Track' }}"
-                onclick="playJobStaged('{{ job_id }}', this.dataset.title)">▶ Listen</button>
-        {% endif %}
         {% if not is_enrichment %}
         <button type="button" class="btn btn-tonal" data-source-toggle aria-expanded="{{ 'true' if show_src_panel else 'false' }}"
                 aria-controls="src-panel-{{ job_id }}">Replace source</button>

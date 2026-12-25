@@ -18,8 +18,11 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from service.acquisition.album_status import STALLED_AFTER
 from service.acquisition.queue import arq_pool, enqueue_acquire_track
+from service.api.comparison import compare_recordings, format_length
 from service.api.routes.artwork import _fetch_user_art
+from service.api.routes.discography import enqueue_albums_again
 from service.api.shared import (
     _COMPLETED_STATES,
     _JOBS_COMPLETED_PAGE,
@@ -37,12 +40,14 @@ from service.core.models import AcquisitionJob, TrackCandidate
 from service.db.schema import (
     AcquisitionJobRow,
     Album,
+    AlbumAcquisitionJob,
     Artist,
     PlaylistImport,
     ReplacementRequest,
     Track,
 )
 from service.db.session import get_session
+from service.library import visibility
 from service.library.replacements import from_player, list_requests
 from service.library.tagger import read_mb_release_id as _read_mb_release_id
 from service.library.writer import atomic_place, safe_trash
@@ -392,13 +397,6 @@ def _match_status(
                   "No confident match in MusicBrainz, so check the details.")
 
 
-def _fmt_duration(seconds: object) -> str:
-    if not isinstance(seconds, (int, float)) or seconds <= 0:
-        return ""
-    s = int(seconds)
-    return f"{s // 60}:{s % 60:02d}"
-
-
 def _source_summary(row: AcquisitionJobRow, m: dict) -> dict | None:
     """Compact "what did we actually download" line for a review job card.
 
@@ -433,7 +431,8 @@ def _source_summary(row: AcquisitionJobRow, m: dict) -> dict | None:
         "url": url,
         "title": title,
         "channel": channel,
-        "duration": _fmt_duration(duration),
+        "duration": format_length(duration),
+        "seconds": duration if isinstance(duration, (int, float)) else None,
         "hints": hints,
     }
 
@@ -447,6 +446,59 @@ def _job_art(row: AcquisitionJobRow, meta: dict) -> str:
         stamp = 0
     version = f"{stamp}-{(meta.get('mb_release_id') or '')[:8]}"
     return f"/jobs/{row.id}/cover-art?size=128&v={version}"
+
+
+def _album_ref_art(album_ref: str) -> str:
+    """The cover of a requested album, or "" when it isn't one MusicBrainz knows."""
+    release_group_id = album_ref.removeprefix("mbid:")
+    return f"/images/albums/{release_group_id}" if album_ref.startswith("mbid:") else ""
+
+
+def _row_art(row: AcquisitionJobRow) -> str:
+    """Picture for a job that isn't under review: what is in the library, else the
+    cover of the album it was asked for with, else the source's own picture."""
+    if row.state == "done" and row.track_id:
+        return f"/library/tracks/{row.track_id}/cover-art?size=96"
+    try:
+        candidate = json.loads(row.candidate_json or "{}")
+    except ValueError:
+        return ""
+    if not isinstance(candidate, dict):
+        return ""
+    if candidate.get("mb_release_group_id"):
+        return f"/images/albums/{candidate['mb_release_group_id']}"
+    return str(candidate.get("thumbnail_url") or "")
+
+
+def _comparison(row: AcquisitionJobRow, meta: dict, src: dict | None) -> dict[str, object] | None:
+    """The review's comparison. A track asked for by its recording is compared with
+    that; anything else with the recording it was matched to."""
+    if meta.get("is_enrichment"):
+        return None
+    try:
+        candidate = json.loads(row.candidate_json or "{}")
+    except ValueError:
+        candidate = {}
+    asked = isinstance(candidate, dict) and bool(
+        candidate.get("mb_recording_id") or candidate.get("album_locked")
+    )
+    wanted = candidate if asked else meta
+    src = src or {}
+    return {
+        "wanted_label": "Requested" if asked else "Matched to",
+        "lines": compare_recordings(
+            title=wanted.get("title") or "",
+            artist=wanted.get("artist") or "",
+            # The search result a track was picked from says how long the source is,
+            # not how long the recording should be.
+            seconds=meta.get("expected_duration_seconds")
+            or (wanted.get("duration_seconds") if asked else None),
+            source_title=src.get("title") or "",
+            source_channel=src.get("channel") or "",
+            source_seconds=meta.get("source_duration_seconds") or src.get("seconds")
+            or meta.get("duration_seconds"),
+        ),
+    }
 
 
 def _review_item(row: AcquisitionJobRow, meta: dict) -> dict[str, object]:
@@ -480,19 +532,19 @@ async def _build_review_groups(
       {"type": "single", "job": AcquisitionJob, **_review_item}
       {"type": "album", "album_job_id": str, "label": str, "title": str, "artist": str,
        "art": str, "from_player": bool, "jobs": list, "clean_ids": list[str],
-       "clean_count": int, "flagged_count": int, "total_count": int}
+       "clean_count": int, "flagged_count": int, "total_count": int,
+       "placement": _placement(…) or None when there is no private library}
     """
-    from service.db.schema import AlbumAcquisitionJob as _AlbumJob
-
     # Fetch all album jobs in one query
     album_job_ids = {r.album_job_id for r in review_rows if r.album_job_id}
-    albums: dict[str, _AlbumJob] = {}
+    albums: dict[str, AlbumAcquisitionJob] = {}
     if album_job_ids:
         albums = {aj.id: aj for aj in (await session.execute(
-            select(_AlbumJob).where(_AlbumJob.id.in_(album_job_ids))
+            select(AlbumAcquisitionJob).where(AlbumAcquisitionJob.id.in_(album_job_ids))
         )).scalars().all()}
 
     album_buckets: dict[str, list[dict]] = {}
+    album_metas: dict[str, dict] = {}
     singles: list[dict] = []
     safe_ids: list[str] = []
 
@@ -512,6 +564,7 @@ async def _build_review_groups(
 
         if r.album_job_id:
             album_buckets.setdefault(r.album_job_id, []).append(item)
+            album_metas.setdefault(r.album_job_id, meta)
         else:
             singles.append({"type": "single", **item})
 
@@ -544,6 +597,8 @@ async def _build_review_groups(
             "clean_count": len(clean_ids),
             "flagged_count": len(items) - len(clean_ids),
             "total_count": len(items),
+            # Who can see it is one decision for the whole album.
+            "placement": await _placement(session, album_metas[ajid]) if visibility.enabled() else None,
             "priority": min((_item_rank(it) for it in items), default=2),
         })
     groups.sort(key=lambda group: _item_rank(group) if group["type"] == "single" else group["priority"])
@@ -640,6 +695,92 @@ async def _synthesize_review_meta(row: AcquisitionJobRow) -> dict:
     }
 
 
+def _failed_before_tracks() -> list[ColumnElement[bool]]:
+    """Album requests that failed before they had any tracks. track_count is set
+    together with the tracks: a "failed" album that has one is an album whose tracks
+    were all rejected, which is nothing to retry."""
+    return [
+        AlbumAcquisitionJob.state == "failed",
+        func.coalesce(AlbumAcquisitionJob.track_count, 0) == 0,
+    ]
+
+
+async def _albums_without_tracks(session: AsyncSession) -> list[AlbumAcquisitionJob]:
+    """Album requests still waiting for their track list, and those that never got it.
+    A queued one that is older than a day was lost, not slow."""
+    since = datetime.now(UTC).replace(tzinfo=None) - STALLED_AFTER
+    return list((await session.execute(
+        select(AlbumAcquisitionJob)
+        .where(
+            func.coalesce(AlbumAcquisitionJob.track_count, 0) == 0,
+            (AlbumAcquisitionJob.state == "failed")
+            | (
+                AlbumAcquisitionJob.state.in_(("queued", "running"))
+                & (AlbumAcquisitionJob.updated_at >= since)
+            ),
+            ~select(AcquisitionJobRow.id)
+            .where(AcquisitionJobRow.album_job_id == AlbumAcquisitionJob.id)
+            .exists(),
+        )
+        .order_by(AlbumAcquisitionJob.created_at.desc())
+        .limit(50)
+    )).scalars().all())
+
+
+async def _active_batches(
+    session: AsyncSession, rows: list[AcquisitionJobRow]
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """(albums, playlists) that the running tracks belong to, with how far each has
+    come. One where nothing runs has left the Active view."""
+    album_ids = {r.album_job_id for r in rows if r.album_job_id}
+    playlist_ids = {r.playlist_import_id for r in rows if r.playlist_import_id and not r.album_job_id}
+    if not album_ids and not playlist_ids:
+        return [], []
+
+    async def counts_by(column: ColumnElement, ids: set[str]) -> dict[str, dict[str, int]]:
+        found: dict[str, dict[str, int]] = {}
+        for batch_id, state, count in (await session.execute(
+            select(column, AcquisitionJobRow.state, func.count(AcquisitionJobRow.id))
+            .where(column.in_(ids))
+            .group_by(column, AcquisitionJobRow.state)
+        )).all():
+            found.setdefault(batch_id, dict.fromkeys(_QUEUE_VIEWS, 0))[_state_view(state)] += count
+        return found
+
+    def batch(batch_id: str, counts: dict[str, int], **extra: object) -> dict[str, object]:
+        total = sum(counts.values())
+        return {
+            "id": batch_id, **counts, "total": total,
+            "settled": total - counts["active"], **extra,
+        }
+
+    albums = {a.id: a for a in (await session.execute(
+        select(AlbumAcquisitionJob).where(AlbumAcquisitionJob.id.in_(album_ids))
+        .order_by(AlbumAcquisitionJob.created_at.desc())
+    )).scalars().all()}
+    playlists = {p.id: p for p in (await session.execute(
+        select(PlaylistImport).where(PlaylistImport.id.in_(playlist_ids))
+        .order_by(PlaylistImport.created_at.desc())
+    )).scalars().all()}
+    album_counts = await counts_by(AcquisitionJobRow.album_job_id, set(albums))
+    playlist_counts = await counts_by(AcquisitionJobRow.playlist_import_id, set(playlists))
+    return (
+        [
+            batch(
+                a.id, album_counts[a.id],
+                title=a.album_title or a.query or a.id[:8], artist=a.album_artist or "",
+                art=_album_ref_art(a.album_ref),
+            )
+            for a in albums.values()
+        ],
+        [
+            batch(p.id, playlist_counts[p.id], title=p.title or "Untitled Playlist",
+                  artist="Playlist", art="")
+            for p in playlists.values()
+        ],
+    )
+
+
 async def _job_list_ctx(
     session: AsyncSession, requested_view: str | None = None, origin: str | None = None
 ) -> dict[str, object]:
@@ -659,6 +800,13 @@ async def _job_list_ctx(
     # finished download does.
     replacement_requests = [r for r in await list_requests(session) if r.job_state is None]
     counts_by_origin["jellysonic"]["review"] += len(replacement_requests)
+    # An album request has no tracks until its track list is here: until then it is
+    # one thing being worked on, or one thing that failed.
+    pending_albums = await _albums_without_tracks(session)
+    for album in pending_albums:
+        counts_by_origin["jellysonic" if album.requested_by else "web"][
+            "failed" if album.state == "failed" else "active"
+        ] += 1
     counts_by_origin["all"] = {
         view: counts_by_origin["web"][view] + counts_by_origin["jellysonic"][view]
         for view in _QUEUE_VIEWS
@@ -730,8 +878,7 @@ async def _job_list_ctx(
         counts_by_origin["all"]["review"] or counts_by_origin["all"]["active"]
     )
 
-    # At-a-glance queue summary chips (in-progress states only).
-    from collections import Counter as _Counter
+    # What the running jobs are doing, in the list's summary line.
     active_state_rows = (await session.execute(
         select(AcquisitionJobRow.state, func.count(AcquisitionJobRow.id))
         .where(
@@ -741,138 +888,36 @@ async def _job_list_ctx(
         )
         .group_by(AcquisitionJobRow.state)
     )).all()
-    _sc = _Counter({state: count for state, count in active_state_rows})
+    states = {state: count for state, count in active_state_rows}
     ctx["status_counts"] = {
-        "downloading": _sc.get("downloading", 0),
-        "working": sum(_sc.get(s, 0) for s in ("processing", "enriching", "tagging", "importing", "placing")),
-        "waiting": _sc.get("waiting", 0),
-        "queued": _sc.get("queued", 0),
+        "downloading": states.pop("downloading", 0),
+        "waiting": states.pop("waiting", 0),
+        "queued": states.pop("queued", 0),
+        "working": sum(states.values()),
     }
 
-    # Stable destinations for playlist receipts. Track cards can move between
-    # Active, Review, and Completed while a playlist import is running; this
-    # compact group summary keeps /jobs#playlist-<id> valid throughout.
-    playlist_rows = (await session.execute(
-        select(PlaylistImport)
-        .order_by(PlaylistImport.created_at.desc())
-        .limit(10)
-    )).scalars().all()
-    playlist_counts: dict[str, dict[str, int]] = {}
-    if playlist_rows:
-        count_rows = (await session.execute(
-            select(
-                AcquisitionJobRow.playlist_import_id,
-                AcquisitionJobRow.state,
-                func.count(AcquisitionJobRow.id),
-            )
-            .where(AcquisitionJobRow.playlist_import_id.in_([p.id for p in playlist_rows]))
-            .group_by(AcquisitionJobRow.playlist_import_id, AcquisitionJobRow.state)
-        )).all()
-        for playlist_id, state, count in count_rows:
-            playlist_counts.setdefault(playlist_id, {})[state] = count
-    ctx["playlist_batches"] = [
-        {
-            "id": playlist.id,
-            "title": playlist.title or "Untitled Playlist",
-            "owned": playlist.owned_count,
-            "active": sum(
-                counts.get(state, 0)
-                for state in (
-                    "queued", "waiting", "downloading", "processing",
-                    "enriching", "tagging", "importing", "placing",
-                )
-            ),
-            "review": counts.get("needs_review", 0),
-            "done": counts.get("done", 0),
-            "failed": counts.get("failed", 0),
-        }
-        for playlist in playlist_rows
-        for counts in [playlist_counts.get(playlist.id, {})]
-    ] if view == "active" and origin != "jellysonic" else []
-
-    from service.db.schema import AlbumAcquisitionJob as _AlbumJob
-
-    album_origin = {
-        "web": [_AlbumJob.requested_by.is_(None)],
-        "jellysonic": [_AlbumJob.requested_by.is_not(None)],
-    }.get(origin, [])
-    album_rows = (await session.execute(
-        select(_AlbumJob)
-        .where(_AlbumJob.state.in_(("queued", "running", "failed")), *album_origin)
-        .order_by(_AlbumJob.created_at.desc())
-        .limit(10)
-    )).scalars().all()
-    album_counts: dict[str, dict[str, int]] = {}
-    if album_rows:
-        count_rows = (await session.execute(
-            select(
-                AcquisitionJobRow.album_job_id,
-                AcquisitionJobRow.state,
-                func.count(AcquisitionJobRow.id),
-            )
-            .where(AcquisitionJobRow.album_job_id.in_([a.id for a in album_rows]))
-            .group_by(AcquisitionJobRow.album_job_id, AcquisitionJobRow.state)
-        )).all()
-        for album_id, state, count in count_rows:
-            album_counts.setdefault(album_id, {})[state] = count
-    ctx["album_batches"] = [
-        {
-            "id": album.id,
-            "label": " — ".join(
-                part for part in [album.album_artist, album.album_title] if part
-            ) or album.query or album.id[:8],
-            "state": album.state,
-            "fetching": not counts and album.state in ("queued", "running"),
-            "active": sum(
-                counts.get(state, 0)
-                for state in (
-                    "queued", "waiting", "downloading", "processing",
-                    "enriching", "tagging", "importing", "placing",
-                )
-            ),
-            "review": counts.get("needs_review", 0),
-            "done": counts.get("done", 0),
-            "failed": counts.get("failed", 0),
-        }
-        for album in album_rows
-        for counts in [album_counts.get(album.id, {})]
-    ] if view == "active" else []
-
-    # Album batches whose child track jobs don't exist yet (worker still fetching
-    # the MB tracklist) would otherwise be invisible on /jobs. Surface a ghost
-    # placeholder so the user can see the album query is working. Once any child
-    # row exists, the placeholder is dropped and the real album group renders.
-    #
-    # Gate tightly so stale album rows don't haunt the queue: the worker stamps
-    # track_count once it has fetched the tracklist, so track_count == 0/NULL is
-    # the precise "still fetching" signal. Also bound by age — acquire_album_from_mb
-    # leaves the row in "running" indefinitely (independent child jobs finish on
-    # their own), so without a recency window every past album would reappear.
-    from datetime import UTC as _UTC
-    from datetime import datetime as _dt
-    from datetime import timedelta as _td
-
-    from sqlalchemy import or_ as _or
-    represented_album_ids = {r.album_job_id for r in rows if r.album_job_id}
-    summarized_album_ids = {album.id for album in album_rows}
-    _placeholder_cutoff = _dt.now(_UTC).replace(tzinfo=None) - _td(minutes=15)
-    pending_album_rows = (await session.execute(
-        select(_AlbumJob)
-        .where(_AlbumJob.state.in_(("queued", "running")))
-        .where(_or(_AlbumJob.track_count == 0, _AlbumJob.track_count.is_(None)))
-        .where(_AlbumJob.created_at >= _placeholder_cutoff, *album_origin)
-        .order_by(_AlbumJob.created_at.desc())
-        .limit(50)
-    )).scalars().all()
+    ctx["album_batches"], ctx["playlist_batches"] = (
+        await _active_batches(session, list(active_rows))
+        if view == "active" else ([], [])
+    )
+    shown_albums = [
+        album for album in pending_albums
+        if view == ("failed" if album.state == "failed" else "active")
+        and (origin == "all" or (origin == "jellysonic") == bool(album.requested_by))
+    ]
     ctx["album_placeholders"] = [
         {
-            "album_job_id": a.id,
-            "label": " — ".join(p for p in [a.album_artist, a.album_title] if p)
-                     or (a.query or a.id[:8]),
+            "album_job_id": album.id,
+            "title": album.album_title or album.query or album.id[:8],
+            "artist": album.album_artist or "",
+            "art": _album_ref_art(album.album_ref),
+            "failed": album.state == "failed",
         }
-        for a in pending_album_rows
-        if a.id not in represented_album_ids and a.id not in summarized_album_ids
-    ] if view == "active" else []
+        for album in shown_albums
+    ]
+    ctx["job_art"] = {
+        r.id: _row_art(r) for r in rows if r.state != "needs_review"
+    }
 
     # Running tracks belong under the album or playlist that asked for them, when
     # that has a heading of its own.
@@ -979,6 +1024,7 @@ async def jobs_completed_more(
         request, "partials/jobs_completed_more.html",
         {"completed": jobs, "completed_has_more": has_more,
          "completed_cursor_ts": next_ts, "completed_cursor_id": next_id,
+         "job_art": {row.id: _row_art(row) for row in page},
          "jobs_view": view, "list_qs": _list_query(view, origin),
          "rejected_job_ids": {row.id for row in page if _restore_available(row)}},
     )
@@ -988,12 +1034,13 @@ async def jobs_completed_more(
 async def job_status_partial(
     request: Request,
     job_id: str,
+    in_batch: bool = False,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     row = await session.get(AcquisitionJobRow, job_id)
     if row is None:
         raise HTTPException(404)
-    ctx: dict[str, object] = {"job": _job_to_model(row)}
+    ctx: dict[str, object] = {"job": _job_to_model(row), "art": _row_art(row), "in_batch": in_batch}
     if row.state == "needs_review":
         ctx.update(_review_item(row, _row_resolved_meta(row)))
     resp = templates.TemplateResponse(request, "partials/job_card.html", ctx)
@@ -1343,7 +1390,8 @@ async def _review_card_ctx(
         "show_mb_search": show_mb_search,
         "show_src_panel": show_src_panel,
         "source_url": source_url,
-        "src": _source_summary(row, meta),
+        "comparison": _comparison(row, meta, _source_summary(row, meta)),
+        "length": format_length(meta.get("source_duration_seconds") or meta.get("duration_seconds")),
         "artist_names": artist_names,
         "album_names": album_names,
         "candidate_track_number": candidate_track_number,
@@ -1351,6 +1399,67 @@ async def _review_card_ctx(
         "confidence": confidence,
         "match": _match_status(confidence, flag_reason, meta, staged=staging_exists),
         "art": _job_art(row, meta),
+    }
+
+
+async def _placement(session: AsyncSession, meta: dict) -> dict[str, object]:
+    """Where a track with this metadata will be saved: the path, the album it joins,
+    and which library that is in. Reads only."""
+    from service.library.cohesion import find_canonical_album, stable_albumartist
+    from service.library.layout import track_path
+    from service.library.tagger import primary_artist
+
+    artist = meta.get("artist") or "Unknown"
+    album = str(meta.get("album") or "").strip() or None
+    year = meta.get("year")
+    albumartist = meta.get("albumartist") or primary_artist(artist)
+
+    # Album cohesion: does this join an existing album, and will the albumartist be
+    # normalised to a locally-established name?
+    canonical_album: str | None = None
+    normalised_aa: str | None = None
+    if album:
+        stable_aa = await stable_albumartist(session, albumartist, meta.get("mb_artist_id") or None)
+        if stable_aa != albumartist:
+            normalised_aa = stable_aa
+        albumartist = stable_aa
+        canonical = await find_canonical_album(
+            session, album, albumartist, meta.get("mb_release_group_id") or None
+        )
+        if canonical is not None:
+            canonical_album, albumartist, canonical_year, _ = canonical
+            album = canonical_album
+            if canonical_year is not None:
+                year = canonical_year
+
+    # Shared vs private library — the same decision place_approved_track makes.
+    if meta.get("is_replacement") and meta.get("replace_path"):
+        private, reason = visibility.is_private_path(Path(meta["replace_path"])), "replacement"
+    else:
+        private, reason = await visibility.resolve_placement(
+            session, album=album, albumartist=albumartist, override=meta.get("visibility"),
+        )
+    dest = track_path(
+        visibility.library_root(private),
+        artist=artist,
+        album=album,
+        year=year,
+        track_number=meta.get("track_number"),
+        disc_number=meta.get("disc_number"),
+        title=meta.get("title") or "Unknown",
+        ext=meta.get("ext") or "ogg",
+        albumartist=albumartist,
+    )
+    return {
+        "dest": str(dest),
+        "joins_existing": canonical_album is not None,
+        "canonical_album": canonical_album,
+        "normalised_aa": normalised_aa,
+        "is_single": album is None,
+        "visibility_on": reason != "off",
+        "is_private": private,
+        "visibility_reason": reason,
+        "visibility_locked": reason in ("compilation", "existing_album", "replacement"),
     }
 
 
@@ -1372,101 +1481,61 @@ async def job_dest_preview(
     side effects. The review card hx-gets this on load and on metadata edits so the
     user sees the destination before approving.
     """
-    from service.library.cohesion import find_canonical_album, stable_albumartist
-    from service.library.layout import track_path
-
     row = await session.get(AcquisitionJobRow, job_id)
-    if row is None or not row.resolved_metadata_json:
-        return HTMLResponse("")
-    try:
-        meta = json.loads(row.resolved_metadata_json)
-    except Exception as exc:
-        logger.debug("corrupt resolved_metadata_json on job %s: %s", job_id, exc)
-        return HTMLResponse("")
-
+    meta = _row_resolved_meta(row) if row is not None else {}
     # Enrichment edits a file already in /music — no move/grouping preview applies.
-    if meta.get("is_enrichment"):
+    if row is None or not meta or meta.get("is_enrichment"):
         return HTMLResponse("")
 
-    def _int(v: str | None) -> int | None:
+    def _int(v: str) -> int | None:
         try:
-            return int((v or "").strip()) if (v or "").strip() else None
-        except (ValueError, TypeError):
+            return int(v.strip()) if v.strip() else None
+        except ValueError:
             return None
 
-    # Form values (if supplied) override stored metadata; blank falls back to stored.
-    eff_title = (title if title is not None else meta.get("title")) or "Unknown"
-    eff_artist = (artist if artist is not None else meta.get("artist")) or "Unknown"
-    eff_album = (album if album is not None else meta.get("album")) or None
-    if eff_album is not None and not str(eff_album).strip():
-        eff_album = None
-    eff_year = _int(year) if year is not None else meta.get("year")
-    eff_track = _int(track_number) if track_number is not None else meta.get("track_number")
-    eff_disc = meta.get("disc_number")
-    ext = meta.get("ext") or "ogg"
-
-    from service.library.tagger import primary_artist as _primary_artist
-    albumartist = meta.get("albumartist") or _primary_artist(eff_artist)
-    mb_artist_id = meta.get("mb_artist_id") or None
-    mb_release_group_id = meta.get("mb_release_group_id") or None
-
-    # Album cohesion (read-only): does this join an existing album, and will the
-    # albumartist be normalised to a locally-established name?
-    joins_existing = False
-    canonical_album: str | None = None
-    normalised_aa: str | None = None
-    if eff_album:
-        stable_aa = await stable_albumartist(session, albumartist, mb_artist_id)
-        if stable_aa != albumartist:
-            normalised_aa = stable_aa
-        albumartist = stable_aa
-        canonical = await find_canonical_album(session, eff_album, albumartist, mb_release_group_id)
-        if canonical is not None:
-            joins_existing = True
-            canonical_album, albumartist, c_year, _ = canonical
-            if c_year is not None:
-                eff_year = c_year
-            eff_album = canonical_album
-
-    # Shared vs private library — the same decision place_approved_track makes.
-    from service.library import visibility
-    if meta.get("is_replacement") and meta.get("replace_path"):
-        private = visibility.is_private_path(Path(meta["replace_path"]))
-        visibility_reason = "replacement"
-    else:
-        private, visibility_reason = await visibility.resolve_placement(
-            session, album=eff_album, albumartist=albumartist,
-            override=meta.get("visibility"),
-        )
-
-    dest = track_path(
-        visibility.library_root(private),
-        artist=eff_artist,
-        album=eff_album,
-        year=eff_year,
-        track_number=eff_track,
-        disc_number=eff_disc,
-        title=eff_title,
-        ext=ext,
-        albumartist=albumartist,
-    )
-
+    # What the form says, where it says anything, over what was staged.
+    edits: dict[str, object] = {
+        name: value for name, value in
+        (("title", title), ("artist", artist), ("album", album)) if value is not None
+    }
+    edits |= {
+        name: _int(value) for name, value in
+        (("year", year), ("track_number", track_number)) if value is not None
+    }
     return templates.TemplateResponse(
         request, "partials/dest_preview.html",
         {
             "job_id": job_id,
-            "dest": str(dest),
-            "joins_existing": joins_existing,
-            "canonical_album": canonical_album,
-            "normalised_aa": normalised_aa,
-            "is_single": eff_album is None,
-            "visibility_on": visibility_reason != "off",
-            "is_private": private,
-            "visibility_reason": visibility_reason,
-            "visibility_locked": visibility_reason in ("compilation", "existing_album", "replacement"),
             "in_album_batch": bool(row.album_job_id),
+            **await _placement(session, {**meta, **edits}),
         },
     )
+
+
+def _visibility_choice(form: Mapping[str, object]) -> str:
+    choice = str(form.get("visibility") or "")
+    if choice not in (visibility.PRIVATE, visibility.SHARED):
+        raise HTTPException(400, "visibility must be 'private' or 'shared'")
+    return choice
+
+
+async def _store_visibility(session: AsyncSession, row: AcquisitionJobRow, choice: str) -> None:
+    """Keep the shared/private choice for a track, and for every other track of its
+    album still in review, so approving them one by one can never split the album
+    across the two libraries."""
+    rows = {row.id: row}
+    if row.album_job_id:
+        rows |= {r.id: r for r in (await session.execute(
+            select(AcquisitionJobRow).where(
+                AcquisitionJobRow.album_job_id == row.album_job_id,
+                AcquisitionJobRow.state == "needs_review",
+            )
+        )).scalars()}
+    for r in rows.values():
+        meta = _row_resolved_meta(r)
+        if meta:
+            r.resolved_metadata_json = json.dumps({**meta, "visibility": choice})
+    await session.commit()
 
 
 @router.post("/jobs/{job_id}/visibility", response_class=HTMLResponse)
@@ -1475,57 +1544,90 @@ async def job_set_visibility(
     job_id: str,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Review card "Visible to": store the shared/private choice for this job.
-
-    An album batch decides once for the whole album — the choice is stored on
-    every sibling still awaiting review, so approving them one by one (or in a
-    batch) can never split the album across the two libraries. Answers with the
-    refreshed preview, and tells sibling cards to refresh theirs.
-    """
-    from service.library.visibility import PRIVATE, SHARED
-
+    """The review's "Visible to". Answers with the refreshed preview."""
     form = await request.form()
-    choice = str(form.get("visibility") or "")
-    if choice not in (PRIVATE, SHARED):
-        raise HTTPException(400, "visibility must be 'private' or 'shared'")
+    choice = _visibility_choice(form)
     row = await session.get(AcquisitionJobRow, job_id)
     if row is None or not row.resolved_metadata_json:
         raise HTTPException(404)
-
-    rows = [row]
-    if row.album_job_id:
-        rows = list((await session.execute(
-            select(AcquisitionJobRow).where(
-                AcquisitionJobRow.album_job_id == row.album_job_id,
-                AcquisitionJobRow.state == "needs_review",
-            )
-        )).scalars().all())
-        if row not in rows:
-            rows.append(row)
-    for r in rows:
-        try:
-            m = json.loads(r.resolved_metadata_json or "")
-        except ValueError:
-            continue
-        if not isinstance(m, dict):
-            continue
-        m["visibility"] = choice
-        r.resolved_metadata_json = json.dumps(m)
-    await session.commit()
+    await _store_visibility(session, row, choice)
 
     def _field(name: str) -> str | None:
         v = form.get(name)
         return None if v is None else str(v)
 
-    response = await job_dest_preview(
+    return await job_dest_preview(
         request, job_id,
         title=_field("title"), artist=_field("artist"), album=_field("album"),
         year=_field("year"), track_number=_field("track_number"),
         session=session,
     )
-    if len(rows) > 1:
-        response.headers["HX-Trigger"] = "audioreap-visibility"
+
+
+@router.post("/jobs/albums/{album_job_id}/visibility", response_class=HTMLResponse)
+async def album_set_visibility(
+    request: Request,
+    album_job_id: str,
+    view: str | None = Query(None),
+    origin: str | None = Query(None),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """An album's "Visible to", in the list. An open review of one of its tracks
+    refreshes what it says about it."""
+    choice = _visibility_choice(await request.form())
+    row = (await session.execute(
+        select(AcquisitionJobRow).where(
+            AcquisitionJobRow.album_job_id == album_job_id,
+            AcquisitionJobRow.state == "needs_review",
+        ).limit(1)
+    )).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Nothing of this album is waiting for review")
+    await _store_visibility(session, row, choice)
+    response = templates.TemplateResponse(
+        request, "partials/job_list.html", await _job_list_ctx(session, view, origin)
+    )
+    response.headers["HX-Trigger"] = "audioreap-visibility"
     return response
+
+
+@router.delete("/jobs/albums/{album_job_id}", response_class=HTMLResponse)
+async def dismiss_failed_album(
+    request: Request,
+    album_job_id: str,
+    view: str | None = Query("failed"),
+    origin: str | None = Query(None),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """Forget an album request that never got as far as having tracks."""
+    await session.execute(
+        sa_delete(AlbumAcquisitionJob)
+        .where(AlbumAcquisitionJob.id == album_job_id, *_failed_before_tracks())
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    return templates.TemplateResponse(
+        request, "partials/job_list.html", await _job_list_ctx(session, view, origin)
+    )
+
+
+@router.post("/jobs/albums/{album_job_id}/retry", response_class=HTMLResponse)
+async def retry_failed_album(
+    request: Request,
+    album_job_id: str,
+    view: str | None = Query("failed"),
+    origin: str | None = Query(None),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    rows = (await session.execute(
+        select(AlbumAcquisitionJob)
+        .where(AlbumAcquisitionJob.id == album_job_id, *_failed_before_tracks())
+    )).scalars().all()
+    if rows and await enqueue_albums_again(session, list(rows)):
+        raise HTTPException(503, "The download queue can't be reached")
+    return templates.TemplateResponse(
+        request, "partials/job_list.html", await _job_list_ctx(session, view, origin)
+    )
 
 
 @asynccontextmanager
@@ -2206,6 +2308,15 @@ async def retry_all_failed(
             )
         )
     ).scalars().all()
+
+    wanted = _jobs_origin(view, origin)[1]
+    albums = [
+        album for album in await _albums_without_tracks(session)
+        if album.state == "failed"
+        and (wanted == "all" or (wanted == "jellysonic") == bool(album.requested_by))
+    ]
+    if albums and await enqueue_albums_again(session, albums):
+        raise HTTPException(503, "The download queue can't be reached")
 
     if rows:
         try:

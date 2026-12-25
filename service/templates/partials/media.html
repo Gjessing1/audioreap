@@ -1,0 +1,49 @@
+{# Pictures, and what stands for one that isn't there: a note for an album, the first
+   letter for an artist. A picture that fails to load is removed, and shows the tile. #}
+{% macro artist_picture(name, cls='') %}
+<span class="avatar {{ cls }}" aria-hidden="true">{{ name[:1]|upper }}<img src="/images/artists?name={{ name|urlencode }}" loading="lazy" alt="" onerror="artFallback(this)"></span>
+{% endmacro %}
+
+{% macro album_cover(release_group_id, cover_track_id=None, cls='') %}
+{% set archive = '/images/albums/' ~ release_group_id %}
+<span class="cover {{ cls }}" aria-hidden="true"><img src="{{ '/library/tracks/' ~ cover_track_id ~ '/cover-art?size=320' if cover_track_id else archive }}"{% if cover_track_id %} data-fallback="{{ archive }}"{% endif %} loading="lazy" alt="" onerror="artFallback(this)"></span>
+{% endmacro %}
+
+{# An artist as a line in a list. #}
+{% macro artist_row(name, sub='', href='', owned=False, cls='') %}
+<a class="list-row {{ cls }}" href="{{ href }}">
+  {{ artist_picture(name) }}
+  <span class="list-row__text">
+    <span class="list-row__title">{{ name }}</span>
+    {% if sub or owned %}<span class="list-row__sub">{% if owned %}{{ in_library() }}{% if sub %} · {% endif %}{% endif %}{{ sub }}</span>{% endif %}
+  </span>
+</a>
+{% endmacro %}
+
+{# An artist as a tile in a row that scrolls sideways. `why` says why it is here. #}
+{% macro artist_tile(name, href, why='', owned=False) %}
+<a class="artist-tile" href="{{ href }}">
+  {{ artist_picture(name, 'avatar--tile') }}
+  <span class="artist-tile__name">{{ name }}</span>
+  {% if why or owned %}<span class="artist-tile__why">{% if owned %}{{ in_library() }}{% else %}{{ why }}{% endif %}</span>{% endif %}
+</a>
+{% endmacro %}
+
+{% macro by_name(name) %}/discography/by-name?name={{ name|urlencode }}{% endmacro %}
+
+{% macro in_library(label='In library') %}
+<span class="owned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{{ label }}</span>
+{%- endmacro %}
+
+{# How sure an identification is, in a shape as well as a colour. #}
+{% macro tone_icon(tone) %}
+<svg class="tone-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{% if tone == 'verified' or tone == 'same' %}m5 12.5 4.5 4.5L19 7.5{% elif tone == 'flagged' or tone == 'differs' %}M12 4 2.8 20h18.4L12 4Zm0 6v4.5m0 2.8v.01{% else %}M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-3.5-9h7{% endif %}"/></svg>
+{%- endmacro %}
+
+{# What else can be done with a row, behind the three dots. #}
+{% macro menu(label) %}
+<details class="menu">
+  <summary class="icon-btn" aria-label="{{ label }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3"/></svg></summary>
+  <div class="menu__items">{{ caller() }}</div>
+</details>
+{% endmacro %}

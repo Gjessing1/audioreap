@@ -322,6 +322,8 @@ class _IdentifyState:
     # The decoded file's own length — `duration` falls back to the candidate's,
     # which is the very thing the duration gate compares this against.
     file_duration: int | None = None
+    # The length of the recording it should be, per the request or MusicBrainz.
+    expected_duration: int | None = None
     mb_recording_id: str | None = None
     mb_release_id: str | None = None
     # Seeded from candidate so discography/album jobs always carry the RG ID
@@ -459,6 +461,7 @@ def _check_duration(
     Returns "agree" (within a few seconds), "mismatch" (flagged for review,
     naming both lengths), "close" (neither), or None when either side is unknown.
     """
+    state.expected_duration = expected
     got = state.file_duration
     if not expected or not got:
         return None
@@ -889,6 +892,7 @@ async def _identify_recording(
 
         state.mb_from_acoustid = mb_from_acoustid
         if mb is not None:
+            state.expected_duration = state.expected_duration or mb.duration_seconds
             _apply_mb_result(state, mb, mb_from_acoustid, candidate, source_modifiers, job_id)
 
         _check_title_mismatch(state, candidate, job_id)
@@ -1076,6 +1080,7 @@ async def _stage_for_review(
         source_title=src.raw_title,
         source_channel=src.channel,
         source_duration_seconds=src.duration_seconds,
+        expected_duration_seconds=state.expected_duration,
         mb_recording_id=state.mb_recording_id,
         mb_release_id=state.mb_release_id,
         mb_release_group_id=state.mb_release_group_id,

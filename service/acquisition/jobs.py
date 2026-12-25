@@ -807,10 +807,13 @@ _GC_MAX_AGE_DAYS = 7
 # MB cache files untouched this long are pruned. Must stay past the 60-day cache TTL,
 # with room to spare: the JSON API still answers from an expired entry while it refreshes.
 _MB_CACHE_MAX_AGE_DAYS = 90
+# Phones that haven't asked for this long no longer have the app.
+_PUSH_DEVICE_MAX_AGE_DAYS = 90
 
 
 async def gc_staging(ctx: dict[str, object]) -> None:
-    """Periodic job: trash staging files for terminal jobs older than 7 days."""
+    """Daily clean-up: staging files of jobs settled over 7 days ago go to Trash, and
+    devices and MusicBrainz answers nobody uses any more are forgotten."""
     import os
     from datetime import timedelta
 
@@ -844,6 +847,17 @@ async def gc_staging(ctx: dict[str, object]) -> None:
                     logger.warning("gc_staging: could not trash %s: %s", path, exc)
             row.staging_path = None
             cleared += 1
+
+    try:
+        from service.push.devices import forget_silent_devices
+        async with session_factory() as session, session.begin():
+            forgotten = await forget_silent_devices(
+                session, timedelta(days=_PUSH_DEVICE_MAX_AGE_DAYS)
+            )
+        if forgotten:
+            logger.info("gc_staging: forgot %d devices that stopped asking", forgotten)
+    except Exception as exc:
+        logger.warning("gc_staging: device sweep failed: %s", exc)
 
     logger.info("gc_staging: cleared %d staging paths (%d files trashed)", cleared, trashed)
 

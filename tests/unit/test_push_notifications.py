@@ -10,6 +10,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from service.db.schema import (
@@ -21,6 +22,7 @@ from service.db.schema import (
 )
 from service.push.devices import (
     device_for_auth_header,
+    forget_silent_devices,
     hash_device_token,
     issue_device_token,
     revoke_device_token,
@@ -237,3 +239,21 @@ async def test_the_poll_records_that_the_device_asked(session) -> None:
     await pending_for_device(session, device)
 
     assert device.last_seen_at is not None
+
+
+@pytest.mark.asyncio
+async def test_devices_that_stopped_asking_are_forgotten(session):
+    for name, created, seen in [
+        ("in use", 400, 1), ("just installed", 1, None),
+        ("uninstalled", 400, 120), ("never asked", 120, None),
+    ]:
+        session.add(PushDevice(
+            id=name, token_hash=name, platform="android",
+            created_at=NOW - timedelta(days=created),
+            last_seen_at=None if seen is None else NOW - timedelta(days=seen),
+        ))
+    await session.flush()
+
+    assert await forget_silent_devices(session, timedelta(days=90)) == 2
+    left = set((await session.execute(select(PushDevice.id))).scalars())
+    assert left == {"in use", "just installed"}

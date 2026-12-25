@@ -1,66 +1,45 @@
+{% from "partials/media.html" import in_library, menu %}
 {% if candidates %}
 {% if not offset %}
-<div id="cloud-batch-bar" class="hidden"
-     style="display:flex;align-items:center;gap:10px;padding:6px 10px;margin-bottom:8px;border:1px solid var(--b1);border-radius:8px;background:var(--s2)">
-  <span id="cloud-batch-count" style="font-size:12px;font-weight:600;color:var(--t1)">0 selected</span>
-  <button type="button" class="btn btn-sm" onclick="cloudBatchGet()">Get selected</button>
-  <button type="button" class="btn btn-sm btn-ghost" style="margin-left:auto;font-size:12px"
-          onclick="document.querySelectorAll('.cloud-check:checked').forEach(function(cb){cb.checked=false});cloudBatchSync()">
-    Clear
-  </button>
+{# Shown while anything is ticked, which takes "Select" first (static/search.js). #}
+<div class="bulk-bar" id="cloud-batch-bar" hidden>
+  <button type="button" class="icon-btn" data-cloud-stop aria-label="Stop selecting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  <span id="cloud-batch-count">0 selected</span>
+  <button type="button" class="btn btn-sm" data-cloud-get>Get</button>
 </div>
 {% endif %}
 {% for c in candidates %}
-<div class="card search-track-card" id="cloud-{{ (offset|default(0)) + loop.index }}">
-  <input type="checkbox" class="cloud-check" title="Select for batch Get" aria-label="Select {{ c.title }} for download"
-         style="align-self:center;width:15px;height:15px;flex:none;accent-color:var(--primary)">
-  {% if c.thumbnail_url %}
-  <img class="result-thumb" src="{{ c.thumbnail_url }}" alt="" loading="lazy">
-  {% else %}
-  <div class="result-thumb result-thumb-empty">♪</div>
-  {% endif %}
-  <div class="card-info">
-    <div class="card-title">{{ c.title }}</div>
-    <div class="card-sub">
-      {{ c.artist }}{% if c.duration_seconds %} · {{ c.duration_seconds // 60 }}:{{ '%02d' % (c.duration_seconds % 60) }}{% endif %}
-      {% if c.owned_title %}
-      <span class="badge badge-done" style="margin-left:6px;vertical-align:1px"
-            title="Matches {{ c.owned_artist|e }} — {{ c.owned_title|e }} in your library">In library</span>
-      {% endif %}
-      {# On-demand quality probe — flat search results carry no format data,
-         so this fetches the real audio stream specs for just this video. #}
-      <button class="btn btn-sm btn-ghost"
-              hx-get="/search/cloud/quality?url={{ c.provider_ref|urlencode }}"
-              hx-target="this" hx-swap="outerHTML" hx-indicator="this"
-              style="font-size:12px;padding:1px 6px;margin-left:6px;vertical-align:1px"
-              title="Check the audio quality of this upload (codec / bitrate) before downloading">
-        kbps? <span class="htmx-indicator"><span class="spinner" style="width:8px;height:8px"></span></span>
-      </button>
-    </div>
-  </div>
-  <div class="card-actions">
-    <button class="play-btn" data-id="preview:{{ c.provider_ref|e }}"
+{% set row = 'cloud-' ~ ((offset|default(0)) + loop.index) %}
+<div class="list-row search-track-card" id="{{ row }}">
+  <input type="checkbox" class="cloud-check" aria-label="Select {{ c.title }}">
+  <span class="cover cover--md">{% if c.thumbnail_url %}<img src="{{ c.thumbnail_url }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}
+    <button class="play-btn play-btn--over" data-id="preview:{{ c.provider_ref|e }}"
             {% if c.thumbnail_url %}data-art="{{ c.thumbnail_url|e }}"{% endif %}
             onclick="playPreview('{{ c.provider_ref|e }}','{{ c.title|e }}')" title="Preview" aria-label="Preview {{ c.title }}">▶</button>
-    <a href="{{ c.provider_ref|e }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost" title="Open on YouTube">YouTube ↗</a>
-    <form hx-post="/api/acquire"
-          hx-target="#cloud-{{ (offset|default(0)) + loop.index }}"
-          hx-swap="outerHTML"
-          hx-disabled-elt="find button"
-          style="display:contents">
-      <input type="hidden" name="provider_name" value="ytdlp">
-      <input type="hidden" name="provider_ref" value="{{ c.provider_ref|e }}">
-      <input type="hidden" name="candidate_json" value="{{ c.candidate_json|e }}">
-      <input type="hidden" name="query" value="{{ q|e }}">
-      <button type="submit" class="btn btn-sm" aria-label="Get {{ c.title }}">Get track</button>
-    </form>
-  </div>
+  </span>
+  <span class="list-row__text">
+    <span class="list-row__title">{{ c.title }}</span>
+    <span class="list-row__sub">{% if c.owned_title %}{{ in_library() }} · {% endif %}{{ c.artist }}{% if c.duration_seconds %} · {{ c.duration_seconds // 60 }}:{{ '%02d' % (c.duration_seconds % 60) }}{% endif %}</span>
+  </span>
+  <form hx-post="/api/acquire" hx-target="#{{ row }}" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="provider_name" value="ytdlp">
+    <input type="hidden" name="provider_ref" value="{{ c.provider_ref|e }}">
+    <input type="hidden" name="candidate_json" value="{{ c.candidate_json|e }}">
+    <input type="hidden" name="query" value="{{ q|e }}">
+    <button type="submit" class="btn btn-sm btn-tonal" aria-label="Get {{ c.title }}">Get</button>
+  </form>
+  {% call menu('More about ' ~ c.title) %}
+    {# Search results say nothing about the audio, so this asks about just this one. #}
+    <button type="button" hx-get="/search/cloud/quality?url={{ c.provider_ref|urlencode }}" hx-target="this" hx-swap="outerHTML">Check audio quality</button>
+    <a href="{{ c.provider_ref|e }}" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
+    <button type="button" data-cloud-select>Select several</button>
+  {% endcall %}
 </div>
 {% endfor %}
 
 {% if candidates|length >= (limit|default(5)) %}
-<div id="cloud-load-more" style="padding:12px 0;text-align:center">
-  <button class="btn btn-sm btn-ghost"
+<div id="cloud-load-more" class="list-more">
+  <button class="btn btn-sm btn-text"
           hx-get="/search/cloud?q={{ q|urlencode }}&offset={{ (offset|default(0)) + (limit|default(5)) }}"
           hx-target="#cloud-load-more"
           hx-swap="outerHTML"
@@ -70,35 +49,6 @@
 </div>
 {% endif %}
 
-<script>
-// Batch Get: submit each selected card's own Get form (htmx swaps each card
-// into a job card independently). Redefined on every swap-in; the delegated
-// listeners are registered once.
-window.cloudBatchSync = function () {
-  var n = document.querySelectorAll('.cloud-check:checked').length;
-  var bar = document.getElementById('cloud-batch-bar');
-  if (!bar) return;
-  bar.classList.toggle('hidden', n === 0);
-  var lbl = document.getElementById('cloud-batch-count');
-  if (lbl) lbl.textContent = n + ' selected';
-};
-window.cloudBatchGet = function () {
-  document.querySelectorAll('.cloud-check:checked').forEach(function (cb) {
-    var card = cb.closest('.card');
-    var form = card && card.querySelector('form');
-    if (form) form.requestSubmit();
-  });
-};
-if (!window.__cloudBatchInit) {
-  window.__cloudBatchInit = true;
-  document.body.addEventListener('change', function (e) {
-    if (e.target && e.target.classList && e.target.classList.contains('cloud-check')) cloudBatchSync();
-  });
-  // Recount after cards are swapped out (batch Get) or a new page is appended
-  document.body.addEventListener('htmx:afterSettle', function () { cloudBatchSync(); });
-}
-</script>
-
 {% elif q %}
-<p class="empty" style="text-align:left;padding:24px 0">No YouTube results for "{{ q }}".</p>
+<p class="search-note">No tracks on YouTube match “{{ q }}”.</p>
 {% endif %}

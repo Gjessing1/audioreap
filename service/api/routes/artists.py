@@ -1,4 +1,4 @@
-"""Artist pages, images, merge, acquire-missing."""
+"""Artist pages, images, merge."""
 from __future__ import annotations
 
 import asyncio
@@ -13,10 +13,8 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from service.acquisition.queue import arq_pool, enqueue_album_from_mb
 from service.api.shared import (
     _LIST_PAGE,
-    _acquisition_batch_receipt,
     _do_scans,
     _error_badge,
     _etag_matches,
@@ -115,7 +113,7 @@ async def artist_page(
 ) -> HTMLResponse:
     """Artist page: owned tracks grouped by album.
 
-    The MusicBrainz discography loads after the page (artist_discography): cold,
+    The MusicBrainz discography loads after the page (discography_releases): cold,
     it is one rate-limited MB call per 100 release groups — 4.5 s for a large
     catalogue — and the page used to send nothing until that had finished.
     """
@@ -183,57 +181,6 @@ async def set_artist_visibility(
             level="warn",
         )
     return HTMLResponse("", headers={"HX-Redirect": f"/library/artists/{artist_id}"})
-
-
-@router.get("/library/artists/{artist_id}/discography", response_class=HTMLResponse)
-async def artist_discography(
-    request: Request,
-    artist_id: str,
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """HTMX partial: the artist page's MusicBrainz discography, owned releases marked."""
-    artist = await session.get(Artist, artist_id)
-    if artist is None:
-        raise HTTPException(404)
-
-    mb_release_groups: list[dict] = []
-    if artist.musicbrainz_artist_id:
-        albums_list = await _owned_album_groups(session, artist_id)
-        try:
-            from service.core.normalize import normalize as _norm
-            from service.metadata.musicbrainz import get_artist_release_groups
-            _, rgs = await asyncio.to_thread(
-                get_artist_release_groups, artist.musicbrainz_artist_id, settings.cache_dir
-            )
-            owned_album_titles = {_norm(a["album"].title) for a in albums_list if a["album"]}
-            # Map normalised album title → owned track count for the completion indicator
-            owned_title_counts: dict[str, int] = {
-                _norm(a["album"].title): len(a["tracks"])
-                for a in albums_list if a["album"]
-            }
-            # → a local track id per owned album so its cover thumb is local art
-            owned_title_covers: dict[str, str] = {
-                _norm(a["album"].title): a["tracks"][0].id
-                for a in albums_list if a["album"] and a["tracks"]
-            }
-            for rg in rgs:
-                owned = _norm(rg.title) in owned_album_titles
-                mb_release_groups.append({
-                    "release_group_id": rg.release_group_id,
-                    "title": rg.title,
-                    "year": rg.year,
-                    "release_type": rg.release_type,
-                    "owned": owned,
-                    "owned_track_count": owned_title_counts.get(_norm(rg.title), 0),
-                    "cover_track_id": owned_title_covers.get(_norm(rg.title)),
-                })
-        except Exception as exc:
-            logger.debug("Artist page MB lookup failed: %s", exc)
-
-    return templates.TemplateResponse(
-        request, "partials/artist_discography.html",
-        {"artist": artist, "mb_release_groups": mb_release_groups},
-    )
 
 
 @router.post("/library/artists/{artist_id}/delete", response_class=HTMLResponse)
@@ -438,6 +385,20 @@ async def _auto_artist_image(name: str) -> Path | None:
         except OSError:
             pass
         return None
+
+
+async def artist_portrait(name: str, size: int) -> Path | None:
+    """A picture of any artist, ours or not, at most ``size`` px wide. None without one."""
+    saved = _artist_dir(name) / "artist.jpg"
+    source = saved if saved.exists() else await _auto_artist_image(name)
+    if source is None:
+        return None
+    thumb = settings.cache_dir / "thumbs" / f"api_{source.parent.name}_{source.stem}_{size}.jpg"
+    if not thumb.exists() or thumb.stat().st_mtime < source.stat().st_mtime:
+        art = await asyncio.to_thread(source.read_bytes)
+        if await asyncio.to_thread(_resize_cover, art, size, thumb) is None:
+            return source
+    return thumb
 
 
 @router.get("/library/artists/{artist_id}/image", response_class=HTMLResponse)
@@ -645,124 +606,6 @@ async def upload_artist_image(
         f'style="width:80px;height:80px;object-fit:cover;border-radius:8px;display:block;margin-bottom:6px" '
         f'alt="{artist.name}">'
         f'<p style="font-size:12px;color:var(--success)">✓ Artist image saved — Navidrome rescan triggered.</p>'
-    )
-
-
-@router.post("/artist/{artist_id}/acquire-missing", response_class=HTMLResponse)
-async def artist_acquire_missing(
-    request: Request,
-    artist_id: str,
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Queue acquire_album_from_mb for every un-owned release group for this artist."""
-    from service.db.schema import Artist as _Artist
-    artist = await session.get(_Artist, artist_id)
-    if artist is None or not artist.musicbrainz_artist_id:
-        raise HTTPException(404)
-
-    try:
-        from service.core.normalize import normalize as _norm
-        from service.metadata.musicbrainz import get_artist_release_groups
-        _, rgs = await asyncio.to_thread(
-            get_artist_release_groups, artist.musicbrainz_artist_id, settings.cache_dir
-        )
-    except Exception as exc:
-        return _error_badge(f"MB lookup failed: {exc}")
-
-    # Find which release groups are already owned
-    owned_albums = (await session.execute(
-        select(Album).join(Album.tracks).join(Track.artist).where(Artist.id == artist_id)
-    )).unique().scalars().all()
-    owned_titles = {_norm(a.title) for a in owned_albums}
-    unowned = [rg for rg in rgs if _norm(rg.title) not in owned_titles]
-
-    if not unowned:
-        return HTMLResponse('<span class="badge-done">All release groups already owned ✓</span>')
-
-    from service.acquisition.album_pipeline import create_or_get_active_album_job
-    from service.core.models import AlbumCandidate
-    from service.db.schema import AlbumAcquisitionJob
-
-    batches: list[tuple[str, str, bool]] = []
-    for rg in unowned:
-        candidate = AlbumCandidate(
-            provider="ytdlp",
-            provider_ref=f"mbid:{rg.release_group_id}",
-            album_title=rg.title,
-            album_artist=artist.name,
-            tracks=[],
-        )
-        album_job_id, created = await create_or_get_active_album_job(
-            session,
-            provider_name="ytdlp",
-            album_ref=candidate.provider_ref,
-            album_candidate=candidate,
-            query=f"{artist.name} — {rg.title}",
-        )
-        batches.append((album_job_id, rg.release_group_id, created))
-    await session.commit()
-
-    queued_ids = {
-        album_job_id for album_job_id, _release_group_id, created in batches
-        if not created
-    }
-    failed_ids: list[str] = []
-    try:
-        async with arq_pool() as redis:
-            for album_job_id, release_group_id, created in batches:
-                if not created:
-                    continue
-                try:
-                    await enqueue_album_from_mb(
-                        redis,
-                        album_job_id,
-                        release_group_id=release_group_id,
-                        artist_name=artist.name,
-                    )
-                    queued_ids.add(album_job_id)
-                except Exception:
-                    failed_ids.append(album_job_id)
-    except Exception:
-        failed_ids.extend(
-            album_job_id for album_job_id, _release_group_id, created in batches
-            if created
-            and album_job_id not in queued_ids and album_job_id not in failed_ids
-        )
-
-    if failed_ids:
-        now = datetime.now(UTC).replace(tzinfo=None)
-        failed_rows = (await session.execute(
-            select(AlbumAcquisitionJob).where(AlbumAcquisitionJob.id.in_(failed_ids))
-        )).scalars().all()
-        for row in failed_rows:
-            row.state = "failed"
-            row.updated_at = now
-        await session.commit()
-
-    first_id = batches[0][0]
-    return _acquisition_batch_receipt(
-        request,
-        batch_id=first_id,
-        title=f"{artist.name} discography",
-        queued_count=len(queued_ids),
-        owned_count=len(rgs) - len(unowned),
-        failed_count=len(failed_ids),
-        jobs_anchor=f"album-{first_id}",
-        unit="release",
-        retry_url="/discography/retry-albums" if failed_ids else None,
-        retry_ids=failed_ids,
-        failed_items=[
-            {
-                "id": album_job_id,
-                "title": next(
-                    (rg.title for rg in unowned if rg.release_group_id == release_group_id),
-                    "Album",
-                ),
-                "artist": artist.name,
-            }
-            for album_job_id, release_group_id, _created in batches
-            if album_job_id in failed_ids
-        ],
     )
 
 

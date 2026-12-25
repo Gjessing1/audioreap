@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from service.acquisition import queue
-from service.api.routes import acquire, discography, jobs
+from service.api.routes import acquire, discography, jobs, pictures
 from service.api.shared import _acquisition_receipt
 from service.api.webui import router
 from service.config import settings
@@ -35,7 +35,7 @@ from service.db.schema import (
     TrackFile,
 )
 from service.db.session import get_session
-from service.metadata import artwork, musicbrainz
+from service.metadata import artwork, musicbrainz, suggest
 from service.navidrome import client as navidrome
 from service.providers import ytdlp
 from tests.unit.test_jobs_triage import _row
@@ -85,18 +85,79 @@ async def cloud(*args, **kwargs):
     return candidates()
 
 
-async def releases(*args):
-    return "Daft Punk", [dict(title="TRON: Legacy — The Complete Original Motion Picture Soundtrack (Deluxe Edition)",
-        release_group_id="release-demo", release_type="Album", year=2010, owned=False,
-        owned_track_count=0, cover_track_id=None)], ["Album", "Single", "EP"]
+def _id(n):
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+RELEASES = [musicbrainz.MBReleaseGroup(_id(n), title, year, kind, official) for n, (title, year, kind, official) in enumerate([
+    ("Homework", 1997, "Album", True), ("Discovery", 2001, "Album", True),
+    ("Human After All", 2005, "Album", True), ("Random Access Memories", 2013, "Album", True),
+    ("Random Access Memories (10th Anniversary Edition)", 2023, "Album", True),
+    ("Homework (25th Anniversary Edition)", 2022, "Album", True),
+    ("TRON: Legacy — Original Motion Picture Soundtrack (Deluxe Edition)", 2010, "Soundtrack", True),
+    ("Alive 1997", 2001, "Live", True), ("Alive 2007", 2007, "Live", True),
+    ("Musique, Volume 1: 1993–2005", 2006, "Compilation", True),
+    ("Da Funk", 1995, "Single", True), ("Around the World", 1997, "Single", True),
+    ("One More Time", 2000, "Single", True), ("Get Lucky", 2013, "Single", True),
+    ("Live at Coachella", 2006, "Album", False), ("Rare Demos", None, "Album", False),
+])]
+
+
+def release_groups(mbid, cache_dir=None, max_age=None):
+    return "Daft Punk", RELEASES
+
+
+def album_search(q, limit=12, cache_dir=None):
+    return [musicbrainz.MBReleaseGroupMatch(
+        release_group_id=rg.release_group_id, title=rg.title, artist="Daft Punk",
+        release_type=rg.release_type, year=str(rg.year or ""), disambiguation="",
+    ) for rg in RELEASES[:7]]
+
+
+def related(mbid, cache_dir=None):
+    return [musicbrainz.MBRelatedArtist(_id(100 + n), name, relation, "", description, kind)
+            for n, (name, relation, description, kind) in enumerate([
+        ("Thomas Bangalter", "member", "Former member of Daft Punk (keyboard)", "group"),
+        ("Guy-Manuel de Homem-Christo", "member", "Former member of Daft Punk", "group"),
+        ("Darlin’", "member", "Daft Punk was a member", "group"),
+        ("Nile Rodgers", "supporting musician", "Has played with Daft Punk (guitar)", "guest")])]
+
+
+SIMILAR = ["Justice", "Cassius", "Fatboy Slim", "The Chemical Brothers", "Moby", "Étienne de Crécy",
+           "Yuksek", "Kavinsky", "Daft Punk"]
+
+
+async def picture(name, size):
+    """Most artists have one; "Moby" stands for those that don't."""
+    return None if name == "Moby" else await _colour(f"artist-{name}")
+
+
+async def group_cover(release_group_id, cache_dir):
+    return None if release_group_id == RELEASES[-1].release_group_id else await _colour(release_group_id)
+
+
+async def _colour(key):
+    path = AUDIT_DIR / f"{abs(hash(key))}.jpg"
+    if not path.exists():
+        colour = ["0x7a3b2e", "0x2e4a7a", "0x33604a", "0x6a5a2c", "0x5a2e6a", "0x2c6268"][abs(hash(key)) % 6]
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={colour}:s=300x300:d=1",
+                        "-frames:v", "1", str(path)], check=True)
+    return path
 
 
 acquire._search_cloud_candidates = cloud
-discography._release_entries = releases
-musicbrainz.search_artists = lambda *args: [SimpleNamespace(
+musicbrainz.search_artists = discography.search_artists = lambda *args: [SimpleNamespace(
     artist_id=f"artist-{i}", name=name, disambiguation=detail, score=score,
 ) for i, (name, detail, score) in enumerate(ARTISTS)]
-musicbrainz.get_related_artists = lambda *args: []
+musicbrainz.search_artists_by_tag = lambda *args: [musicbrainz.MBArtist(
+    _id(200 + i), name, detail or None, score, tags=["electronic", "house"],
+) for i, (name, detail, score) in enumerate(ARTISTS)]
+musicbrainz.search_albums = album_search
+discography.get_artist_release_groups = release_groups
+discography.get_related_artists = suggest.get_related_artists = related
+discography.get_similar_artists = suggest.get_similar_artists = lambda name, cache_dir=None: SIMILAR
+pictures.artist_portrait = picture
+pictures.release_group_cover = group_cover
 ytdlp.yt_search_ranked = lambda *args, **kwargs: [dict(
     title=title, artist="Daft Punk Official", channel="Daft Punk Official", duration_seconds=223,
     provider_ref=f"https://youtu.be/demo{i}", score=.93 - i / 10, is_official=not i, is_explicit=False,
@@ -104,7 +165,7 @@ ytdlp.yt_search_ranked = lambda *args, **kwargs: [dict(
 ) for i, title in enumerate(TITLES)]
 musicbrainz.get_release_group_tracks = lambda *args: SimpleNamespace(
     album_title="TRON: Legacy — The Complete Original Motion Picture Soundtrack (Deluxe Edition)",
-    album_artist="Daft Punk", release_id="release-demo", is_compilation=False,
+    artist="Daft Punk", release_id="release-demo", is_compilation=False, year=2010,
     tracks=[SimpleNamespace(recording_id=f"recording-{i}", title=title, number=i + 1,
                             disc=1, duration_seconds=223 + i, artist="Daft Punk")
             for i, title in enumerate([*TITLES[:2], "Derezzed — Extended Cinematic Reprise",
@@ -162,9 +223,9 @@ async def lifespan(app):
     settings.music_dir.mkdir(parents=True)
     now = datetime.now(UTC).replace(tzinfo=None)
     async with sessions() as session:
-        artist = Artist(id="artist-library", name="Daft Punk", created_at=now, updated_at=now)
+        artist = Artist(id="artist-library", name="Daft Punk", musicbrainz_artist_id="artist-0", created_at=now, updated_at=now)
         album = Album(id="album-library", title="TRON: Legacy — Original Motion Picture Soundtrack (Deluxe Edition)",
-                      artist=artist, year=2010, created_at=now, updated_at=now)
+                      artist=artist, year=2010, mb_release_group_id=_id(6), created_at=now, updated_at=now)
         session.add_all([artist, album])
         for i in range(8):
             track = Track(id=f"local-{i}", title=TITLES[i % 5], artist=artist, album=album,
@@ -183,6 +244,7 @@ async def lifespan(app):
                     "artist": "Daft Punk", "album": "Discovery", "mb_match_source": "text_search",
                     "source_title": TITLES[0], "source_channel": "Daft Punk Official",
                     "source_url": "https://www.youtube.com/watch?v=demo1234567", "source_duration_seconds": 327,
+                    "expected_duration_seconds": 223,
                     **extra}
             path = settings.staging_dir / f"{name}.wav"
             if name != "missing":
@@ -215,20 +277,30 @@ async def lifespan(app):
             path = settings.staging_dir / f"long-{i}.wav"
             shutil.copyfile(ROOT / "tests/fixtures/audio/tone_1s.wav", path)
             meta = {**_meta(), "title": song, "artist": "Daft Punk", "album": "Discovery", "year": 2001,
-                    "track_number": i + 1, "mb_release_id": "release-disc", "source_title": f"Daft Punk - {song}",
+                    "track_number": i + 1, "mb_release_id": "release-disc", "source_title": f"Daft Punk - {song}" + (" (Live 2007)" if i == 8 else ""),
+                    "source_duration_seconds": 192 if i == 8 else 224,
                     "mb_match_source": "locked_recording", "mb_from_acoustid": i != 6,
                     "acoustid_confidence": .97 - i / 200,
                     "force_staging_reason": "Expected 4:58, got 3:12" if i == 8 else None}
             row = _row(f"demo-long-{i}", "needs_review", now, staging_path=path, meta=meta)
             row.album_job_id, row.requested_by = "demo-long", "listener"
+            row.candidate_json = TrackCandidate(
+                provider="ytdlp", provider_ref="https://youtu.be/long", title=song, artist="Daft Punk",
+                album="Discovery", duration_seconds=298 if i == 8 else 224,
+                mb_recording_id=f"recording-{i}", album_locked=True).model_dump_json()
             session.add(row)
-        session.add(AlbumAcquisitionJob(id="demo-running", provider="musicbrainz", album_ref="release-tron",
+        session.add(AlbumAcquisitionJob(id="demo-running", provider="musicbrainz", album_ref=f"mbid:{_id(0)}",
             album_title="Homework", album_artist="Daft Punk", track_count=3, state="running",
             created_at=now, updated_at=now))
         for i, state in enumerate(("downloading", "queued", "processing")):
             row = _row(f"demo-running-{i}", state, now)
             row.album_job_id = "demo-running"
             session.add(row)
+        # Still waiting for its track list, and one that never got it.
+        for name, state in (("fetching", "queued"), ("lost", "failed")):
+            session.add(AlbumAcquisitionJob(id=f"demo-{name}", provider="ytdlp", album_ref=f"mbid:{_id(3 if state == 'queued' else 2)}",
+                album_title=RELEASES[3 if state == "queued" else 2].title, album_artist="Daft Punk",
+                state=state, created_at=now, updated_at=now))
         session.add(ReplacementRequest(id="demo-mark", song_id="song", title="Around the World",
                                        artist="Daft Punk", album="Homework", requested_by="listener",
                                        reason="live", note="Sounds like the Alive 2007 version",

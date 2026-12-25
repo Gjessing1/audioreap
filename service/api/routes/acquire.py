@@ -1,12 +1,13 @@
 """Acquire pages: root redirect, provider search, cloud search, URL acquire."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -15,6 +16,7 @@ from service.acquisition.queue import queue_candidate
 from service.api.shared import _acquire_ctx, _acquisition_receipt, templates
 from service.config import settings
 from service.core.models import TrackCandidate, TrackQuality, TrackRef
+from service.core.normalize import normalize
 from service.db.schema import AcquisitionJobRow, Artist, Track
 from service.db.session import get_session
 from service.providers.ytdlp import explicit_score as _explicit_score
@@ -32,9 +34,10 @@ async def root() -> RedirectResponse:
 @router.get("/acquire", response_class=HTMLResponse)
 async def acquire_page(
     request: Request, q: str = "", session: AsyncSession = Depends(get_session), artist: str = ""
-) -> HTMLResponse:
+) -> Response:
+    if artist:  # where an artist's albums used to be shown
+        return RedirectResponse(f"/discography/{quote(artist, safe='')}")
     ctx = await _acquire_ctx(request, q, "search", session)
-    ctx["search_artist"] = artist
     return templates.TemplateResponse(request, "acquire.html", ctx)
 
 
@@ -118,8 +121,6 @@ async def search_results(
     q: str = "",
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    from service.core.normalize import normalize as _norm
-
     tracks: list[TrackRef] = []
     if q:
         # Split query into meaningful tokens (skip single-char stopwords).
@@ -146,7 +147,7 @@ async def search_results(
 
         # Score by how many tokens appear in the combined "artist title" string
         def _score(row: Track) -> int:
-            haystack = _norm(f"{row.artist.name} {row.title}").lower()
+            haystack = normalize(f"{row.artist.name} {row.title}").lower()
             return sum(1 for tok in tokens if tok in haystack)
 
         rows_sorted = sorted(rows, key=_score, reverse=True)[:30]
@@ -169,7 +170,6 @@ async def _find_owned_match(
     title/artist/duration check (matcher.is_confident_match) over a small
     ILIKE-prefiltered pool — cheap enough to run per result card.
     """
-    from service.core.normalize import normalize
     from service.search.matcher import DEDUP_THRESHOLD, track_similarity
 
     tokens = [t for t in normalize(title).split() if len(t) >= 3]
@@ -286,22 +286,50 @@ async def unified_musicbrainz_results(
     q: str = "",
 ) -> HTMLResponse:
     """MusicBrainz branch of the global unified-search command bar."""
-    return await _artist_search_results(request, q, "partials/jump_musicbrainz_results.html")
+    return await _artist_search_results(request, q, "partials/jump_musicbrainz_results.html", set())
 
 
 @router.get("/search/artists", response_class=HTMLResponse)
-async def acquire_artist_results(request: Request, q: str = "") -> HTMLResponse:
-    return await _artist_search_results(request, q, "partials/acquire_artist_results.html")
+async def acquire_artist_results(
+    request: Request, q: str = "", session: AsyncSession = Depends(get_session)
+) -> HTMLResponse:
+    from service.api.routes.discography import owned_artist_names
+
+    return await _artist_search_results(
+        request, q, "partials/acquire_artist_results.html", await owned_artist_names(session)
+    )
 
 
-async def _artist_search_results(request: Request, q: str, template: str) -> HTMLResponse:
+@router.get("/search/albums", response_class=HTMLResponse)
+async def acquire_album_results(
+    request: Request, q: str = "", session: AsyncSession = Depends(get_session)
+) -> HTMLResponse:
+    from service.library.ownership import owned_matches
+    from service.metadata.backoff import TransientError
+    from service.metadata.musicbrainz import search_albums
+
+    q = q.strip()
+    if len(q) < 2:
+        return HTMLResponse("")
+    try:
+        albums = await asyncio.to_thread(search_albums, q, 12, settings.cache_dir)
+        error = None
+    except TransientError:
+        albums, error = [], "MusicBrainz is unavailable right now."
+    return templates.TemplateResponse(
+        request, "partials/acquire_album_results.html",
+        {"albums": albums, "q": q, "error": error, "owned": await owned_matches(session, albums)},
+    )
+
+
+async def _artist_search_results(
+    request: Request, q: str, template: str, owned: set[str]
+) -> HTMLResponse:
     q = q.strip()
     if len(q) < 2:
         return HTMLResponse("")
 
     try:
-        import asyncio
-
         from service.metadata.musicbrainz import search_artists
 
         artists = await asyncio.to_thread(search_artists, q, 8, settings.cache_dir)
@@ -314,7 +342,10 @@ async def _artist_search_results(request: Request, q: str, template: str) -> HTM
     return templates.TemplateResponse(
         request,
         template,
-        {"artists": artists, "q": q, "error": error},
+        {
+            "artists": artists, "q": q, "error": error,
+            "owned_ids": {a.artist_id for a in artists if normalize(a.name) in owned},
+        },
     )
 
 
@@ -353,7 +384,6 @@ async def cloud_quality_probe(url: str = "") -> HTMLResponse:
     a download would actually get — the deciding signal between an official
     audio upload and a low-bitrate rip of the same track.
     """
-    import asyncio
     import html as _html
 
     from service.providers.ytdlp import probe_source_quality

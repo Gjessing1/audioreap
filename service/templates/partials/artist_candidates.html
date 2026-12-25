@@ -1,7 +1,0 @@
-{% if artists %}
-<div class="section-title">Artists matching “{{ q }}”</div>
-{% set artist_search_mode = 'discover' %}
-{% include "partials/artist_matches.html" %}
-{% elif q %}
-<p class="empty">No artists found on MusicBrainz for "{{ q }}".</p>
-{% endif %}

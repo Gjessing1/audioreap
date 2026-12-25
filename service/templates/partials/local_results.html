@@ -1,33 +1,25 @@
+{% from "partials/media.html" import in_library %}
 {% macro library_match(t) %}
-<div class="card search-library-card" id="track-{{ t.internal_id }}" data-state="done">
-  <button class="play-btn"
-          data-id="{{ t.internal_id }}"
-          onclick="playTrack('{{ t.internal_id }}','{{ t.title|e }}')" aria-label="Play {{ t.title }}"
-          {% if t.status != 'available' %}disabled title="File missing"{% endif %}>▶</button>
-  <div class="card-info">
-    <div class="card-title">{{ t.title }}</div>
-    <div class="card-sub">
-      {{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}
-      {% if t.quality %}
-      · <span style="font-family:var(--font-mono);font-size:12px;color:var(--t4)">{{ t.quality.codec }}{% if t.quality.bitrate_kbps %} {{ t.quality.bitrate_kbps }}k{% endif %}</span>
-      {% endif %}
-    </div>
-  </div>
-  <div class="card-actions">
-    <span class="badge badge-local">In library</span>
-  </div>
+<div class="list-row search-library-card" id="track-{{ t.internal_id }}">
+  <span class="cover cover--md"><img src="/library/tracks/{{ t.internal_id }}/cover-art?size=96" loading="lazy" alt="" onerror="artFallback(this)">
+    <button class="play-btn play-btn--over" data-id="{{ t.internal_id }}"
+            onclick="playTrack('{{ t.internal_id }}','{{ t.title|e }}')" aria-label="Play {{ t.title }}"
+            {% if t.status != 'available' %}disabled title="File missing"{% endif %}>▶</button>
+  </span>
+  <span class="list-row__text">
+    <span class="list-row__title">{{ t.title }}</span>
+    <span class="list-row__sub">{{ in_library() }} · {{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}</span>
+  </span>
 </div>
 {% endmacro %}
 {% if tracks %}
-{% for t in tracks[:5] %}{{ library_match(t) }}{% endfor %}
-{% if tracks|length > 5 %}
+{% for t in tracks[:4] %}{{ library_match(t) }}{% endfor %}
+{% if tracks|length > 4 %}
 <details class="search-more">
-  <summary>Show {{ tracks|length - 5 }} more library matches</summary>
-  {% for t in tracks[5:] %}{{ library_match(t) }}{% endfor %}
+  <summary>{{ tracks|length - 4 }} more in your library</summary>
+  {% for t in tracks[4:] %}{{ library_match(t) }}{% endfor %}
 </details>
 {% endif %}
 {% elif q %}
-<p class="empty" style="text-align:left;padding:20px 0">
-  No local matches for "<strong>{{ q }}</strong>".
-</p>
+<p class="search-note search-note--library">No tracks in your library match “{{ q }}”.</p>
 {% endif %}

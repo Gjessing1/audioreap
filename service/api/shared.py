@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import delete as sa_delete, select
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from service.config import settings
@@ -210,9 +210,27 @@ async def _do_scans() -> None:
     _schedule_auto_scan()
 
 
+# Something to press for a library too small, or too narrow, to fill the row.
+_COMMON_GENRES = (
+    "Rock", "Electronic", "Hip hop", "Jazz", "Folk", "Metal", "Classical", "Soul", "Pop", "Ambient",
+)
+
+
+async def _genre_tiles(session: AsyncSession, count: int = 10) -> list[str]:
+    """The library's genres, the most common first, filled up with well-known ones."""
+    ours = (await session.execute(
+        select(Track.genre)
+        .where(Track.genre.is_not(None), Track.genre != "")
+        .group_by(Track.genre).order_by(func.count(Track.id).desc()).limit(count)
+    )).scalars().all()
+    tiles: dict[str, str] = {}
+    for genre in (*ours, *_COMMON_GENRES):
+        tiles.setdefault(genre.strip().lower(), genre.strip())
+    return list(tiles.values())[:count]
+
+
 async def _acquire_ctx(request: Request, q: str, active_section: str, session: AsyncSession) -> dict:
     """Build context dict shared by the /acquire page."""
-    from sqlalchemy import func as sa_func
     rows = (
         await session.execute(
             select(PlaylistImport).order_by(PlaylistImport.created_at.desc()).limit(10)
@@ -222,7 +240,7 @@ async def _acquire_ctx(request: Request, q: str, active_section: str, session: A
     import_states: dict[str, str] = {}
     if rows:
         active_counts = (await session.execute(
-            select(AcquisitionJobRow.playlist_import_id, sa_func.count())
+            select(AcquisitionJobRow.playlist_import_id, func.count())
             .where(
                 AcquisitionJobRow.playlist_import_id.in_([r.id for r in rows]),
                 AcquisitionJobRow.state.in_(list(_ACTIVE)),
@@ -239,6 +257,7 @@ async def _acquire_ctx(request: Request, q: str, active_section: str, session: A
         "imports": rows,
         "import_states": import_states,
         "spotify_enabled": bool(settings.spotify_client_id),
+        "genres": await _genre_tiles(session),
     }
 
 

@@ -1,0 +1,10 @@
+{# Instead of an artist's releases, while they can't be shown. #}
+<div class="search-note" role="status"{% if looking|default(false) %} hx-get="{{ retry_url }}" hx-trigger="load delay:2s" hx-target="closest [data-releases]" hx-swap="innerHTML"{% endif %}>
+  {% if looking|default(false) %}
+  <span class="spinner"></span> Asking MusicBrainz. The first time takes a while for artists with many releases…
+  {% else %}
+  {{ message }}
+  {% if action|default(none) %}<a class="btn btn-sm btn-text" href="{{ action[1] }}">{{ action[0] }}</a>
+  {% elif retry_url|default(none) %}<button type="button" class="btn btn-sm btn-text" hx-get="{{ retry_url }}" hx-target="closest [data-releases]">Try again</button>{% endif %}
+  {% endif %}
+</div>

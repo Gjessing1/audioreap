@@ -19,28 +19,39 @@
   <p class="empty">Spotify links work for playlists only. Search for the track or album by name instead.</p>
   {% endif %}
 {% else %}
-  <nav class="search-shortcuts" aria-label="Search result sections">
-    <a href="#search-artist-section">Artists</a>
-    <a href="#search-youtube-section">YouTube</a>
-    <a href="#search-library-section">Library</a>
-  </nav>
-  <section class="acquire-artists" id="search-artist-section" aria-label="Artist matches">
-    <div class="section-title">Artists</div>
-    <div id="search-artists" hx-get="/search/artists?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
-      <p class="search-loading" role="status"><span class="spinner"></span> Finding artists…</p>
+  {# What is shown is chosen here (static/search.js); everything is searched for either way. #}
+  <div class="search-found" id="search-found">
+    <div class="chip-row" role="group" aria-label="Show">
+      {% for value, label in [('', 'All'), ('artists', 'Artists'), ('albums', 'Albums'), ('tracks', 'Tracks')] %}
+      <button type="button" class="chip{% if not value %} chip--on{% endif %}" data-show="{{ value }}" aria-pressed="{{ 'false' if value else 'true' }}">{{ label }}</button>
+      {% endfor %}
     </div>
-  </section>
-  <div class="search-columns">
-    <section class="search-col" id="search-youtube-section" aria-label="YouTube matches">
-      <div class="section-title">YouTube</div>
-      <div id="cloud-results" data-play-scope hx-get="/search/cloud?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
-        <p class="search-loading" role="status"><span class="spinner"></span> Searching YouTube…</p>
+    <section class="search-section" data-section="artists" aria-labelledby="found-artists">
+      <h2 class="section-title" id="found-artists">Artists</h2>
+      <div id="search-artists" hx-get="/search/artists?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
+        <p class="search-note" role="status"><span class="spinner"></span> Finding artists…</p>
       </div>
     </section>
-    <section class="search-col" id="search-library-section" aria-label="Library matches">
-      <div class="section-title">Library</div>
-      <div id="local-results" data-play-scope hx-get="/search/results?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
-        <p class="search-loading" role="status"><span class="spinner"></span> Searching your library…</p>
+    <section class="search-section" data-section="albums" aria-labelledby="found-albums">
+      <h2 class="section-title" id="found-albums">Albums</h2>
+      <div id="search-albums" hx-get="/search/albums?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
+        <p class="search-note" role="status"><span class="spinner"></span> Finding albums…</p>
+      </div>
+    </section>
+    <section class="search-section" data-section="tracks" aria-labelledby="found-tracks">
+      <div class="section-head">
+        <h2 class="section-title" id="found-tracks">Tracks</h2>
+        <div class="segmented segmented--sm" role="radiogroup" aria-label="Tracks from">
+          {% for value, label in [('', 'All'), ('library', 'Library'), ('youtube', 'YouTube')] %}
+          <label><input type="radio" name="track-source" value="{{ value }}"{% if not value %} checked{% endif %}><span>{{ label }}</span></label>
+          {% endfor %}
+        </div>
+      </div>
+      <div id="local-results" data-source="library" data-play-scope hx-get="/search/results?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
+        <p class="search-note" role="status"><span class="spinner"></span> Searching your library…</p>
+      </div>
+      <div id="cloud-results" data-source="youtube" data-play-scope hx-get="/search/cloud?q={{ q|urlencode }}" hx-trigger="load" hx-swap="innerHTML">
+        <p class="search-note" role="status"><span class="spinner"></span> Searching YouTube…</p>
       </div>
     </section>
   </div>

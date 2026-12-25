@@ -10,10 +10,10 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import update
 
+from service.acquisition.album_status import IN_FLIGHT, album_requests, status_json, utc_now
 from service.acquisition.queue import queue_candidate
 from service.api.routes.acquire import _search_cloud_candidates
 from service.api.routes.discography import queue_release, queue_release_track
-from service.api.v1.albums import IN_FLIGHT, album_requests, status_json, utc_now
 from service.api.v1.auth import ApiUser
 from service.api.v1.common import Mbid, Session, User
 from service.api.v1.discovery import SearchText, hidden_artist, load_release

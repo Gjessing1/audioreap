@@ -205,6 +205,44 @@
     }
   });
 
+  /* Sideways through the review goes to the next or the previous track. What moves
+     sideways by itself, and the screen's edges (Android's Back), are left alone. */
+  (function () {
+    const EDGE = 28, FAR = 72;
+    let start = null, dx = 0, sideways = null;
+    const review = () => detail.querySelector('.review-detail');
+    const settle = () => { const el = review(); if (el) el.style.transform = ''; };
+    detail.addEventListener('touchstart', (event) => {
+      start = null; dx = 0; sideways = null;
+      const { clientX, clientY } = event.touches[0];
+      if (event.touches.length > 1 || clientX < EDGE || clientX > window.innerWidth - EDGE) return;
+      if (event.target.closest('input, select, textarea, dialog, .chip-row')) return;
+      start = { x: clientX, y: clientY };
+    }, { passive: true });
+    detail.addEventListener('touchmove', (event) => {
+      if (!start || sideways === false) return;
+      dx = event.touches[0].clientX - start.x;
+      const dy = event.touches[0].clientY - start.y;
+      if (sideways === null) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        sideways = Math.abs(dx) > Math.abs(dy) * 1.4;
+        if (!sideways) return;
+      }
+      event.preventDefault();
+      // With no track on that side it gives a little and comes back.
+      const el = review();
+      if (el) el.style.transform = 'translateX(' + (neighbour(dx < 0 ? 1 : -1) ? dx : dx / 5) + 'px)';
+    }, { passive: false });
+    detail.addEventListener('touchend', () => {
+      if (!start || !sideways) return;
+      start = null;
+      const row = Math.abs(dx) >= FAR ? neighbour(dx < 0 ? 1 : -1) : null;
+      if (row) openReview(row.dataset.jobId);
+      else settle();
+    });
+    detail.addEventListener('touchcancel', () => { start = null; settle(); });
+  })();
+
   /* Two quick steps can be answered out of order; only the last one asked for counts. */
   document.body.addEventListener('htmx:beforeSwap', (event) => {
     const info = event.detail;
@@ -247,6 +285,7 @@
   leaving.hidden = true;
   detail.after(leaving);
   function leaveReview() {
+    if (openId) window.audioreapStopPreview('staged:' + openId);
     if (detail.dataset.settling && detail.firstElementChild) leaving.append(detail.firstElementChild);
     delete detail.dataset.settling;
   }

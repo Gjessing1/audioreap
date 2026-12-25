@@ -5,9 +5,11 @@ Returns raw JPEG/PNG bytes or None.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import struct
+import time
 from pathlib import Path
 
 import httpx
@@ -114,3 +116,38 @@ async def fetch_artwork(
         cache_path.write_bytes(art)
 
     return art
+
+
+_MISS_TTL = 7 * 86400
+# A discography asks for every cover at once; Cover Art Archive shouldn't see that.
+_fetching = asyncio.Semaphore(4)
+
+
+async def release_group_cover(release_group_id: str, cache_dir: Path) -> Path | None:
+    """The front cover of an album we may not have: the cached file, fetched on first use.
+    None when there is none; raises TransientError when that can't be known now."""
+    base = cache_dir / "artwork"
+    cover = base / f"rg_{release_group_id}.jpg"
+    miss = base / f"rg_{release_group_id}.miss"
+    if cover.exists():
+        return cover
+    if miss.exists() and time.time() - miss.stat().st_mtime < _MISS_TTL:
+        return None
+    async with _fetching:
+        if cover.exists():
+            return cover
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            resp = await get_with_backoff(
+                client,
+                f"https://coverartarchive.org/release-group/{release_group_id}/front-500",
+                retries=1,
+                label="CAA release group",
+            )
+        base.mkdir(parents=True, exist_ok=True)
+        if resp is None or not resp.headers.get("content-type", "").startswith("image/"):
+            miss.touch()
+            return None
+        tmp = cover.with_suffix(".tmp")
+        tmp.write_bytes(resp.content)
+        tmp.replace(cover)
+        return cover

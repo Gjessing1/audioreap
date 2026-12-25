@@ -15,11 +15,14 @@
     {% endif %}
   </div>
   {% if visibility_on %}
-  {# Shared vs private library. A choice in an album batch applies to the whole
-     album (job_set_visibility stores it on every sibling still in review). #}
+  {# Shared vs private library. #}
   <div class="rv-vis">
     <span class="rv-vis-label" id="rv-vis-label-{{ job_id }}">Visible to</span>
-    {% if visibility_locked %}
+    {% if in_album_batch %}
+    {# Decided for the album, in the list. #}
+    <span class="rv-vis-fixed">{{ 'Only me' if is_private else 'Everyone' }}</span>
+    <span class="rv-dest-note">{% if visibility_locked %}like the rest of the album{% else %}follows the album; change it in the list{% endif %}</span>
+    {% elif visibility_locked %}
     <span class="rv-vis-fixed">{{ 'Only me' if is_private else 'Everyone' }}</span>
     <span class="rv-dest-note">
       {%- if visibility_reason == 'compilation' -%}
@@ -44,13 +47,7 @@
       {% endfor %}
     </div>
     <span class="rv-dest-note">
-      {%- if visibility_reason == 'artist_folder' -%}
-        the artist is already in the private library
-      {%- elif visibility_reason == 'chosen' and in_album_batch -%}
-        applies to the whole album
-      {%- elif visibility_reason == 'default' and in_album_batch -%}
-        decides for the whole album
-      {%- endif -%}
+      {%- if visibility_reason == 'artist_folder' %}the artist is already in the private library{% endif -%}
     </span>
     {% endif %}
   </div>

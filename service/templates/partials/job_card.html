@@ -9,7 +9,7 @@
      data-state="{{ job.state }}"
      {% if running %}
      data-selectable
-     hx-get="/jobs/status/{{ job.id }}"
+     hx-get="/jobs/status/{{ job.id }}{% if in_batch|default(false) %}?in_batch=true{% endif %}"
      hx-trigger="every 3s"
      hx-target="#job-{{ job.id }}"
      hx-swap="outerHTML"
@@ -19,9 +19,14 @@
          aria-label="Select {{ job.track_ref.title }}">
   {% endif %}
 
+  {# Inside an album or a playlist the picture is on its heading. #}
+  {% if not in_batch|default(false) %}
+  {% set picture = art|default('', true) or (job_art|default({})).get(job.id, '') %}
+  <span class="cover" aria-hidden="true">{% if picture %}<img src="{{ picture }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}</span>
+  {% endif %}
   <div class="job-row__text">
     <div class="job-row__title">{{ job.track_ref.title }}</div>
-    <div class="job-row__sub">{{ job.track_ref.artist }}{% if job.track_ref.album %} · {{ job.track_ref.album }}{% endif %}</div>
+    {% if not in_batch|default(false) %}<div class="job-row__sub">{{ job.track_ref.artist }}{% if job.track_ref.album %} · {{ job.track_ref.album }}{% endif %}</div>{% endif %}
     {% if job.state == 'failed' %}
     <div class="job-row__sub job-row__sub--danger">{{ job.error or 'Failed' }}</div>
     {% elif job.state == 'cancelled' %}
@@ -70,11 +75,12 @@
     {% endif %}
 
     {% if job.state in ('queued','waiting','downloading','processing','tagging','importing') %}
-    <button type="button" class="btn btn-sm btn-ghost"
+    <button type="button" class="icon-btn"
             hx-post="/jobs/cancel/{{ job.id }}"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML"
-            hx-confirm="Cancel this job?">Cancel</button>
+            hx-confirm="Cancel this job?"
+            aria-label="Cancel {{ job.track_ref.title }}">✕</button>
     {% endif %}
 
     {% if not running %}

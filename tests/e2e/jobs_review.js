@@ -32,7 +32,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     ok('no focus-shortcut: "a" and "r" do nothing', await (async () => { const n = m.posts.length; await m.keyboard.press('a'); await m.keyboard.press('r'); await m.waitForTimeout(200); return m.posts.length === n; })());
   });
   await step('drafts', async () => {
-    await m.click('#open-demo-long-3'); await m.click('text=Edit details');
+    await m.click('#open-demo-long-3'); await m.click('[data-sheet-open^="edit-sheet"]');
     await m.fill('#rv-title-demo-long-3', 'Edited title'); await m.press('#rv-title-demo-long-3', 'Enter'); await m.waitForTimeout(200);
     ok('Enter closes the editor and saves nothing', !(await m.locator('dialog[open]').count()) && !m.posts.length, m.posts);
     ok('summary follows', await m.textContent('.review-title') === 'Edited title');
@@ -44,6 +44,44 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     ok('row says edited', await m.locator('#job-demo-long-3 .job-row__edited').isVisible());
     await m.reload(); await m.waitForTimeout(300);
     ok('edit survives a reload', await m.locator('#job-demo-long-3 .job-row__edited').isVisible());
+  });
+  await step('listen', async () => {
+    await m.click('#open-demo-long-1'); await m.waitForSelector('#review-demo-long-1');
+    const at = () => m.evaluate(() => document.getElementById('audio-el').currentTime);
+    const range = m.locator('.scrubber input');
+    await range.evaluate((el) => { el.value = 500; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await m.waitForFunction(() => document.getElementById('audio-el').duration > 0); await m.waitForTimeout(100);
+    ok('moving the handle starts it there', await at() >= 0.45, await at());
+    ok('one player, not two', !(await m.locator('#player-bar').isVisible()));
+    await m.waitForFunction(() => document.getElementById('audio-el').paused);
+    ok('it ends at the start, ready to play again', (await range.inputValue()) === '0' && !(await m.locator('#player-bar').isVisible()), await range.inputValue());
+    await m.click('.scrubber .play-btn'); await m.click('[data-review-close]'); await m.waitForTimeout(200);
+    ok('leaving the track stops it', await m.evaluate(() => document.getElementById('audio-el').paused) && !(await m.locator('#player-bar').isVisible()));
+  });
+  await step('swipe between tracks', async () => {
+    await m.click('#open-demo-long-1'); await m.waitForSelector('#review-demo-long-1'); await m.waitForTimeout(200);
+    const swipe = (dx, dy = 0, from = 200, target = '.review-title') => m.evaluate(([dx, dy, from, target]) => {
+      const t = document.querySelector('.review-detail ' + target);
+      const T = (f) => new Touch({ identifier: 1, target: t, clientX: from + dx * f, clientY: 300 + dy * f });
+      const send = (n, f) => t.dispatchEvent(new TouchEvent(n, { bubbles: true, cancelable: true, touches: n === 'touchend' ? [] : [T(f)], changedTouches: [T(f)] }));
+      send('touchstart', 0); send('touchmove', .5); send('touchmove', 1); send('touchend', 1);
+    }, [dx, dy, from, target]).then(() => m.waitForTimeout(400));
+    const n = m.posts.length;
+    await swipe(-140); ok('left goes to the next', await cur() === 'demo-long-2', await cur());
+    await swipe(140); ok('right goes back', await cur() === 'demo-long-1', await cur());
+    await swipe(-40); ok('a short one stays', await cur() === 'demo-long-1' && !(await m.getAttribute('.review-detail', 'style')));
+    await swipe(-120, 200); ok('scrolling is not swiping', await cur() === 'demo-long-1');
+    await swipe(140, 0, 10); ok("the edge is Android's Back", await cur() === 'demo-long-1');
+    await swipe(-140, 0, 200, '.scrubber input'); ok('the audio handle is its own', await cur() === 'demo-long-1');
+    ok('swiping decides nothing', m.posts.length === n);
+    await m.click('[data-review-close]'); await m.waitForTimeout(200);
+  });
+  await step('comparison', async () => {
+    await m.click('#open-demo-long-8'); await m.waitForSelector('#review-demo-long-8');
+    const table = (await m.textContent('.compare')).replace(/\s+/g, ' ');
+    ok('names both recordings', /Requested ?Downloaded/.test(table) && /4:58 3:12 1:46 shorter/.test(table) && /Looks like: live/.test(table), table);
+    ok('a fingerprint match is one line', await (async () => { await m.click('[data-review-close]'); await m.click('#open-demo-long-2'); await m.waitForSelector('#review-demo-long-2'); return (await m.locator('.review-status').boundingBox()).height; })() < 30);
+    await m.click('[data-review-close]'); await m.waitForTimeout(200);
   });
   await step('save', async () => {
     await m.click('#open-demo-long-3'); await m.waitForSelector('#review-demo-long-3'); await m.waitForTimeout(200);
@@ -86,7 +124,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     await m.keyboard.press('Escape');
   });
   await step('album approve', async () => {
-    await m.click('#open-demo-long-9'); await m.click('text=Edit details'); await m.fill('#rv-genre-demo-long-9', 'House'); await m.click('[data-editor] [data-sheet-close]'); await m.click('[data-review-close]');
+    await m.click('#open-demo-long-9'); await m.click('[data-sheet-open^="edit-sheet"]'); await m.fill('#rv-genre-demo-long-9', 'House'); await m.click('[data-editor] [data-sheet-close]'); await m.click('[data-review-close]');
     await m.waitForTimeout(200); await m.click('#album-demo-long .job-group__head button[type=submit]'); await m.waitForSelector('dialog.confirm-dialog[open]');
     await m.click('dialog.confirm-dialog .confirm-dialog__actions .btn >> nth=-1'); await m.waitForSelector('.jobs-batch-result', { timeout: 15000 });
     const post = decodeURIComponent(m.posts.at(-1)); ok('album approval carries the edit', post.includes('"demo-long-9":{"genre":"House"}'), post.slice(0, 300));
@@ -98,6 +136,8 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     ok('desktop opens the first track, address untouched', d.url().endsWith('/jobs'));
     await d.click('#jobs-tab-active'); await d.waitForSelector('[data-jobs-view="active"]');
     ok('the tab is in the address, the pane is gone', d.url().endsWith('view=active') && !(await d.locator('.review-detail').count()));
+    ok('an album shows how far it is', await d.locator('#album-demo-running [role=progressbar]').getAttribute('aria-valuemax') === '3');
+    ok('what waits for its track list is active, what failed is not', await d.locator('#album-demo-fetching').count() === 1 && await d.locator('#album-demo-lost, #album-demo-long').count() === 0);
     ok('list poll follows the tab', (await d.getAttribute('#job-list', 'hx-get')).includes('view=active'));
     await d.goBack(); await d.waitForSelector('[data-jobs-view="review"]'); await d.waitForSelector('.review-detail');
     await d.click('#jobs-origin-jellysonic'); await d.waitForTimeout(400);
@@ -121,7 +161,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     await d.click('.review-tech summary'); await d.waitForTimeout(700);
     ok('the path is a technical detail', /\.wav|\//.test(await d.textContent('#dest-path-demo-verified')), await d.textContent('#dest-path-demo-verified'));
     await d.goto(U + '/jobs?job=demo-album-1'); await d.waitForSelector('[data-keep-album]');
-    const suggest = d.waitForRequest(r => r.url().includes('suggest-track-number')); await d.click('text=Edit details'); await d.fill('#rv-album-demo-album-1', 'TRON'); await d.press('#rv-album-demo-album-1', 'Tab'); ok('track number is looked up with album and title', /album=TRON/.test((await suggest).url()) && /title=Album/.test((await suggest).url()), (await suggest).url()); await d.click('[data-editor] [data-sheet-close]'); await d.click('[data-review-discard]');
+    const suggest = d.waitForRequest(r => r.url().includes('suggest-track-number')); await d.click('[data-sheet-open^="edit-sheet"]'); await d.fill('#rv-album-demo-album-1', 'TRON'); await d.press('#rv-album-demo-album-1', 'Tab'); ok('track number is looked up with album and title', /album=TRON/.test((await suggest).url()) && /title=Album/.test((await suggest).url()), (await suggest).url()); await d.click('[data-editor] [data-sheet-close]'); await d.click('[data-review-discard]');
     await d.uncheck('[data-keep-album]'); ok('leaving the album clears it', /Single/.test(await d.textContent('.review-album')), await d.textContent('.review-album'));
     await d.click('[data-review-discard]'); ok('undo edits', !/Single/.test(await d.textContent('.review-album')) && await d.isChecked('[data-keep-album]'));
     await d.goto(U + '/jobs?job=demo-missing'); await d.waitForSelector('text=Re-download'); ok('missing file offers a new download', !(await d.locator('text=Save to library').count()));

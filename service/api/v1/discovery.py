@@ -9,8 +9,8 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
+from service.acquisition.album_status import album_requests, status_json
 from service.api.routes.discography import for_you_builder, owned_artist_names
-from service.api.v1.albums import album_requests, status_json
 from service.api.v1.auth import ApiUser
 from service.api.v1.common import Mbid, Session, User, album_cover_url, artist_image_url
 from service.config import settings

@@ -13,16 +13,18 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import re
 import socket
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import musicbrainzngs
 
-from service.metadata.backoff import call_with_backoff
+from service.metadata.backoff import TransientError, call_with_backoff
 from service.search.matcher import DEDUP_THRESHOLD, title_similarity, track_similarity
 
 logger = logging.getLogger(__name__)
@@ -195,6 +197,9 @@ class MBReleaseGroup:
     title: str
     year: int | None
     release_type: str  # "Album", "EP", "Single", "Live", "Compilation", etc.
+    # False for bootlegs, which MusicBrainz lists next to an artist's own releases.
+    # It says so for albums and EPs only; everything else is taken to be official.
+    official: bool = True
 
 
 @dataclass
@@ -694,7 +699,7 @@ def search_recordings_free(
     # Re-rank: blend MB relevance with local title/artist/duration similarity.
     # This surfaces exact artist+title matches above live versions, tributes,
     # and same-title tracks by other artists that MB may score similarly.
-    from service.search.matcher import artist_similarity, title_similarity
+    from service.search.matcher import artist_similarity
     ref_title = title_q or query
     for rec in records:
         t_sim = title_similarity(ref_title, rec.title)
@@ -843,34 +848,84 @@ def search_release_groups(
             logger.warning("MB release group search failed: %s", exc)
             return []
 
-    out: list[MBReleaseGroupMatch] = []
-    for rg in (raw.get("release-group-list") or []):
-        if not isinstance(rg, dict):
-            continue
-        credit = parse_artist_credit(rg.get("artist-credit"))
-        # year from first-release-date
-        frd = str(rg.get("first-release-date") or "")
-        out.append(MBReleaseGroupMatch(
-            release_group_id=str(rg.get("id", "")),
-            title=str(rg.get("title", "")),
-            artist=credit.primary,
-            release_type=str(rg.get("type") or rg.get("primary-type") or ""),
-            year=frd[:4] if frd else "",
-            disambiguation=str(rg.get("disambiguation") or ""),
-            artist_credit=credit.full,
-        ))
-    return out
+    return [
+        _release_group_match(rg)
+        for rg in raw.get("release-group-list") or [] if isinstance(rg, dict)
+    ]
+
+
+def _release_group_match(rg: dict) -> MBReleaseGroupMatch:
+    credit = parse_artist_credit(rg.get("artist-credit"))
+    return MBReleaseGroupMatch(
+        release_group_id=str(rg.get("id", "")),
+        title=str(rg.get("title", "")),
+        artist=credit.primary,
+        release_type=str(rg.get("type") or rg.get("primary-type") or ""),
+        year=str(rg.get("first-release-date") or "")[:4],
+        disambiguation=str(rg.get("disambiguation") or ""),
+        artist_credit=credit.full,
+    )
+
+
+def _album_query(text: str) -> str | None:
+    """Every word has to be in the title or the artist's name, so "discovery daft punk",
+    "daft punk" and "discovery" all find the album."""
+    words = [e for e in (_lucene_escape(t.lower()) for t in _lucene_tokens(text)) if e]
+    if not words:
+        return None
+    return " AND ".join(
+        [f"(releasegroup:({w})^3 OR artist:({w}))" for w in words]
+        + ["primarytype:(album OR ep)", "status:official"]
+    )
+
+
+def search_albums(
+    text: str, limit: int = 12, cache_dir: Path | None = None
+) -> list[MBReleaseGroupMatch]:
+    """Albums for what somebody typed in a search bar, the well-known ones first.
+
+    MusicBrainz ranks by the text alone, which puts forty other albums called
+    "Nevermind" beside Nirvana's. How many editions an album has had tells them apart.
+    """
+    query = _album_query(text)
+    if query is None:
+        return []
+    key = f"album_search:{_cache_key(text, '')}"
+    raw = _load_cache(cache_dir, key) if cache_dir else None
+    if raw is None:
+        try:
+            raw = dict(_mb_call("MB album search", lambda: musicbrainzngs.search_release_groups(
+                query=query, limit=_PAGE_SIZE
+            )))
+        except Exception as exc:
+            logger.warning("MB album search failed for %r: %s", text, exc)
+            raise TransientError(str(exc)) from exc
+        if cache_dir:
+            _save_cache(cache_dir, key, raw)
+
+    wanted = set(re.findall(r"\w+", text.lower()))
+
+    def rank(rg: dict) -> float:
+        editions = len(rg.get("release-list") or [])
+        score = int(rg.get("ext:score") or 0) / 100 + 0.35 * math.log1p(editions)
+        if set(re.findall(r"\w+", str(rg.get("title", "")).lower())) == wanted:
+            score += 0.3
+        return score - (0.6 if rg.get("secondary-type-list") else 0)
+
+    found = [rg for rg in raw.get("release-group-list") or [] if isinstance(rg, dict)]
+    return [_release_group_match(rg) for rg in sorted(found, key=rank, reverse=True)[:limit]]
 
 
 _PAGE_SIZE = 100  # the most MusicBrainz gives at a time
+_OFFICIAL_KNOWN = ("Album", "EP")  # the types _browse_albums asks about
 
 
 def _release_groups_key(artist_mbid: str) -> str:
-    return f"artist_rg_v2:{artist_mbid}"
+    return f"artist_rg_v3:{artist_mbid}"
 
 
 def _progress_key(artist_mbid: str) -> str:
-    return f"artist_rg_progress:{artist_mbid}"
+    return f"artist_rg_progress_v2:{artist_mbid}"
 
 
 def _browse_albums(artist_mbid: str, offset: int) -> dict:
@@ -891,10 +946,11 @@ def _browse_all(artist_mbid: str, offset: int) -> dict:
     )
 
 
-def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str, list[dict]]:
+def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> dict:
     """Every release group, a page at a time, going on where an earlier attempt stopped.
 
-    An artist with more than one page gets the official albums and EPs next, so there is
+    The official albums and EPs are asked for by themselves, right after the first page.
+    That is what tells them from the bootlegs, and for an artist with many pages it gives
     something worth showing early (``get_early_release_groups``).
     """
     progress = (
@@ -905,10 +961,11 @@ def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str
             result = _mb_call("MB artist fetch", lambda: musicbrainzngs.get_artist_by_id(artist_mbid))
         except Exception as exc:
             logger.warning("MB artist fetch failed for %s: %s", artist_mbid, exc)
-            return "Unknown Artist", []
+            return {"artist_name": "Unknown Artist", "found": {}, "official": []}
         progress = {
             "artist_name": str(result.get("artist", {}).get("name") or "Unknown Artist"),
             "found": {},  # by id, because the two lists overlap
+            "official": [],  # the ids that the list of official albums and EPs had
             "all": {"offset": 0, "done": False},
             "albums": {"offset": 0, "done": False},
         }
@@ -923,6 +980,8 @@ def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str
         groups = page.get("release-group-list") or []
         for group in groups:
             found[str(group.get("id", ""))] = group
+            if name == "albums":
+                progress["official"].append(str(group.get("id", "")))
         state["offset"] += len(groups)
         state["done"] = not groups or state["offset"] >= int(page.get("release-group-count") or 0)
         if cache_dir is not None:
@@ -931,8 +990,11 @@ def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str
     try:
         if not progress["all"]["offset"]:
             fetch_page("all", _browse_all)
-        while not progress["all"]["done"] and not progress["albums"]["done"]:
-            fetch_page("albums", _browse_albums)
+        if any(group.get("primary-type", group.get("type")) in _OFFICIAL_KNOWN for group in found.values()) or (
+            not progress["all"]["done"]
+        ):
+            while not progress["albums"]["done"]:
+                fetch_page("albums", _browse_albums)
         while not progress["all"]["done"]:
             fetch_page("all", _browse_all)
     except Exception as exc:
@@ -942,9 +1004,10 @@ def _fetch_release_groups(artist_mbid: str, cache_dir: Path | None) -> tuple[str
         if cache_dir is not None:
             _save_cache(cache_dir, _release_groups_key(artist_mbid), {
                 "artist_name": progress["artist_name"], "release_groups": list(found.values()),
+                "official": progress["official"],
             })
             _cache_path(cache_dir, _progress_key(artist_mbid)).unlink(missing_ok=True)
-    return progress["artist_name"], list(found.values())
+    return progress
 
 
 def get_artist_release_groups(
@@ -962,10 +1025,14 @@ def get_artist_release_groups(
     )
     if cached is not None:
         artist_name = str(cached.get("artist_name") or "Unknown Artist")
-        return artist_name, _parse_release_groups(cached.get("release_groups") or [])
+        return artist_name, _parse_release_groups(
+            cached.get("release_groups") or [], cached.get("official") or []
+        )
 
-    artist_name, raw_rgs = _fetch_release_groups(artist_mbid, cache_dir)
-    return artist_name, _parse_release_groups(raw_rgs)
+    found = _fetch_release_groups(artist_mbid, cache_dir)
+    return found["artist_name"], _parse_release_groups(
+        list(found["found"].values()), found["official"]
+    )
 
 
 def get_early_release_groups(
@@ -975,7 +1042,9 @@ def get_early_release_groups(
     progress = _load_cache(cache_dir, _progress_key(artist_mbid), _PROGRESS_TTL)
     if progress is None or not progress["albums"]["done"]:
         return None
-    return progress["artist_name"], _parse_release_groups(list(progress["found"].values()))
+    return progress["artist_name"], _parse_release_groups(
+        list(progress["found"].values()), progress["official"]
+    )
 
 
 def knows_all_release_groups(artist_mbid: str, cache_dir: Path) -> bool:
@@ -983,7 +1052,10 @@ def knows_all_release_groups(artist_mbid: str, cache_dir: Path) -> bool:
     return _cache_path(cache_dir, _release_groups_key(artist_mbid)).exists()
 
 
-def _parse_release_groups(raw_rgs: list[dict]) -> list[MBReleaseGroup]:
+def _parse_release_groups(raw_rgs: list[dict], official: Iterable[str]) -> list[MBReleaseGroup]:
+    """``official`` holds the ids of the official albums and EPs. When it is empty the
+    question was not answered, and nothing is called a bootleg."""
+    known = set(official)
     groups: list[MBReleaseGroup] = []
     for rg in raw_rgs:
         if not isinstance(rg, dict):
@@ -1001,6 +1073,11 @@ def _parse_release_groups(raw_rgs: list[dict]) -> list[MBReleaseGroup]:
             title=str(rg.get("title", "")),
             year=year,
             release_type=rg_type,
+            official=(
+                not known
+                or rg.get("primary-type", rg_type) not in _OFFICIAL_KNOWN
+                or str(rg.get("id", "")) in known
+            ),
         ))
 
     groups.sort(key=lambda g: (g.year or 0, g.title))
@@ -1013,6 +1090,9 @@ class MBRelatedArtist:
     name: str
     relation: str  # human label: "member", "collaboration", "tribute", …
     disambiguation: str
+    description: str = ""  # the relation as a sentence: "Former member of Nirvana (drums)"
+    # "group" shares members or an identity with the artist, "guest" has worked with them.
+    kind: str = "group"
 
 
 # Artist–artist relation types worth surfacing for discovery, in display order.
@@ -1029,6 +1109,41 @@ _RELATED_ARTIST_TYPES: dict[str, str] = {
     "instrumental supporting musician": "supporting musician",
     "tribute": "tribute",
 }
+_GUEST_RELATIONS = frozenset({
+    "supporting musician", "vocal supporting musician", "instrumental supporting musician",
+    "tribute",
+})
+# What MusicBrainz' relation says about the related artist, {} being the artist whose
+# page it is on. First when the related artist is the one who does it ("backward": they
+# are the member), then the other way round.
+_RELATION_SENTENCES: dict[str, tuple[str, str]] = {
+    "member of band": ("Member of {}", "{} is a member"),
+    "collaboration": ("Part of {}", "A project with {}"),
+    "is person": ("The person behind {}", "Another name for {}"),
+    "subgroup": ("A group within {}", "{} is part of this group"),
+    "founder": ("Founded {}", "Founded by {}"),
+    "supporting musician": ("Has played with {}", "{} has played with them"),
+    "vocal supporting musician": ("Has sung with {}", "{} has sung with them"),
+    "instrumental supporting musician": ("Has played with {}", "{} has played with them"),
+    "tribute": ("A tribute to {}", "{} is a tribute to them"),
+}
+
+
+def _describe_relation(rel: dict, artist_name: str) -> str:
+    rel_type = str(rel.get("type") or "")
+    by_them, to_them = _RELATION_SENTENCES[rel_type]
+    backward = rel.get("direction") == "backward"
+    sentence = (by_them if backward else to_them).format(artist_name or "this artist")
+    if rel_type == "member of band" and str(rel.get("ended") or "") == "true":
+        sentence = (
+            sentence.replace("Member of", "Former member of", 1) if backward
+            else sentence.replace("is a member", "was a member", 1)
+        )
+    played = [a for a in rel.get("attribute-list") or [] if isinstance(a, str)
+              and a not in ("original", "eponymous", "additional", "founder", "minor")]
+    if played and rel_type not in ("tribute", "is person"):
+        sentence += f" ({', '.join(played[:2])})"
+    return sentence
 
 
 def get_related_artists(
@@ -1039,8 +1154,8 @@ def get_related_artists(
 ) -> list[MBRelatedArtist]:
     """Musically-related artists via MB artist-artist relationships.
 
-    Band members, side projects, collaborations, personas — MB has no
-    "similar artists" data, so relationship links are the discovery signal.
+    Band members, side projects, collaborations, personas. MusicBrainz has nothing on
+    who sounds alike; that is ``metadata/similar.py``.
     Deduped by artist id, ordered by relation type relevance.
     """
     key = f"artist_rels:{artist_mbid}"
@@ -1057,7 +1172,8 @@ def get_related_artists(
             logger.warning("MB artist-rels fetch failed for %s: %s", artist_mbid, exc)
             return []
 
-    rels = (raw.get("artist") or {}).get("artist-relation-list") or []
+    source = raw.get("artist") or {}
+    rels = source.get("artist-relation-list") or []
     type_rank = {t: i for i, t in enumerate(_RELATED_ARTIST_TYPES)}
     seen: set[str] = set()
     ranked: list[tuple[int, MBRelatedArtist]] = []
@@ -1076,6 +1192,8 @@ def get_related_artists(
             name=str(target.get("name") or "Unknown"),
             relation=label,
             disambiguation=str(target.get("disambiguation") or ""),
+            description=_describe_relation(rel, str(source.get("name") or "")),
+            kind="guest" if rel_type in _GUEST_RELATIONS else "group",
         )))
     ranked.sort(key=lambda pair: pair[0])
     return [artist for _, artist in ranked]
