@@ -300,13 +300,17 @@ async def auto_rescan(ctx: dict[str, object]) -> None:
         return
 
     try:
-        async with session_factory() as session:
+        from service.library import maintenance
+
+        with maintenance.recorded("rescan") as run:
             # Incremental: skip files whose path+mtime are unchanged so we don't
             # re-read tags (mutagen open+parse) for the entire library on every
             # tick — the point of the periodic rescan is to pick up newly-added
             # or changed files cheaply. External deletions are reconciled by a
-            # full scan (manual, or the daily fix-tags sweep), not here.
-            await scan(session, settings.music_dir, incremental=True)
+            # manual full scan, not here: with the folder briefly unmounted, a scan
+            # nobody asked for would forget the whole library.
+            async with session_factory() as session, session.begin():
+                run.summary = (await scan(session, settings.music_dir, incremental=True)).summary
         logger.info("auto_rescan: library scan complete")
     except Exception as exc:
         logger.warning("auto_rescan: scan failed: %s", exc)

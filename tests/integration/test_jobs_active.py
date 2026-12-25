@@ -110,7 +110,7 @@ async def test_an_album_without_its_track_list_is_one_thing_in_one_tab(sessions,
     redis = AsyncMock()
     monkeypatch.setattr("arq.create_pool", AsyncMock(return_value=redis))
     html = (await client.post("/jobs/albums/broken/retry?view=failed")).text
-    assert "No failed jobs" in html
+    assert "Nothing has failed" in html
     redis.enqueue_job.assert_awaited_once()
     async with sessions() as session:
         assert (await session.get(AlbumAcquisitionJob, "broken")).state == "queued"
@@ -147,7 +147,7 @@ async def test_who_sees_an_album_is_decided_once_for_all_its_tracks(
                   for id_ in ("a", "b", "done")}
     assert [stored[id_].get("visibility") for id_ in ("a", "b", "done")] == ["private", "private", None]
     preview = (await client.get("/jobs/a/dest-preview")).text
-    assert "Only me" in preview and "follows the album" in preview and "/_private/" in preview
+    assert "Visible only to you" in preview and "/_private/" in preview
     assert (await client.post("/jobs/albums/album/visibility", data={"visibility": "?"})).status_code == 400
     assert (await client.post("/jobs/albums/none/visibility", data={"visibility": "shared"})).status_code == 404
 

@@ -89,7 +89,7 @@ const ok = (name, passed, got) => {
     await d.click('text=Bitrate is fine'); await d.waitForSelector('text=Check the bitrate again');
     ok('its bitrate is fine, and the editor stays', await d.locator('#track-editor').count() === 1);
     ok('messages are in front of the sheet', await d.evaluate(() => { const at = document.querySelector('.status-toast--success').getBoundingClientRect(); return Boolean(document.elementFromPoint(at.x + 60, at.y + 10).closest('.status-toast')); }));
-    await unfold(d, 'Replace the audio'); await d.click('#editor-replace button:has-text("Search")'); await d.waitForSelector('.source-option'); await shot(d, 'editor-replace');
+    await unfold(d, 'Replace source'); await d.click('#editor-replace button:has-text("Search")'); await d.waitForSelector('.source-option'); await shot(d, 'editor-replace');
     await d.locator('.source-option button:has-text("Use this")').first().click(); await d.waitForSelector('#editor-replace [role=status] a');
     ok('queued, with the way to Jobs', (await d.innerText('#editor-replace [role=status]')).includes('Follow it in Jobs'));
   });
@@ -149,7 +149,7 @@ const ok = (name, passed, got) => {
   });
   await step('failed download', async () => {
     await d.goto(U + '/jobs?view=failed'); await settle(d);
-    await d.locator('#job-demo-failed button:has-text("Different source")').click(); await d.waitForSelector('.source-card .source-option'); await shot(d, 'failed-source');
+    await d.locator('#job-demo-failed button:has-text("Replace source")').click(); await d.waitForSelector('.source-card .source-option'); await shot(d, 'failed-source');
     await d.click('.source-card button:has-text("Cancel")'); await d.waitForSelector('#job-demo-failed.job-row');
     ok('another source, or back', true);
   });
@@ -159,7 +159,7 @@ const ok = (name, passed, got) => {
       await edit(m, 'dreams', 'Dreams'); await shot(m, `phone-${scheme}-editor`);
       ok(`the editor fits (${scheme})`, await sideways(m) <= 0, await sideways(m));
       await unfold(m, 'Lyrics'); await m.waitForSelector('#lyrics-form'); await m.click('text=Adjust the timing'); await m.locator('.lyrics-nudge').scrollIntoViewIfNeeded(); await shot(m, `phone-${scheme}-lyrics`);
-      await unfold(m, 'Replace the audio'); await m.click('#editor-replace button:has-text("Search")'); await m.waitForSelector('.source-option'); await m.locator('.source-option').first().scrollIntoViewIfNeeded(); await shot(m, `phone-${scheme}-replace`);
+      await unfold(m, 'Replace source'); await m.click('#editor-replace button:has-text("Search")'); await m.waitForSelector('.source-option'); await m.locator('.source-option').first().scrollIntoViewIfNeeded(); await shot(m, `phone-${scheme}-replace`);
       ok(`opened up it still fits (${scheme})`, await sideways(m) <= 0, await sideways(m));
       const small = await m.evaluate(() => [...document.querySelectorAll('#track-sheet :is(button, a.btn, select, summary)')]
         .filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 40).map((el) => el.outerHTML.slice(0, 90)));

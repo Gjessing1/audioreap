@@ -926,8 +926,10 @@ async def fix_all_album_tags(ctx: dict[str, object]) -> None:
     try:
         from service.index.scanner import scan
         from service.navidrome.client import trigger_scan
-        async with session_factory() as session:
-            await scan(session, _settings.music_dir)
+        async with session_factory() as session, session.begin():
+            # The rewritten files have a new mtime. What is gone from disk stays listed
+            # under Missing files: forgetting it is for a scan somebody asked for.
+            await scan(session, _settings.music_dir, incremental=True)
         await trigger_scan(
             _settings.navidrome_url, _settings.navidrome_user, _settings.navidrome_password
         )

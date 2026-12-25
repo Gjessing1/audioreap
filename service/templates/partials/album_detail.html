@@ -18,7 +18,7 @@
     {% if linked %}<a href="{{ mb_url }}" target="_blank" rel="noopener">See on MusicBrainz</a>{% endif %}
     <button type="button" data-open="album-edit-{{ aid }}">Edit album</button>
     <button type="button" class="text-danger" hx-delete="/library/albums/{{ album.id }}?leave=1" hx-swap="none"
-            hx-confirm="Move all {{ owned_count }} tracks of {{ album.title }} to Trash?" data-confirm-action-label="Move to Trash" data-feedback-working="Moving…">Move album to Trash</button>
+            hx-confirm="{{ owned_count }} track{{ ' goes' if owned_count == 1 else 's go' }} to Trash. You can put them back from there." data-confirm-title="Remove {{ album.title }}?" data-confirm-action-label="Remove" data-feedback-working="Moving…">Remove album</button>
     {% endcall %}
   </header>
 

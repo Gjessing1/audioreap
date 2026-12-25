@@ -1,0 +1,9 @@
+{# How much is measured, on Maintenance and on the page behind it. #}
+<span id="loudness-coverage" class="pref__sub" role="status"
+      {%- if active or not counted %} hx-get="/library/maintenance/loudness/coverage" hx-trigger="load delay:{{ '3s' if active else '1s' }}" hx-swap="outerHTML"{% endif %}>
+  {%- if active %}{{ status }}
+  {%- elif not counted %}Counting measured tracks…
+  {%- else %}
+  {%- if counted[1] == 0 %}No tracks yet{% elif counted[0] == counted[1] %}All {{ counted[1] }} track{{ '' if counted[1] == 1 else 's' }} measured{% else %}{{ counted[0] }} of {{ counted[1] }} tracks measured{% endif %}
+  {%- if status %} · {{ status }}{% endif %}{% endif -%}
+</span>

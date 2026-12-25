@@ -26,7 +26,7 @@ PAGES: tuple[Page, ...] = (
     Page("appearance", "General", "Appearance", "Theme", "look display"),
     Page("notifications", "General", "Notifications", "Download notifications", "alerts messages"),
     Page("downloads", "Music", "Downloads", "Versions and concurrent downloads", "acquire queue"),
-    Page("library", "Music", "Library", "Lyrics, scans and album metadata", "music collection tags files"),
+    Page("library", "Music", "Library settings", "Metadata, automation and audio quality", "music collection tags files lyrics scan"),
     Page("server", "System", "Server", "Status and download engine", "connection health system status"),
     Page("advanced", "System", "Advanced", "YouTube sign-in and configuration", "expert technical"),
     Page("about", "System", "About Audioreap", "Version and app updates", "information release"),
@@ -95,6 +95,7 @@ class Preference:
 PREFERENCES: tuple[Preference, ...] = (
     Preference(
         "prefer_explicit", "downloads", "Sources", "Prefer explicit versions",
+        summary="Chosen over clean ones when both are found.",
         terms="clean censored uncensored version source"),
     Preference(
         "worker_concurrency", "downloads", "Queue", "Concurrent downloads",
@@ -103,53 +104,43 @@ PREFERENCES: tuple[Preference, ...] = (
              "A change takes effect the next time the server restarts.",
         terms="parallel simultaneous at once speed worker threads", restart=True),
     Preference(
-        "compilation_artist_mode", "library", "New music", "Compilation artists",
+        "compilation_artist_mode", "library", "Metadata", "Compilation artists",
         options=(
             Option("append_to_title", "Various Artists, performer in title",
                    "Silent Night (Mahalia Jackson)"),
             Option("album_artist", "Various Artists", "The performer is not shown in players"),
             Option("keep", "Performer", "Each performer is listed as an artist in your library"),
         ),
-        note="Applies to new downloads. Music already in your library is not changed.",
+        note="Players list every performer as an artist, so one compilation can add twenty. This decides who is "
+             "named on new downloads. The original credit is kept in the file, and music already in your "
+             "library is not changed.",
         terms="various artists performer track artist tag soundtrack"),
     Preference(
-        "lyrics_enabled", "library", "New music", "Fetch lyrics",
+        "lyrics_enabled", "library", "Metadata", "Fetch lyrics",
+        summary="Saved in a file beside each new download.",
         terms="lrc lrclib synced karaoke words text"),
     Preference(
-        "rescan_interval_minutes", "library", "Upkeep", "Automatic library scan",
+        "rescan_interval_minutes", "library", "Automation", "Automatic library scan",
         options=(Option(0, "Off"), Option(15, "Every 15 minutes"), Option(60, "Hourly"),
                  Option(360, "Every 6 hours"), Option(1440, "Daily")),
         unit="minutes", limits=(1, 1440),
         note="Finds files that were added or changed outside Audioreap. New downloads show up without it.",
         terms="rescan interval refresh index files schedule"),
     Preference(
-        "auto_fix_tags_enabled", "library", "Upkeep", "Repair album metadata",
-        summary="Every night. Changes tags in existing files.",
+        "auto_fix_tags_enabled", "library", "Automation", "Repair album metadata",
+        summary="Updates tags in existing files nightly.",
         terms="fix tags daily split albums album artist year automatic"),
     Preference(
-        "min_bitrate_kbps", "library", "Quality", "Minimum bitrate",
+        "min_bitrate_kbps", "library", "Audio quality", "Minimum bitrate",
         options=(Option(0, "Off"), Option(128, "128 kbps"), Option(192, "192 kbps"),
                  Option(256, "256 kbps"), Option(320, "320 kbps")),
         unit="kbps", limits=(1, 1411),
-        note="Library health lists tracks below this. They are not deleted or replaced.",
+        summary="For Library health only",
+        note="Library health lists tracks below this. New downloads are not affected, and no track is deleted "
+             "or replaced.",
         terms="quality low flag kbps sound"),
 )
 PREFERENCES_BY_KEY = {p.key: p for p in PREFERENCES}
-
-# What a section says when asked, for what doesn't fit on a row.
-MORE: dict[tuple[str, str], tuple[str, ...]] = {
-    ("downloads", "Sources"): (
-        "Explicit versions come before clean ones in search results, and when a source is chosen for you.",),
-    ("library", "New music"): (
-        "Players make an artist of every name in a track’s artist field, so a compilation can add twenty "
-        "artists with one track each. The original credit is always kept in the file.",
-        "Lyrics come from LRCLIB and are saved in a separate file beside the music, which "
-        "Navidrome passes on to your player. You can change them when you edit a track."),
-    ("library", "Upkeep"): (
-        "Repairing runs around 04:00. It gives every file of an album the same album name, artist, year and "
-        "MusicBrainz album ID, so that players don’t show one album as several.",),
-}
-
 
 def rows(page: str) -> list[dict[str, Any]]:
     """The page's sections with their settings, ready for a template."""
@@ -157,8 +148,7 @@ def rows(page: str) -> list[dict[str, Any]]:
     for pref in PREFERENCES:
         if pref.page == page:
             sections.setdefault(pref.section, []).append(row(pref))
-    return [{"title": title, "rows": found, "more": MORE.get((page, title), ())}
-            for title, found in sections.items()]
+    return [{"title": title, "rows": found} for title, found in sections.items()]
 
 
 def row(pref: Preference, running: int | None = None) -> dict[str, Any]:
@@ -204,10 +194,10 @@ _OTHERS = (
           "environment variables folders paths api key reset defaults acoustid spotify rate limit"),
     Entry("App version", "/settings/about#set-app", "About Audioreap", "android apk update install download shell"),
     Entry("Server version", "/settings/about#set-version", "About Audioreap", "release number"),
-    Entry("Rescan files", "/library/maintenance#task-rescan", "Library maintenance", "scan index refresh"),
-    Entry("Loudness", "/library/maintenance/loudness", "Library maintenance",
+    Entry("Scan library", "/library/maintenance#task-rescan", "Library, Maintenance", "rescan index refresh files"),
+    Entry("Loudness analysis", "/library/maintenance/loudness", "Library, Maintenance",
           "replaygain volume measure normalise normalize level"),
-    Entry("Trash", "/library/trash", "Library maintenance", "deleted removed restore bin"),
+    Entry("Trash", "/library/trash", "Library, Maintenance", "deleted removed restore bin"),
     Entry("Library health", "/library/health", "Library", "duplicates missing covers split albums problems checks"),
 )
 

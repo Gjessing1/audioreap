@@ -343,7 +343,7 @@ async def rescan_library(session: AsyncSession) -> str:
         except Exception as exc:
             logger.error("Library rescan failed: %s", exc)
             raise
-        run.summary = f"{result.added} added, {result.updated} updated, {result.removed} removed"
+        run.summary = result.summary
     await _do_scans()
     return run.summary
 

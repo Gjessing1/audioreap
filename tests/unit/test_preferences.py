@@ -16,7 +16,6 @@ def test_every_setting_that_can_be_saved_has_its_place() -> None:
     assert {p.page for p in PREFERENCES} <= set(preferences.PAGES_BY_KEY)
     # A page of rows, not of paragraphs.
     assert all(len(p.summary) <= 60 for p in PREFERENCES)
-    assert set(preferences.MORE) <= {(p.page, p.section) for p in PREFERENCES}
 
 
 @pytest.mark.parametrize(("key", "value", "shown"), [
@@ -42,7 +41,7 @@ def test_what_is_sent_is_checked() -> None:
 
 
 @pytest.mark.parametrize(("query", "first"), [
-    ("replaygain", "Loudness"), ("dark", "Theme"), ("cookies", "YouTube sign-in"), ("yt-dlp", "Download engine"),
+    ("replaygain", "Loudness analysis"), ("dark", "Theme"), ("cookies", "YouTube sign-in"), ("yt-dlp", "Download engine"),
     ("parallel", "Concurrent downloads"), ("push", "Download notifications"), ("kbps", "Minimum bitrate"),
     ("disk", "Storage"), ("Fetch LYR", "Fetch lyrics"), ("apk", "App version"),
 ])

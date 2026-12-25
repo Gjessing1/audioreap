@@ -1,46 +1,34 @@
 {# Songs marked in Jellysonic to get another source (library/replacements.py).
    Picking one runs the same replacement as Library → track → Replace source. #}
-<div class="section-title">
-  Wants another source <span class="badge badge-review">{{ replacement_requests|length }}</span>
-</div>
-<div class="job-section">
+{% from "partials/media.html" import track_cover %}
+<section class="job-group" aria-label="Needs another source">
+<h3 class="job-part job-part--waiting">Needs another source ({{ replacement_requests|length }})</h3>
+<div class="job-rows">
   {% for item in replacement_requests %}
   {% set mark = item.request %}
   {% set track = item.track %}
   {% set safe_id = (track.id if track else mark.id) | replace(':', '_') %}
-  <div class="card replacement-request" id="replacement-{{ mark.id }}">
-    <div class="card-info">
-      <div class="card-title">{{ mark.title }}</div>
-      <div class="card-sub">{{ mark.artist }}{% if mark.album %}<span class="muted"> · {{ mark.album }}</span>{% endif %}</div>
-      <div class="card-reason">
-        <span class="badge badge-warn">{{ item.reason_label }}</span>
-        {% if mark.note %}“{{ mark.note }}”{% endif %}
-        <span class="muted">{{ mark.requested_by }}, {{ mark.created_at.strftime('%d %b') }}</span>
-      </div>
+  <div class="job-row replacement-request" id="replacement-{{ mark.id }}">
+    {{ track_cover(track.id if track else none, size=96) }}
+    <div class="job-row__text">
+      <div class="job-row__title">{{ mark.title }}</div>
+      <div class="job-row__sub">{{ mark.artist }}{% if mark.album %} · {{ mark.album }}{% endif %}</div>
+      <div class="job-row__why text-warn">{{ item.reason_label }}{% if mark.note %}: “{{ mark.note }}”{% endif %}
+        <span class="muted">· {{ mark.requested_by }}, {{ mark.created_at.strftime('%d %b') }}</span></div>
       <div id="replace-status-{{ safe_id }}"></div>
     </div>
-    <div class="card-actions">
-      {% if track %}
-      <button type="button" class="play-btn" data-id="{{ track.id }}"
-              onclick="playTrack('{{ track.id }}', this.dataset.title)"
-              data-title="{{ mark.title }}" data-artist="{{ mark.artist or '' }}" title="Play what we have now" aria-label="Play what we have now">▶</button>
-      {% endif %}
-      <button type="button" class="btn btn-sm btn-ghost"
-              hx-delete="/jobs/replacement-requests/{{ mark.id }}?{{ list_qs }}"
-              hx-target="#job-list"
-              hx-swap="innerHTML"
-              hx-confirm="Keep this track as it is?"
-              data-confirm-title="Keep this track as it is?"
-              data-confirm-message="Remove the mark from “{{ mark.title }}”."
-              data-confirm-consequence="The music file is not touched."
-              data-confirm-action-label="Remove mark">Dismiss</button>
-    </div>
+    {% if track %}
+    <button type="button" class="play-btn" data-id="{{ track.id }}"
+            onclick="playTrack('{{ track.id }}', this.dataset.title)"
+            data-title="{{ mark.title }}" data-artist="{{ mark.artist or '' }}" title="Listen to what we have now" aria-label="Listen to {{ mark.title }} as it is now">▶</button>
+    {% endif %}
+    <div class="replacement-actions">
     {% if track %}
     {# hx-vals reaches the forms in the results, so the download is tied to this mark. #}
     <details class="replacement-sources"
              hx-vals='{"request_id": "{{ mark.id }}"}'
              hx-on::after-request="if (event.detail.successful && event.detail.requestConfig.verb === 'post') this.open = false">
-      <summary class="btn btn-sm">Find another source</summary>
+      <summary class="btn btn-sm btn-tonal">Replace source</summary>
       <form class="replacement-search"
             hx-get="/library/tracks/{{ track.id }}/search-replacement"
             hx-trigger="submit, toggle from:closest details once"
@@ -48,19 +36,29 @@
             hx-swap="innerHTML"
             hx-indicator="#replace-spin-{{ safe_id }}">
         <input class="rv-input" name="q" value="{{ item.search_text }}"
-               aria-label="Search for a source" autocomplete="off">
-        <button type="submit" class="btn btn-sm btn-ghost">
+               aria-label="Search for another recording" autocomplete="off">
+        <button type="submit" class="btn btn-tonal">
           Search <span id="replace-spin-{{ safe_id }}" class="htmx-indicator"><span class="spinner"></span></span>
         </button>
       </form>
       <div id="replace-results-{{ safe_id }}"></div>
     </details>
     {% else %}
-    <p class="replacement-missing muted">
-      This song isn’t in audioreap’s index, so it can’t be replaced from here.
-      A library scan usually finds it.
+    <p class="job-row__sub replacement-missing">
+      This song isn’t in Audioreap’s library, so it can’t be replaced from here.
+      <a href="/library/maintenance">A library scan</a> usually finds it.
     </p>
     {% endif %}
+    <button type="button" class="btn btn-sm btn-text"
+            hx-delete="/jobs/replacement-requests/{{ mark.id }}?{{ list_qs }}"
+            hx-target="#job-list"
+            hx-swap="innerHTML"
+            hx-confirm="Keep this track as it is?"
+            data-confirm-title="Keep this track as it is?"
+            data-confirm-message="The mark on “{{ mark.title }}” is removed. The music file is not touched."
+            data-confirm-action-label="Keep it">Keep as it is</button>
+    </div>
   </div>
   {% endfor %}
 </div>
+</section>

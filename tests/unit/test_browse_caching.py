@@ -61,7 +61,7 @@ async def test_attention_badge_stays_out_of_the_navigation() -> None:
     # Issues are counted, not tracks. What could be better is not, and nothing of it is waiting in the navigation.
     templates = Path(__file__).parents[2] / "service" / "templates"
     assert "attention" not in (templates / "base.html").read_text()
-    assert "nav-attention-badge" in (templates / "partials/library_nav.html").read_text()
+    assert "nav-attention-badge" in (templates / "partials/library_actions.html").read_text()
 
 
 # ── Thumbnail validators ─────────────────────────────────────────────────────

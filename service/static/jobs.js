@@ -61,6 +61,19 @@
       const value = el.value.trim();
       target.textContent = value ? (target.dataset.mirrorPrefix || '') + value : (target.dataset.mirrorEmpty || '');
     });
+    if (el.name === 'album') mirrorAlbum(el.value.trim());
+  }
+
+  /* "Add to album" and the album field are the same choice. Without the tick the field is
+     empty, and the row still names the album that ticking it again brings back. */
+  function mirrorAlbum(album) {
+    const keep = detail.querySelector('[data-keep-album]');
+    if (!keep) return;
+    keep.checked = Boolean(album);
+    if (!album) return;
+    keep.dataset.keepAlbum = album;
+    detail.querySelector('[data-album-name]').textContent = album;
+    detail.querySelector('[data-album-row]').hidden = false;
   }
 
   function applyDraft() {
@@ -71,8 +84,6 @@
         el.value = draft[el.name];
         mirror(el);
       });
-      const keep = detail.querySelector('[data-keep-album]');
-      if (keep && 'album' in draft) keep.checked = draft.album !== '';
     }
     markEdited();
   }
@@ -167,7 +178,10 @@
       else link.removeAttribute('aria-current');
     });
     const position = detail.querySelector('[data-review-position]');
-    if (position) position.textContent = index >= 0 ? (index + 1) + ' of ' + all.length : '';
+    // Where you are among the others, when there are others.
+    if (position) position.textContent = all.length > 1 && index >= 0 ? (index + 1) + ' of ' + all.length : 'Review track';
+    const steps = detail.querySelector('[data-review-steps]');
+    if (steps) steps.hidden = !neighbour(-1) && !neighbour(1);
     detail.querySelectorAll('[data-review-step]').forEach((button) => {
       button.disabled = !neighbour(Number(button.dataset.reviewStep));
     });
@@ -191,8 +205,6 @@
     if (event.target.closest('[data-review-close]')) { closeReview(); openFirst(); return; }
     if (event.target.closest('[data-review-discard]')) {
       fields().forEach((el) => { if (el.value !== el.defaultValue) setField(el, el.defaultValue); });
-      const keep = detail.querySelector('[data-keep-album]');
-      if (keep) keep.checked = true;
       return;
     }
     const fill = event.target.closest('[data-fill]');
@@ -347,6 +359,9 @@
     const url = '/jobs/list?' + listQuery();
     list.setAttribute('hx-get', url);
     list.dataset.ptrUrl = url;
+    if (!queue()) return;
+    markOrigin();
+    markApproving();
     restoreSelection();
     markEdited();
     markCurrent();
@@ -359,16 +374,20 @@
     regroup = setTimeout(() => {
       regroup = null;
       if (listInUse()) return;
-      if (!list.getAttribute('hx-trigger')) {
-        list.setAttribute('hx-trigger', 'every 12s');   // it had stopped with nothing left to do
-        htmx.process(list);
-      }
+      pollEvery('12s');
       loadList(listQuery());
     }, 400);
   });
-  document.body.addEventListener('stopJobPoll', () => {
-    list.removeAttribute('hx-trigger');
+  /* With nothing going on it asks less often. It never stops: what is asked for on another
+     device has to turn up here too, and Refresh is behind the three dots. */
+  function pollEvery(time) {
+    if (list.getAttribute('hx-trigger') === 'every ' + time) return;
+    list.setAttribute('hx-trigger', 'every ' + time);
     htmx.process(list);
+  }
+  document.body.addEventListener('stopJobPoll', () => pollEvery('60s'));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !listInUse()) loadList(listQuery());
   });
 
   function listAddress() {
@@ -385,8 +404,8 @@
     loadList(query, true);
   }
 
-  list.addEventListener('click', (event) => {
-    const link = event.target.closest('[data-jobs-link]');
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('#job-list [data-jobs-link], [data-origin]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
     const url = new URL(link.href);
@@ -394,6 +413,20 @@
     pushed = false;
     goTo(url.searchParams.toString());
   });
+
+  /* The filter by source sits in the app bar, outside what a refresh replaces, so it is told
+     what the list shows. */
+  const origins = document.querySelector('[data-origin-menu]');
+  function markOrigin() {
+    const { jobsView, jobsOrigin } = queue().dataset;
+    origins.hidden = !queue().hasAttribute('data-origins');
+    origins.querySelectorAll('[data-origin]').forEach((link) => {
+      const key = link.dataset.origin;
+      link.href = '/jobs?view=' + jobsView + (key === 'all' ? '' : '&origin=' + key);
+      if (key === jobsOrigin) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    });
+  }
 
   document.querySelectorAll('[data-jobs-refresh]').forEach((button) => {
     button.addEventListener('click', () => loadList(listQuery(), true));
@@ -561,6 +594,22 @@
       Object.assign(parameters, drafts[elt.dataset.jobId] || {});
     }
   });
+  /* Placing an album takes a while. Its rows say so at once and can't be pressed again, also
+     when the list refreshes in between. */
+  const approving = new Set();
+  const markApproving = () => rows().forEach((row) => row.classList.toggle('is-approving', approving.has(row.dataset.jobId)));
+  const isBatchApproval = (event) => event.detail.requestConfig.path.startsWith('/jobs/batch-approve');
+  document.body.addEventListener('htmx:beforeRequest', (event) => {
+    if (!isBatchApproval(event)) return;
+    const { parameters } = event.detail.requestConfig;
+    (parameters.getAll ? parameters.getAll('job_id') : [].concat(parameters.job_id || [])).forEach((id) => approving.add(id));
+    markApproving();
+  });
+  document.body.addEventListener('htmx:afterRequest', (event) => {
+    if (!isBatchApproval(event)) return;
+    approving.clear();
+    markApproving();
+  });
   document.body.addEventListener('htmx:afterSwap', (event) => {
     const path = (event.detail.requestConfig || {}).path || '';
     if (!path.startsWith('/jobs/batch-approve') && !path.startsWith('/jobs/bulk-action')) return;
@@ -657,9 +706,8 @@
       window.requestConfirmation({
         opener: el,
         title: 'Reject this track?',
-        message: 'Reject this review item and move its staged file to Trash.',
-        recovery: 'You can undo this action or restore the file later from Failed jobs.',
-        actionLabel: 'Move to Trash',
+        message: 'The downloaded file goes to Trash. You can undo it.',
+        actionLabel: 'Reject',
         variant: 'danger',
       }).then((confirmed) => { if (confirmed && el.isConnected) commit(el, -1); });
     }

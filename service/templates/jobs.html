@@ -1,12 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Jobs — audioreap{% endblock %}
+{% from "partials/media.html" import icon, menu %}
+{% block title %}Jobs — Audioreap{% endblock %}
 {% block heading %}Jobs{% endblock %}
 {% block app_actions %}
 <a id="jobs-back-to-acquire" class="btn btn-sm btn-ghost hidden" href="/acquire">Back to Find</a>
 <button type="button" class="btn btn-sm btn-text" data-select-enter>Select</button>
-<button type="button" class="icon-btn" data-jobs-refresh aria-label="Refresh">
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>
-</button>
+{# Which app asked for it. There is nothing to filter while everything came from here. #}
+<details class="menu" data-origin-menu{% if not show_origins %} hidden{% endif %}>
+  <summary class="icon-btn" aria-label="Filter by source" title="Filter by source">{{ icon('filter') }}</summary>
+  <div class="menu__items">
+    {% for key, label in [('all', 'All sources'), ('web', 'Audioreap'), ('jellysonic', 'Jellysonic')] %}
+    <a id="jobs-origin-{{ key }}" href="/jobs?view={{ jobs_view }}{% if key != 'all' %}&origin={{ key }}{% endif %}" data-origin="{{ key }}"{% if jobs_origin == key %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </div>
+</details>
+{% call menu('More') %}
+<button type="button" data-jobs-refresh>Refresh</button>
+{% endcall %}
 {% endblock %}
 
 {% block content %}
@@ -24,5 +34,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/jobs.js?v=20261225-editor"></script>
+<script src="/static/jobs.js?v=20261225-compact"></script>
 {% endblock %}

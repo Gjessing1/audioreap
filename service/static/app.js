@@ -331,7 +331,8 @@ window.audioreapCloseSheet = function (sheet) {
   }
 
   function withCount(value, count) {
-    return String(value || '').replaceAll('{count}', String(count));
+    return String(value || '').replaceAll('{count}', String(count))
+      .replaceAll('{tracks}', count + (Number(count) === 1 ? ' track' : ' tracks'));
   }
 
   window.requestConfirmation = function (options) {
@@ -842,7 +843,9 @@ window.closeJumpPalette = function () {
     const button = buttonFor(detail);
     const elements = [button, source, source && source.closest ? source.closest('form') : null];
     const originalLabel = button ? (button.textContent || button.value || '') : '';
-    const working = valueFrom(elements, 'feedbackWorking') || busyVerb(originalLabel);
+    const working = valueFrom(elements, 'feedbackWorking') ||
+      // A swipe and Undo have no button to read it from, but their address says it.
+      busyVerb(originalLabel || String((detail.requestConfig || {}).path || '').split('?')[0].split('/').pop());
     const record = {
       source: source,
       button: button,
@@ -998,3 +1001,18 @@ window.addEventListener('pageshow', (event) => {
 });
 // And the parts such a page fetches: on the way Back the browser would answer from its cache.
 document.addEventListener('htmx:configRequest', (event) => { event.detail.headers['Cache-Control'] = 'no-cache'; });
+
+/* A moment the server knows in its own time, said in this device's: "Today, 02:00". What
+   was in it stays for as long as this hasn't run. */
+function localMoments(root) {
+  root.querySelectorAll('time[data-when]').forEach(function (el) {
+    const at = new Date(el.dateTime);
+    if (isNaN(at)) return;
+    const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const days = Math.ceil((midnight - at) / 86400000);
+    const day = days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    el.textContent = day + ', ' + at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  });
+}
+localMoments(document);
+document.body.addEventListener('htmx:afterSettle', function () { localMoments(document); });

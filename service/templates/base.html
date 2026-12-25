@@ -12,7 +12,7 @@
      in it a second time, which breaks app.js and empties the fields. #}
   <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
   <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg?v=2">
-  <link rel="manifest" href="/static/manifest.webmanifest?v=2">
+  <link rel="manifest" href="/static/manifest.webmanifest?v=3">
   <link rel="apple-touch-icon" href="/static/icons/icon-512.png">
   <!-- Apply saved theme before first paint to avoid a flash of the wrong mode -->
   <script>
@@ -33,8 +33,8 @@
   {# The fonts are ours to serve (static/fonts, declared in app.css). This one is on every
      page, and would otherwise only be asked for once app.css has been read. #}
   <link rel="preload" href="/static/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css?v=20261225-settings">
-  <title>{% block title %}audioreap{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css?v=20261225-compact">
+  <title>{% block title %}Audioreap{% endblock %}</title>
 </head>
 <body>
 {# The bar says where you are and holds what you can do there; the pages have no
@@ -45,7 +45,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
   </a>
   {% endif %}
-  <h1 class="app-bar__title" id="app-title">{% block heading %}audioreap{% endblock %}</h1>
+  <h1 class="app-bar__title" id="app-title">{% block heading %}Audioreap{% endblock %}</h1>
   <nav class="nav-links" aria-label="Main">
     <a href="/acquire"   {% if active == 'acquire'  %}class="active" aria-current="page"{% endif %}>Find</a>
     <a href="/jobs"      {% if active == 'jobs'      %}class="active" aria-current="page"{% endif %}>
@@ -56,7 +56,7 @@
   </nav>
   <div class="app-bar__actions">
     {% block app_actions %}{% endblock %}
-    {% if not has_search_bar|default(false) %}
+    {% if not has_search_bar|default(false) and not no_search|default(false) %}
     <button class="icon-btn" id="jump-btn" type="button" aria-label="Search anything" title="Search (Ctrl+K or /)" onclick="openJumpPalette()">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
     </button>
@@ -134,15 +134,15 @@
   <form method="dialog" class="confirm-dialog__panel">
     <h2 id="confirm-dialog-title">Confirm action</h2>
     <p id="confirm-dialog-message"></p>
-    <p id="confirm-dialog-consequence" class="confirm-dialog__consequence hidden"></p>
-    <p id="confirm-dialog-recovery" class="confirm-dialog__recovery hidden"></p>
+    <p id="confirm-dialog-consequence" class="hidden"></p>
+    <p id="confirm-dialog-recovery" class="hidden"></p>
     <label id="confirm-dialog-require-wrap" class="confirm-dialog__require hidden">
       <span>Type <strong id="confirm-dialog-require-value"></strong> to continue</span>
       <input id="confirm-dialog-require" class="rv-input" type="text" autocomplete="off">
     </label>
     <div class="confirm-dialog__actions">
-      <button type="submit" class="btn btn-ghost" value="cancel">Cancel</button>
-      <button type="submit" class="btn" id="confirm-dialog-accept" value="confirm">Confirm</button>
+      <button type="submit" class="btn btn-text" value="cancel">Cancel</button>
+      <button type="submit" class="btn btn-text" id="confirm-dialog-accept" value="confirm">Confirm</button>
     </div>
   </form>
 </dialog>
@@ -173,7 +173,7 @@
 <audio id="audio-el" preload="none"></audio>
 
 <script src="/static/htmx.min.js"></script>
-<script src="/static/app.js?v=20261225-settings"></script>
+<script src="/static/app.js?v=20261225-compact"></script>
 {# The Android shell's web half — inert in a browser. Loaded before the theme
    controller below, which announces its resolved theme to it. #}
 <script src="/static/app-updater.js?v=20261121-updater"></script>

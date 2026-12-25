@@ -1,4 +1,5 @@
 {# One job in the list. A track waiting for review has a line of its own kind. #}
+{% from "partials/media.html" import icon %}
 {% if job.state == 'needs_review' %}
 {% include "partials/job_row.html" %}
 {% else %}
@@ -70,7 +71,7 @@
             hx-get="/jobs/{{ job.id }}/fix-source"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML"
-            title="Pick another YouTube source. The metadata is kept.">Different source</button>
+            title="Find another recording. The details are kept.">Replace source</button>
     {% endif %}
     {% endif %}
 
@@ -79,8 +80,8 @@
             hx-post="/jobs/cancel/{{ job.id }}"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML"
-            hx-confirm="Cancel this job?"
-            aria-label="Cancel {{ job.track_ref.title }}">✕</button>
+            hx-confirm="The download stops." data-confirm-title="Cancel this download?" data-confirm-action-label="Cancel download"
+            aria-label="Cancel {{ job.track_ref.title }}">{{ icon('close') }}</button>
     {% endif %}
 
     {% if not running %}
@@ -88,7 +89,7 @@
             hx-delete="/jobs/dismiss/{{ job.id }}"
             hx-target="#job-{{ job.id }}"
             hx-swap="outerHTML swap:0.25s"
-            aria-label="Remove {{ job.track_ref.title }} from the list">✕</button>
+            aria-label="Remove {{ job.track_ref.title }} from the list">{{ icon('close') }}</button>
     {% endif %}
   </div>
 

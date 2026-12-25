@@ -1,19 +1,25 @@
+{# What can be done to the library as a whole, each with how it stands. How the library
+   behaves by itself is under Settings. #}
 {% extends "base.html" %}
 {% from "partials/pref_macros.html" import link_row %}
+{% from "partials/media.html" import icon, menu %}
 {% set back_url = '/library' %}
-{% block title %}Library maintenance — audioreap{% endblock %}
-{% block heading %}Library maintenance{% endblock %}
+{% set no_search = true %}
+{% block title %}Maintenance — Audioreap{% endblock %}
+{% block heading %}Maintenance{% endblock %}
+{% block app_actions %}
+{% call menu('More') %}<a href="/settings/library#set-rescan_interval_minutes">Automatic scan and repair</a>{% endcall %}
+{% endblock %}
 {% block content %}
 <div class="page-narrow" data-fresh>
 <div class="pref-group">
   {% with t = rescan %}{% include "partials/maintenance_task.html" %}{% endwith %}
-  {{ link_row('Loudness', '/library/maintenance/loudness', loudness) }}
+  <a class="pref" href="/library/maintenance/loudness">
+    <span class="pref__text"><span class="pref__title">Loudness analysis</span>
+      <span id="loudness-coverage" class="pref__sub" role="status" hx-get="/library/maintenance/loudness/coverage" hx-trigger="load" hx-swap="outerHTML">Counting measured tracks…</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span>
+  </a>
   {{ link_row('Trash', '/library/trash', trash) }}
-</div>
-<h2 class="pref-heading">Related</h2>
-<div class="pref-group">
-  {{ link_row('Library health', '/library/health') }}
-  {{ link_row('Automatic scan and repair', '/settings/library') }}
 </div>
 </div>
 {% endblock %}

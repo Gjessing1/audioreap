@@ -14,7 +14,7 @@ def _states(**over) -> dict[str, tuple[str, str]]:
 
 
 def test_the_same_recording_has_no_differences() -> None:
-    assert _states() == {"Title": ("same", ""), "Artist": ("same", ""), "Length": ("same", "")}
+    assert _states() == {"Title": ("same", ""), "Artist": ("same", ""), "Duration": ("same", "")}
 
 
 @pytest.mark.parametrize("wanted, source", [
@@ -45,7 +45,7 @@ def test_what_the_source_does_not_say_is_not_a_difference() -> None:
 
 def test_lengths_use_the_pipelines_limits() -> None:
     assert compare_lengths(200, 203) == ("same", "")
-    assert compare_lengths(200, 208) == ("close", "0:08 longer")
-    assert compare_lengths(224, 150) == ("differs", "1:14 shorter")
+    assert compare_lengths(200, 208) == ("close", "+0:08")
+    assert compare_lengths(224, 150) == ("differs", "−1:14")
     assert compare_lengths(1000, 1040)[0] == "close"  # 5 % of a long one
     assert format_length(None) == "" and format_length(61) == "1:01"

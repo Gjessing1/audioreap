@@ -5,6 +5,9 @@
     <span class="pref__sub{% if t.state == 'failed' %} text-warn{% endif %}" role="status">
       {%- if t.state == 'queued' %}Waiting for its turn
       {%- elif t.state == 'running' %}{% if t.total %}{{ t.done }} of {{ t.total }}{% else %}Running{% endif %}
+      {%- elif t.task.key == 'rescan' and t.last_ok %}
+      {%- if t.state == 'failed' %}{{ t.status }} · {% endif %}Last {{ 'successful ' if t.state == 'failed' }}scan: <time data-when datetime="{{ t.last_ok }}">{{ t.last_ok_ago }}</time>
+      {%- if t.state == 'done' and t.summary %} · {{ t.summary }}{% endif %}
       {%- else %}{{ t.status }}{% endif -%}
     </span>
     {% if t.state == 'running' and t.percent is not none %}<span class="progress" role="progressbar" aria-label="{{ t.task.title }}" aria-valuenow="{{ t.percent }}" aria-valuemin="0" aria-valuemax="100"><span style="width:{{ t.percent }}%"></span></span>{% endif %}

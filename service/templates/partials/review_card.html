@@ -2,7 +2,7 @@
    two buttons. Everything editable is in the editor sheet, everything technical is
    folded away. The form itself is empty: its fields live in the sheet and point here
    with form="…", because the search boxes beside them are forms of their own. #}
-{% from "partials/media.html" import tone_icon %}
+{% from "partials/media.html" import tone_icon, note_cover, icon %}
 {% set form_id = 'rv-form-' ~ job_id %}
 {% set album_name = meta.album or '' %}
 {% macro field(label, name, value, type='text', extra='') %}
@@ -22,27 +22,30 @@
     <button type="button" class="icon-btn review-bar__back" data-review-close aria-label="Back to the list">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
     </button>
-    <span class="review-bar__position" data-review-position></span>
+    {# "3 of 12" and the arrows, while there is more than one: static/jobs.js. #}
+    <span class="review-bar__position" data-review-position>Review track</span>
     <span class="review-bar__edited" data-review-edited hidden>
       Edited <button type="button" class="link-btn" data-review-discard>Undo edits</button>
     </span>
-    <button type="button" class="icon-btn" data-review-step="-1" aria-label="Previous track">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
-    </button>
-    <button type="button" class="icon-btn" data-review-step="1" aria-label="Next track">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-    </button>
+    <span class="review-bar__steps" data-review-steps hidden>
+      <button type="button" class="icon-btn" data-review-step="-1" aria-label="Previous track">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+      </button>
+      <button type="button" class="icon-btn" data-review-step="1" aria-label="Next track">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+    </span>
   </header>
 
   <div class="review-body">
     <div class="review-hero">
       {% if staging_exists %}
       <button type="button" class="cover cover--lg" data-sheet-open="art-sheet-{{ job_id }}" aria-label="Change cover art">
-        <img id="rv-cover-img-{{ job_id }}" src="/jobs/{{ job_id }}/cover-art" data-fallback="{{ meta.thumbnail_url or '' }}"
+        <img id="rv-cover-img-{{ job_id }}" src="/jobs/{{ job_id }}/cover-art" data-fallback="{{ art_fallback|default('') }}"
              onerror="artFallback(this)" alt="">
       </button>
       {% else %}
-      <span class="cover cover--lg" aria-hidden="true"></span>
+      {{ note_cover('', art_fallback|default(''), 'cover--lg') }}
       {% endif %}
       <div class="review-hero__text">
         <h2 class="review-title" data-mirror="title">{{ meta.title or 'Unknown title' }}</h2>
@@ -65,18 +68,11 @@
     {% endif %}
 
     <section class="review-status review-status--{{ match.tone }}" aria-label="Match">
-      <p class="review-status__label">{{ tone_icon(match.tone) }}<span>{{ match.label }}{% if match.percent %} · {{ match.percent }}%{% endif %}</span></p>
+      <p class="review-status__label">{{ tone_icon(match.tone) }}<span>{{ match.label }}</span></p>
       {# A confirmed match needs no explaining. #}
       {% if match.tone != 'verified' %}{% for line in match.lines %}<p>{{ line }}</p>{% endfor %}{% endif %}
       {% if album_consistency_warning %}<p>{{ album_consistency_warning }}</p>{% endif %}
     </section>
-
-    {% if staging_exists and match.tone == 'flagged' and album_batch_label and album_name and not is_enrichment %}
-    <label class="review-check">
-      <input type="checkbox" checked data-keep-album="{{ album_name }}">
-      <span>Keep on album</span><span class="review-check__value">{{ album_name }}</span>
-    </label>
-    {% endif %}
 
     {% if changes|default([]) %}
     <section class="review-section">
@@ -93,19 +89,19 @@
 
     <section class="review-section">
       {% if comparison %}
-      <table class="compare">
+      {# The roles are said out loud because a narrow screen lays the table out as blocks. #}
+      <table class="compare" role="table">
         <caption class="sr-only">{{ comparison.wanted_label }} and downloaded</caption>
-        <thead><tr><td></td><th scope="col">{{ comparison.wanted_label }}</th><th scope="col">Downloaded</th></tr></thead>
-        <tbody>
+        <thead role="rowgroup"><tr role="row"><td role="cell"></td><th role="columnheader" scope="col">{{ comparison.wanted_label }}</th><th role="columnheader" scope="col">Downloaded</th></tr></thead>
+        <tbody role="rowgroup">
           {% for line in comparison.lines %}
-          <tr class="compare__line compare__line--{{ line.state }}">
-            <th scope="row">{{ line.label }}</th>
-            <td>{{ line.wanted or '–' }}</td>
-            <td>
-              {{ line.got or 'Unknown' }}
-              {% if line.state == 'same' %}<span class="compare__same">{{ tone_icon('same') }}<span class="sr-only">Matches</span></span>
-              {% elif line.state == 'differs' and not line.note %}<span class="compare__differs">{{ tone_icon('differs') }}<span class="sr-only">Differs</span></span>
-              {% elif line.note %}<span class="compare__note">{% if line.state == 'differs' %}{{ tone_icon('differs') }}{% endif %}{{ line.note }}</span>{% endif %}
+          <tr role="row" class="compare__line compare__line--{{ line.state }}">
+            <th role="rowheader" scope="row">{{ line.label }}</th>
+            <td role="cell">{{ line.wanted or '–' }}</td>
+            <td role="cell"><span class="compare__got">{{ line.got or 'Unknown' }}{% if line.delta %} ({{ line.delta }}){% endif %}</span>
+              {%- if line.state == 'same' %} <span class="compare__same">{{ tone_icon('same') }}<span class="sr-only">Matches</span></span>
+              {%- elif line.state == 'differs' and not line.note %}<span class="sr-only"> Differs</span>{% endif %}
+              {%- if line.note %}<span class="compare__note">{{ line.note }}</span>{% endif -%}
             </td>
           </tr>
           {% endfor %}
@@ -123,23 +119,24 @@
       {% endif %}
       <div class="review-section__actions">
         {% if not is_enrichment %}
-        <button type="button" class="btn btn-tonal" data-source-toggle aria-expanded="{{ 'true' if show_src_panel else 'false' }}"
+        <button type="button" class="btn btn-sm btn-tonal" data-source-toggle aria-expanded="{{ 'true' if show_src_panel else 'false' }}"
                 aria-controls="src-panel-{{ job_id }}">Replace source</button>
         {% endif %}
         {% if source_url and not is_enrichment %}
-        <a class="btn btn-text" href="{{ source_url }}" target="_blank" rel="noopener noreferrer">Open source ↗</a>
+        <a class="btn btn-sm btn-text" href="{{ source_url }}" target="_blank" rel="noopener noreferrer">Open source ↗</a>
         {% endif %}
       </div>
 
       {% if not is_enrichment %}
       <div id="src-panel-{{ job_id }}" class="source-panel"{% if not show_src_panel %} hidden{% endif %}>
+        <p class="field__help">Downloads another recording of this track. Its details stay as they are.</p>
         <form class="mb-search-row"
               hx-get="/jobs/{{ job_id }}/search-source"
               hx-target="#src-results-{{ job_id }}"
               hx-trigger="submit">
           <input class="rv-input" name="q" type="search" enterkeyhint="search"
                  value="{{ (meta.artist or '') ~ ' ' ~ (meta.title or '') }}"
-                 aria-label="Search YouTube for another source" placeholder="Search YouTube…" autocomplete="off">
+                 aria-label="Search YouTube for another recording" placeholder="Search YouTube…" autocomplete="off">
           <button type="submit" class="btn btn-tonal">
             Search <span class="htmx-indicator"><span class="spinner"></span></span>
           </button>
@@ -153,17 +150,26 @@
       {% endif %}
     </section>
 
-    {# Which album it joins and who can see it; follows the edits. #}
+    {# Where it goes, in one place: the album, whether it joins it, and who can see it.
+       Without the tick it is saved as a single. static/jobs.js keeps it in step with the
+       album field in the editor. #}
     {% if staging_exists and not is_enrichment %}
-    <div id="dest-preview-{{ job_id }}"
-         hx-get="/jobs/{{ job_id }}/dest-preview"
-         hx-trigger="load, change from:#review-{{ job_id }} delay:400ms, audioreap-visibility from:body"
-         hx-include="#{{ form_id }}"
-         hx-swap="innerHTML"></div>
+    <section class="review-section review-dest" aria-label="Where it is saved">
+      <label class="review-check" data-album-row{% if not album_name %} hidden{% endif %}>
+        <span class="review-check__text"><span>Add to album</span><span class="review-check__value" data-album-name>{{ album_name }}</span></span>
+        <input type="checkbox"{% if album_name %} checked{% endif %} data-keep-album="{{ album_name }}">
+      </label>
+      <div id="dest-preview-{{ job_id }}"
+           hx-get="/jobs/{{ job_id }}/dest-preview"
+           hx-trigger="load, change from:#review-{{ job_id }} delay:400ms, audioreap-visibility from:body"
+           hx-include="#{{ form_id }}"
+           hx-swap="innerHTML"></div>
+    </section>
     {% endif %}
 
-    <details class="review-tech">
+    <details class="fold review-tech">
       <summary>Technical details</summary>
+      <div class="fold__body">
       <dl class="tech-list">
         <dt>Matched by</dt>
         <dd>
@@ -206,6 +212,7 @@
         {% endfor %}
       </ol>
       {% endif %}
+      </div>
     </details>
   </div>
 
@@ -213,26 +220,25 @@
         hx-post="/jobs/{{ job_id }}/approve"
         hx-target="#review-{{ job_id }}"
         hx-swap="outerHTML">
-    <button type="button" class="btn btn-ghost btn-reject"
+    <button type="button" class="btn btn-reject"
             hx-post="/jobs/{{ job_id }}/reject"
             hx-target="#review-{{ job_id }}"
             hx-swap="outerHTML"
-            hx-confirm="{% if is_enrichment %}Dismiss this enrichment suggestion?{% else %}Reject this track and move its staged file to Trash?{% endif %}"
-            data-confirm-title="{% if is_enrichment %}Dismiss suggestion?{% else %}Reject {{ meta.title or 'track' }}?{% endif %}"
-            data-confirm-message="{% if is_enrichment %}Dismiss this metadata suggestion without changing the library file.{% else %}Reject this review item and move its staged file to Trash.{% endif %}"
-            {% if not is_enrichment %}data-confirm-recovery="You can undo this action or restore the file later from Failed jobs."{% endif %}
-            data-confirm-action-label="{% if is_enrichment %}Dismiss{% else %}Move to Trash{% endif %}"
-            data-confirm-variant="danger">{% if is_enrichment %}Dismiss{% else %}Reject{% endif %}</button>
+            hx-confirm="{{ 'Dismiss this suggestion?' if is_enrichment else 'Reject this track?' }}"
+            data-confirm-title="{{ 'Dismiss this suggestion?' if is_enrichment else 'Reject this track?' }}"
+            data-confirm-message="{{ 'The file in your library stays as it is.' if is_enrichment else 'The downloaded file goes to Trash. You can undo it.' }}"
+            data-confirm-action-label="{{ 'Dismiss' if is_enrichment else 'Reject' }}"
+            data-confirm-variant="danger">{{ 'Dismiss' if is_enrichment else 'Reject' }}</button>
     {% if staging_exists %}
-    {# Saving moves on to the next track, so a whole queue is one button. #}
+    {# Approving moves on to the next track, so a whole queue is one button. #}
     <button type="submit" class="btn" id="approve-btn-{{ job_id }}" name="advance" value="next">
-      {% if is_enrichment %}Apply changes{% else %}Save to library{% endif %}
+      {{- 'Apply changes' if is_enrichment else 'Approve anyway' if match.tone == 'flagged' else 'Approve' -}}
     </button>
     {% else %}
     <button type="button" class="btn"
             hx-post="/jobs/{{ job_id }}/requeue"
             hx-target="#review-{{ job_id }}"
-            hx-swap="outerHTML">Re-download</button>
+            hx-swap="outerHTML">Download again</button>
     {% endif %}
   </form>
 
@@ -243,6 +249,7 @@
       <button type="button" class="btn btn-sm" data-sheet-close>Done</button>
     </header>
     <div class="sheet__body">
+      <p class="field__help">How the track is named and filed. To change the audio, use Replace source.</p>
       {{ field('Title', 'title', meta.title or '') }}
       {% call field('Artist', 'artist', meta.artist or '', extra='list="artist-list-rv-' ~ job_id ~ '"') %}
       <datalist id="artist-list-rv-{{ job_id }}">

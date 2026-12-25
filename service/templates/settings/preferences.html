@@ -1,16 +1,7 @@
-{% from "partials/pref_macros.html" import link_row, more %}
+<p class="page-intro">These settings apply to the whole server.</p>
 {% for s in sections %}
 <h3 class="pref-heading">{{ s.title }}</h3>
 <div class="pref-group">
   {% for r in s.rows %}{% include "partials/pref_row.html" %}{% endfor %}
 </div>
-{{ more(s.more) }}
 {% endfor %}
-{% if view == 'library' %}
-<h3 class="pref-heading">Tools</h3>
-<div class="pref-group">
-  {{ link_row('Library health', '/library/health') }}
-  {{ link_row('Library maintenance', '/library/maintenance') }}
-</div>
-{% endif %}
-<p class="pref-foot">These settings apply to the whole server.</p>

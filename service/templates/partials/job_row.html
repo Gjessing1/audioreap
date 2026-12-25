@@ -1,8 +1,9 @@
-{# One track waiting for review, as a line in the list. The whole line opens its
-   review; everything there is to know about the track is said there. #}
-{% from "partials/media.html" import tone_icon %}
+{# One track waiting for review, as a line in the list. The whole line opens its review,
+   where everything there is to know about the track is said; only listening is apart. #}
+{% from "partials/media.html" import tone_icon, note_cover %}
 {% set in_album = in_album|default(false) %}
-{% set match = match|default({'tone': confidence|default('probable'), 'chip': confidence|default('probable'), 'label': '', 'detail': review_reason|default('')}) %}
+{% set match = match|default({'tone': confidence|default('probable'), 'label': '', 'short': review_reason|default('')}) %}
+{% set waiting = match.tone != 'verified' and (match.tone == 'flagged' or not in_album) %}
 <div class="job-row" id="job-{{ job.id }}" role="listitem"
      data-review-row data-selectable
      data-job-id="{{ job.id }}"
@@ -14,28 +15,27 @@
     {% if in_album %}
     <span class="job-row__number">{{ track_number|default('', true) or '·' }}</span>
     {% else %}
-    <span class="cover" aria-hidden="true">
-      {% if art|default('') %}<img src="{{ art }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}
-    </span>
+    {{ note_cover(art|default(''), art_fallback|default('')) }}
     {% endif %}
     <span class="job-row__text">
       <span class="job-row__title">{{ job.track_ref.title }}</span>
-      {% if match.tone == 'flagged' %}
-      <span class="job-row__sub job-row__sub--warn">{{ match.detail }}</span>
-      {% elif not in_album %}
+      {% if not in_album %}
       <span class="job-row__sub">{{ job.track_ref.artist }}{% if job.track_ref.album %} · {{ job.track_ref.album }}{% endif %}</span>
       {% elif job.track_ref.artist != album_artist|default('') %}
       <span class="job-row__sub">{{ job.track_ref.artist }}</span>
+      {% endif %}
+      {% if waiting %}
+      <span class="job-row__why{% if match.tone == 'flagged' %} text-warn{% endif %}">{{ match.short }}</span>
       {% endif %}
       {# A live or sped-up pick has to be visible before the album is approved. #}
       {% if src|default(none) and src.hints %}
       <span class="job-row__hints">{% for h in src.hints %}<span class="src-hint src-hint--{{ h.kind }}">{{ h.label }}</span>{% endfor %}</span>
       {% endif %}
-      <span class="job-row__edited">Edited, not saved</span>
+      <span class="job-row__edited">Edited</span>
+      <span class="job-row__saving">Approving…</span>
     </span>
-    <span class="match-chip match-chip--{{ match.tone }}" title="{{ match.label }}{% if match.detail %}: {{ match.detail }}{% endif %}">
-      {{ tone_icon(match.tone) }}<span class="sr-only">{{ match.label }}, </span>{{ match.chip }}
-    </span>
+    {# A mark, not a number: how sure it is to the percent is in the review. #}
+    <span class="match-mark match-mark--{{ match.tone }}" title="{{ match.label }}">{{ tone_icon(match.tone) }}<span class="sr-only">{{ match.label }}</span></span>
   </a>
   <button type="button" class="play-btn" data-id="staged:{{ job.id }}" data-title="{{ job.track_ref.title }}" data-artist="{{ job.track_ref.artist or '' }}"
           onclick="playJobStaged('{{ job.id }}', this.dataset.title)"

@@ -12,7 +12,7 @@
       <button type="button" class="btn btn-sm btn-tonal" hx-post="/library/albums/{{ main.id }}/merge/{{ album.id }}?stay=1" hx-swap="none" data-reload-list
               hx-confirm="Move {{ album.ntracks }} track{{ '' if album.ntracks == 1 else 's' }} from {{ album.artist }} to {{ main.artist }}?" data-confirm-action-label="Merge" data-feedback-working="Merging…">Merge</button>
       <button type="button" class="btn btn-sm btn-ghost" hx-delete="/library/albums/{{ album.id }}" hx-swap="none" data-reload-list
-              hx-confirm="Move this folder's {{ album.ntracks }} track{{ '' if album.ntracks == 1 else 's' }} to Trash?" data-confirm-action-label="Move to Trash" data-feedback-working="Moving…" data-feedback-success="Moved to Trash.">Move to Trash</button>
+              hx-confirm="{{ album.ntracks }} track{{ ' goes' if album.ntracks == 1 else 's go' }} to Trash." data-confirm-title="Remove this folder?" data-confirm-action-label="Remove" data-feedback-working="Moving…" data-feedback-success="Moved to Trash.">Remove</button>
     </span>
     {% endif %}
   </div>

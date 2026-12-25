@@ -106,11 +106,22 @@ def text(response) -> str:
 async def test_every_view_has_the_same_navigation_and_an_address(client, sessions) -> None:
     await own(sessions, "Neil Young", "Harvest", "Old Man", genre="Folk")
     for url, tab in {"/library": "Overview", "/library/browse": "Tracks", "/library/albums": "Albums",
-                     "/library/artists": "Artists", "/library/genres": "Genres", "/library/health": "Health"}.items():
+                     "/library/artists": "Artists", "/library/genres": "Genres"}.items():
         page = await client.get(url)
         assert page.status_code == 200, url
         current = re.search(r'aria-current="page">([^<]+)', page.text.split('aria-label="Library"')[1])
         assert current and current[1].strip() == tab
+        # Health is no way of browsing: it is in the bar, on every one of them.
+        assert 'href="/library/health"' in page.text.split("</header>")[0], url
+
+
+async def test_the_overview_says_how_the_library_is(client, sessions) -> None:
+    await own(sessions, "Neil Young", "Harvest", "Old Man", cover=True)
+    assert "/library/health/brief" in (await client.get("/library")).text
+    assert text(await client.get("/library/health/brief")) == "No critical issues"
+    await own(sessions, "Moby", "Play", "Porcelain", on_disk=False, cover=True)
+    health._attention_cache = None
+    assert text(await client.get("/library/health/brief")) == "1 critical issue"
 
 
 async def test_every_word_of_a_search_counts_wherever_it_is(client, sessions) -> None:
@@ -231,7 +242,7 @@ async def test_the_overview_has_what_is_wrong_first_and_what_is_fine_folded_away
 async def test_what_could_be_better_is_not_critical_and_is_still_said(client, sessions) -> None:
     await own(sessions, "Neil Young", "Harvest", "Old Man", musicbrainz_recording_id=None, bitrate=64)
     said = text(await client.get("/library/health"))
-    assert "No critical issues" in said and "optional improvements" in said and "Unidentified tracks" in said
+    assert "Library healthy No critical issues Improvements" in said and "Unidentified tracks" in said
     assert "tab__count" not in (await client.get("/nav/attention-count")).text
 
 
@@ -280,7 +291,7 @@ async def test_after_a_fix_the_numbers_follow(client, sessions) -> None:
         await session.execute(delete(Track))
         await session.commit()
     counts = await client.get("/library/health/counts")
-    assert counts.text.count("hx-swap-oob") == len(checks.CHECKS) - 1 + 2   # no lyrics; summary and badge
+    assert counts.text.count("hx-swap-oob") == len(checks.CHECKS) - 1 + 1   # no lyrics; and the summary
     assert "No critical issues" in text(counts)
     # A check's own page asks for its own number.
     one = await client.get("/library/health/counts?check=missing-files")
@@ -302,19 +313,30 @@ async def test_every_task_is_on_one_page_only(client, sessions, monkeypatch) -> 
         assert "Not run yet" not in "".join(found.values())
 
 
-async def test_maintenance_says_what_is_in_trash_and_when_loudness_was_measured(client) -> None:
+async def test_maintenance_says_how_things_stand(client, sessions) -> None:
     said = text(await client.get("/library/maintenance"))
-    assert "Trash Empty" in said and "New downloads are measured automatically" in said
+    assert "Trash Empty" in said and "Finds music that was added" in said and "Related" not in said
     folder = settings.music_dir / ".trash" / "20261225T101500"
     folder.mkdir(parents=True)
     (folder / "Old.ogg").write_bytes(b"x" * 3 * 1024 * 1024)
-    with maintenance.recorded("replaygain"):
-        pass
+    with maintenance.recorded("rescan") as run:
+        run.summary = "2 added"
     said = text(await client.get("/library/maintenance"))
-    assert "1 file · 3 MB" in said and "Last measured just now" in said
+    assert "1 file · 3 MB" in said and "Last scan: just now · 2 added" in said
     assert "Old.ogg" in (await client.get("/library/trash")).text
     listed = await client.get("/library/trash/list")
     assert "Old.ogg" in listed.text and "<html" not in listed.text
+
+
+async def test_loudness_says_how_much_is_measured(client, sessions, monkeypatch) -> None:
+    await own(sessions, "Neil Young", "Harvest", "Old Man", "Alabama")
+    monkeypatch.setattr("service.library.loudness.has_loudness", lambda path: "Alabama" in path.name)
+    url = "/library/maintenance/loudness/coverage"
+    counted = await client.get(url)
+    assert text(counted) == "1 of 2 tracks measured" and "hx-get" not in counted.text
+    maintenance._save("replaygain", {"state": "running", "done": 5, "total": 40})
+    going = await client.get(url)
+    assert text(going) == "Measuring: 5 of 40" and "hx-get" in going.text
 
 
 async def test_starting_maintenance_queues_it_and_its_row_follows(client, sessions) -> None:

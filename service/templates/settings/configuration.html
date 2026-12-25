@@ -3,7 +3,7 @@
 <h3 class="pref-heading">Set when the server starts</h3>
 <p class="pref-foot">Read only. Change these in the server’s environment and restart it. Passwords and keys are never shown.</p>
 {% for title, values in config.groups.items() %}
-<details class="pref-more pref-more--box">
+<details class="fold">
   <summary>{{ title }}</summary>
   <dl class="config-list">{% for name, value in values %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
 </details>

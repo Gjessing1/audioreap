@@ -1,7 +1,7 @@
 {# One track's details, in the sheet of partials/track_sheet.html: its tags first, and
    folded below them what needs a search or changes the file itself. There is one sheet on
    a page, so nothing here needs the track in its id. `row_id` is the row it was opened
-   from, which Save and Move to Trash replace. #}
+   from, which Save and Remove replace. #}
 {% macro field(label, name, value, type='text', extra='', help='') %}
 <label class="field">
   <span class="field__label">{{ label }}</span>
@@ -129,9 +129,9 @@
   {% endif %}
 
   <details class="fold" id="editor-replace">
-    <summary>Replace the audio</summary>
+    <summary>Replace source</summary>
     <div class="fold__body">
-      <p class="field__help">Another version of the same song, such as the explicit one or a better recording. Its details and its album stay as they are.</p>
+      <p class="field__help">Another recording of the same song, such as the explicit one or one with better sound. Its details and its album stay as they are.</p>
       {% if provider_ref and br_low %}
       <div>
         <button type="button" class="btn btn-tonal" hx-post="/library/tracks/{{ track.id }}/reacquire" hx-target="#replace-status-{{ track.id | replace(':', '_') }}"
@@ -141,7 +141,7 @@
       </div>
       {% endif %}
       <form class="search-line" hx-get="/library/tracks/{{ track.id }}/search-replacement" hx-target="#editor-replace-results">
-        <input class="rv-input" name="q" type="search" enterkeyhint="search" value="{{ search_text }}" aria-label="Search for another source" autocomplete="off">
+        <input class="rv-input" name="q" type="search" enterkeyhint="search" value="{{ search_text }}" aria-label="Search for another recording" autocomplete="off">
         <button type="submit" class="btn btn-tonal">Search <span class="htmx-indicator"><span class="spinner"></span></span></button>
       </form>
       <div id="replace-status-{{ track.id | replace(':', '_') }}" role="status"></div>
@@ -152,5 +152,5 @@
 
 <button type="button" class="btn btn-danger" hx-delete="/library/tracks/{{ track.id }}" hx-target="#{{ row_id }}" hx-swap="outerHTML"
         data-editor-delete data-feedback-working="Moving…" data-feedback-success="Moved to Trash."
-        hx-confirm="Move {{ track.title }} to Trash?" data-confirm-title="Move to Trash?"
-        data-confirm-recovery="You can put it back from Trash, under Library maintenance." data-confirm-action-label="Move to Trash" data-confirm-variant="danger">Move to Trash</button>
+        hx-confirm="Its file goes to Trash." data-confirm-title="Remove {{ track.title }}?"
+        data-confirm-recovery="You can put it back from Trash, under Library, Maintenance." data-confirm-action-label="Remove" data-confirm-variant="danger">Remove from library</button>

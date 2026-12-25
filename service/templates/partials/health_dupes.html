@@ -7,7 +7,7 @@
   <div class="fix-row">
     <span class="list-row__text"><span class="list-row__title">{{ g.title }}</span><span class="list-row__sub">{{ g.artist }} · {{ g.tracks|length }} copies</span></span>
     <button type="button" class="btn btn-sm btn-tonal" hx-post="/library/health/dupes/keep-best" hx-vals='{{ {"recording_id": g.recording_id}|tojson }}' hx-swap="none" data-reload-list
-            hx-confirm="Keep the copy with the highest bitrate, and move the other{{ '' if g.tracks|length == 2 else 's' }} to Trash?" data-confirm-action-label="Move to Trash" data-feedback-success="Moved to Trash.">Keep the best</button>
+            hx-confirm="The other{{ ' goes' if g.tracks|length == 2 else 's go' }} to Trash." data-confirm-title="Keep the copy with the highest bitrate?" data-confirm-action-label="Keep the best" data-feedback-success="Moved to Trash.">Keep the best</button>
   </div>
   {% for t in g.tracks %}
   <div class="fix-row fix-row--sub">
@@ -15,7 +15,7 @@
     <span class="list-row__text"><span class="fix-row__path">{{ t.path }}</span>
       <span class="list-row__sub">{{ t.codec }}{% if t.bitrate_kbps %} {{ t.bitrate_kbps }} kbps{% endif %}{% if t.has_cover_art %} · has a cover{% endif %}{% if loop.first %} · the best{% endif %}</span></span>
     <button type="button" class="btn btn-sm btn-ghost" hx-delete="/library/tracks/{{ t.id }}" hx-swap="none" data-reload-list
-            hx-confirm="Move this copy to Trash and keep the other{{ '' if g.tracks|length == 2 else 's' }}?" data-confirm-action-label="Move to Trash" data-feedback-working="Moving…" data-feedback-success="Moved to Trash.">Move to Trash</button>
+            hx-confirm="Its file goes to Trash. The other{{ ' copy stays' if g.tracks|length == 2 else ' copies stay' }}." data-confirm-title="Remove this copy?" data-confirm-action-label="Remove" data-feedback-working="Moving…" data-feedback-success="Moved to Trash.">Remove</button>
   </div>
   {% endfor %}
 </section>

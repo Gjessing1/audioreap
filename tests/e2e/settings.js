@@ -53,7 +53,8 @@ const shell = (phone) => {
     await m.goto(U + '/library'); await m.click('#tab-bar >> text=Settings'); await settle(m); await shot(m, 'phone');
     ok('only the categories', path(m) === '/settings' && await m.locator('.pref--category').count() === 7 && !(await m.locator('.settings__pane').isVisible()));
     await m.click('.pref--category:has-text("Library")'); await m.waitForURL('**/settings/library'); await settle(m); await shot(m, 'phone-library');
-    ok('a page of its own', (await m.innerText('#app-title')) === 'Library' && !(await m.locator('.settings__nav').isVisible()));
+    ok('a page of its own', (await m.innerText('#app-title')) === 'Library settings' && !(await m.locator('.settings__nav').isVisible()));
+    ok('says first that it is for everybody', (await m.innerText('#settings-body')).startsWith('These settings apply to the whole server'));
     ok('no save bar', !(await m.locator('text=Save changes').count()));
     await m.locator('#app-bar > a').first().click(); await m.waitForURL('**/settings'); await m.waitForSelector('.pref--category:visible'); await settle(m);
     ok('back to the categories', await m.locator('.pref--category').first().isVisible());

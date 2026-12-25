@@ -134,7 +134,7 @@ async def test_resetting_one_and_a_whole_page(client) -> None:
     assert "Minimum bitrate" not in text(left) and "Concurrent downloads" in text(left)
     page = await client.post("/settings/downloads/reset")
     assert settings.worker_concurrency == 2 and settings.rescan_interval_minutes == 60
-    assert "Library maintenance" not in text(page)   # that is on the other page
+    assert "Automatic library scan" not in text(page)   # that is on the other page
     assert (await client.post("/settings/about/reset")).status_code == 404
 
 

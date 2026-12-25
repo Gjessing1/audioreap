@@ -140,7 +140,9 @@ async def test_default_queue_is_review_with_counts_and_risk_first_order(
     # Single tracks are one section of the list, with what each row says about its match.
     [section] = ctx["review_sections"]
     assert (section["type"], section["total_count"], section["flagged_count"]) == ("singles", 3, 1)
-    assert [item["match"]["chip"] for item in section["jobs"]] == ["Check", "70%", "Match"]
+    assert [item["match"]["tone"] for item in section["jobs"]] == ["flagged", "probable", "verified"]
+    # What can be approved together has a heading of its own, below what can't.
+    assert [(p["title"], len(p["jobs"])) for p in section["parts"]] == [("Needs review", 2), ("Ready to approve", 1)]
     assert ctx["review_groups"][0]["reason"] == "Artist mismatch"
     assert "audio fingerprint confirmed" in ctx["review_groups"][2]["reason"]
 
@@ -359,21 +361,21 @@ def test_source_summary_does_not_invent_original_title_or_link() -> None:
 def test_match_status_says_one_thing_per_track() -> None:
     def status(confidence: str, meta: dict[str, object], flag: str | None = None, staged: bool = True):
         found = _match_status(confidence, flag, meta, staged=staged)
-        return found["tone"], found["label"], found["chip"]
+        return found["tone"], found["label"], found["percent"]
 
     fingerprint = {"mb_match_source": "locked_recording", "mb_from_acoustid": True, "acoustid_confidence": .97}
-    assert status("verified", fingerprint) == ("verified", "Fingerprint match", "97%")
+    assert status("verified", fingerprint) == ("verified", "Fingerprint match", 97)
     # A warning is not softened by the score next to it.
-    assert status("flagged", fingerprint, "Expected 3:44, got 2:30") == ("flagged", "Check this track", "Check")
-    assert _match_status("flagged", "Expected", fingerprint, staged=True)["percent"] is None
+    assert status("flagged", fingerprint, "Expected 3:44, got 2:30") == ("flagged", "Check this track", None)
     text = {"mb_match_source": "text_search", "text_search_similarity": .93}
-    assert status("verified", text) == ("verified", "Strong match", "93%")
-    assert status("probable", {"mb_match_source": "locked_recording"}) == ("probable", "Not confirmed", "Unconfirmed")
+    assert status("verified", text) == ("verified", "Strong match", 93)
+    assert status("probable", {"mb_match_source": "locked_recording"}) == ("probable", "Not confirmed", None)
     assert status("verified", {"mb_match_source": "manual"})[1] == "Linked by you"
-    assert status("probable", {}) == ("probable", "No match", "No match")
+    assert status("probable", {}) == ("probable", "No match", None)
     assert status("flagged", fingerprint, "Staging file missing", staged=False)[1] == "File missing"
     enrichment = {"is_enrichment": True, "title": "New", "current_title": "Old"}
-    assert status("probable", enrichment) == ("probable", "Suggested metadata", "1 change")
+    assert status("probable", enrichment) == ("probable", "Suggested metadata", None)
+    assert _match_status("probable", None, enrichment, staged=True)["short"] == "1 suggested change"
 
 
 async def test_an_album_is_one_section_with_its_flagged_tracks_first(tmp_path: Path) -> None:
@@ -407,13 +409,14 @@ def test_a_wrong_length_is_said_as_the_difference_and_other_warnings_stay() -> N
     from service.api.routes.jobs import _match_status
 
     wrong = "Duration mismatch: expected 4:58, got 3:12 — may be a different version"
-    alone = _match_status("flagged", wrong, {}, staged=True, length_note="1:46 shorter")
-    assert alone["label"] == "Wrong length"
-    assert alone["lines"] == ["1:46 shorter than expected. It may be another version."]
-    both = _match_status("flagged", f"{wrong} | Title mismatch", {}, staged=True, length_note="1:46 shorter")
-    assert both["label"] == "Check this track" and both["lines"][1:] == ["Title mismatch"]
-    # Without the lengths there is nothing better than what the pipeline said.
-    assert _match_status("flagged", wrong, {}, staged=True)["lines"] == [wrong]
+    alone = _match_status("flagged", wrong, {}, staged=True, delta=-106)
+    assert alone["label"] == "Duration mismatch"
+    assert alone["short"] == "1 minute 46 seconds shorter than expected"
+    assert alone["lines"] == ["Downloaded version is 1 minute 46 seconds shorter. It may be another version of the song."]
+    both = _match_status("flagged", f"{wrong} | Something else", {}, staged=True, delta=-106)
+    assert both["label"] == "2 things to check" and both["lines"][1:] == ["Something else"]
+    # Without the measured difference, what the pipeline wrote has both lengths.
+    assert _match_status("flagged", wrong, {}, staged=True)["lines"] == alone["lines"]
 
 
 def test_one_length_for_the_warning_the_comparison_and_the_player(tmp_path) -> None:

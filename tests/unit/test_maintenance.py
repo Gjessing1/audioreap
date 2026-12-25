@@ -39,6 +39,16 @@ async def test_a_run_that_breaks_is_recorded_as_failed() -> None:
     assert after["state"] == "failed" and "no network" in after["summary"]
 
 
+async def test_a_failure_does_not_hide_when_it_last_went_well() -> None:
+    with maintenance.recorded("rescan"):
+        pass
+    good = (await maintenance.view("rescan"))["last_ok"]
+    with pytest.raises(RuntimeError), maintenance.recorded("rescan"):
+        raise RuntimeError("the disk is gone")
+    after = await maintenance.view("rescan")
+    assert after["state"] == "failed" and after["last_ok"] == good
+
+
 async def test_a_record_that_cannot_be_saved_does_not_stop_the_work(monkeypatch, data_dir) -> None:
     (data_dir / "maintenance").write_text("in the way")
     with maintenance.recorded("covers") as run:

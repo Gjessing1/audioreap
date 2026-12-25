@@ -75,6 +75,6 @@
 
 {% macro more(paragraphs, label='Learn more') %}
 {% if paragraphs %}
-<details class="pref-more"><summary>{{ label }}</summary>{% for p in paragraphs %}<p>{{ p }}</p>{% endfor %}</details>
+<details class="fold pref-more"><summary>{{ label }}</summary><div class="fold__body">{% for p in paragraphs %}<p>{{ p }}</p>{% endfor %}</div></details>
 {% endif %}
 {% endmacro %}

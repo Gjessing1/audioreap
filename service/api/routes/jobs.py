@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from service.acquisition.album_status import STALLED_AFTER
 from service.acquisition.queue import arq_pool, enqueue_acquire_track
 from service.api.comparison import compare_recordings, format_length
+from service.api.review_reasons import explain
 from service.api.routes.artwork import _fetch_user_art
 from service.api.routes.discography import enqueue_albums_again
 from service.api.shared import (
@@ -337,17 +338,15 @@ def _enrichment_change_count(meta: dict) -> int | None:
 
 
 def _match_status(
-    confidence: str, flag_reason: str | None, meta: dict, *, staged: bool, length_note: str = ""
+    confidence: str, flag_reason: str | None, meta: dict, *, staged: bool, delta: float | None = None
 ) -> dict[str, object]:
-    """How well a track was identified, said once: the chip on its row and the
-    status in its review are the same judgement.
+    """How well a track was identified, said once: the mark on its row and the status in
+    its review are the same judgement.
 
-    ``tone`` is one of the review confidences. ``percent`` is what the deciding
-    signal scored: fingerprint similarity, or how alike title and artist are.
-
-    ``lines`` is ``detail`` for the review, a warning at a time. ``length_note`` is how the
-    comparison below it words a wrong length ("1:46 shorter"): the warning then says it the
-    same way, and the two lengths are only in the comparison.
+    ``tone`` is one of the review confidences. ``short`` is for the row, ``lines`` for the
+    review. ``percent`` is what the deciding signal scored (fingerprint similarity, or how
+    alike title and artist are): a technical detail, never shown beside a warning.
+    ``delta`` is how many seconds longer the file is than it should be.
     """
     source = meta.get("mb_match_source")
     fingerprint = bool(meta.get("mb_from_acoustid") or source == "acoustid")
@@ -358,57 +357,40 @@ def _match_status(
         score = meta.get("text_search_similarity")
     percent = round(score * 100) if isinstance(score, (int, float)) and score else None
 
-    def status(tone: str, label: str, detail: str, chip: str | None = None) -> dict[str, object]:
+    def status(tone: str, label: str, *lines: str, short: str = "") -> dict[str, object]:
         return {
-            "tone": tone, "label": label, "detail": detail, "lines": [detail], "percent": percent,
-            "chip": chip or (f"{percent}%" if percent else label),
+            "tone": tone, "label": label, "short": short or label, "lines": list(lines),
+            "percent": percent if tone != "flagged" else None,
         }
 
     if not staged:
-        percent = None
-        return status("flagged", "File missing",
-                      "Download it again, or choose another source.",
-                      "Missing")
+        return status("flagged", "File missing", "Download it again, or replace the source.",
+                      short="The file is missing")
     if meta.get("is_enrichment"):
         count = _enrichment_change_count(meta) or 0
-        plural = "" if count == 1 else "s"
         percent = None
-        return status("flagged" if flag_reason else "probable", "Suggested metadata",
-                      flag_reason or f"Applying it changes {count} field{plural} in a file "
-                      "that is already in your library.",
-                      f"{count} change{plural}")
+        changes = f"{count} suggested change{'' if count == 1 else 's'}"
+        if flag_reason:
+            return status("flagged", "Suggested metadata", *(r.text for r in explain(flag_reason)), short=changes)
+        return status("probable", "Suggested metadata",
+                      f"Applying it changes {count} field{'' if count == 1 else 's'} in a file "
+                      "that is already in your library.", short=changes)
     if flag_reason:
-        # A score next to a warning reads as "93% fine".
-        percent = None
-        found = status("flagged", "Check this track", flag_reason, "Check")
-        reasons = [part.strip() for part in flag_reason.split(" | ")]
-        wrong_length = [r for r in reasons if r.startswith("Duration mismatch")]
-        if wrong_length and length_note:
-            others = [r for r in reasons if r not in wrong_length]
-            found["lines"] = [
-                f"{length_note[:1].upper()}{length_note[1:]} than expected. It may be another version.", *others]
-            if not others:
-                found["label"] = "Wrong length"
-        else:
-            found["lines"] = reasons
-        return found
+        reasons = explain(flag_reason, delta)
+        return status(
+            "flagged", reasons[0].label if len(reasons) == 1 else f"{len(reasons)} things to check",
+            *(r.text for r in reasons), short=" · ".join(r.short for r in reasons))
     if fingerprint:
-        return status("verified", "Fingerprint match", "The audio itself matches this recording.",
-                      None if percent else "Match")
+        return status("verified", "Fingerprint match", "The audio itself matches this recording.")
     if source == "manual":
-        return status("verified", "Linked by you", "You chose this recording in MusicBrainz.",
-                      "Linked")
+        return status("verified", "Linked by you", "You chose this recording in MusicBrainz.")
     if source == "text_search":
         if confidence == "verified":
-            return status("verified", "Strong match",
-                          "Title and artist match.")
-        return status("probable", "Partial match",
-                      "Title and artist match only partly.")
+            return status("verified", "Strong match", "Title and artist match.")
+        return status("probable", "Partial match", "Title and artist match only partly.")
     if source == "locked_recording":
-        return status("probable", "Not confirmed",
-                      "The audio fingerprint did not confirm the recording.", "Unconfirmed")
-    return status("probable", "No match",
-                  "Not found in MusicBrainz.")
+        return status("probable", "Not confirmed", "The audio fingerprint did not confirm the recording.")
+    return status("probable", "No match", "Not found in MusicBrainz.")
 
 
 def _source_summary(row: AcquisitionJobRow, m: dict) -> dict | None:
@@ -512,18 +494,20 @@ def _comparison(
     )
     wanted = candidate if asked else meta
     src = src or {}
+    # The search result a track was picked from says how long the source is, not how long
+    # the recording should be.
+    expected = meta.get("expected_duration_seconds") or (wanted.get("duration_seconds") if asked else None)
+    got = seconds or src.get("seconds")
     return {
         "wanted_label": "Requested" if asked else "Matched to",
+        "delta": got - expected if got and expected else None,
         "lines": compare_recordings(
             title=wanted.get("title") or "",
             artist=wanted.get("artist") or "",
-            # The search result a track was picked from says how long the source is,
-            # not how long the recording should be.
-            seconds=meta.get("expected_duration_seconds")
-            or (wanted.get("duration_seconds") if asked else None),
+            seconds=expected,
             source_title=src.get("title") or "",
             source_channel=src.get("channel") or "",
-            source_seconds=seconds or src.get("seconds"),
+            source_seconds=got,
         ),
     }
 
@@ -541,6 +525,7 @@ def _review_item(row: AcquisitionJobRow, meta: dict) -> dict[str, object]:
         "src": _source_summary(row, meta),
         "match": _match_status(confidence, flag_reason, meta, staged=staged),
         "art": _job_art(row, meta),
+        "art_fallback": _row_art(row),
         "track_number": meta.get("track_number"),
     }
 
@@ -558,7 +543,7 @@ async def _build_review_groups(
     Each review_group item is either:
       {"type": "single", "job": AcquisitionJob, **_review_item}
       {"type": "album", "album_job_id": str, "label": str, "title": str, "artist": str,
-       "art": str, "from_player": bool, "jobs": list, "clean_ids": list[str],
+       "art": str, "from_player": bool, "jobs": list, "parts": _parts(…), "clean_ids": list[str],
        "clean_count": int, "flagged_count": int, "total_count": int,
        "placement": _placement(…) or None when there is no private library}
     """
@@ -617,9 +602,12 @@ async def _build_review_groups(
             "label": " — ".join(p for p in (artist, title) if p) or ajid[:8],
             "title": title or items[0]["job"].track_ref.album or "Album",
             "artist": artist or items[0]["job"].track_ref.artist,
-            "art": items[0]["art"],
+            # The album's own cover; what its tracks will be saved with when there is none.
+            "art": (_album_ref_art(album.album_ref) if album else "") or items[0]["art"],
+            "art_fallback": items[0]["art"],
             "from_player": bool(album and album.requested_by),
             "jobs": items,
+            "parts": _parts(items, [it for it in items if it["is_flagged"]]),
             "clean_ids": clean_ids,
             "clean_count": len(clean_ids),
             "flagged_count": len(items) - len(clean_ids),
@@ -630,6 +618,17 @@ async def _build_review_groups(
         })
     groups.sort(key=lambda group: _item_rank(group) if group["type"] == "single" else group["priority"])
     return groups, safe_ids
+
+
+def _parts(items: list[dict], waiting: list[dict]) -> list[dict]:
+    """A group's tracks in the two lists it is shown as: those somebody has to look at, and
+    those its button approves. Track 8 before track 1 is then not a sorting mistake."""
+    ready = [item for item in items if item not in waiting]
+    return [
+        {"key": key, "title": title, "jobs": found}
+        for key, title, found in (("waiting", "Needs review", waiting), ("ready", "Ready to approve", ready))
+        if found
+    ]
 
 
 def _review_sections(groups: list[dict]) -> list[dict]:
@@ -646,6 +645,8 @@ def _review_sections(groups: list[dict]) -> list[dict]:
                 "jobs": singles,
                 "total_count": len(singles),
                 "flagged_count": sum(1 for item in singles if item["is_flagged"]),
+                # Without an album's track list to go by, only a confirmed match is ready.
+                "parts": _parts(singles, [item for item in singles if item["confidence"] != "verified"]),
             })
     return sections
 
@@ -1404,12 +1405,6 @@ async def _review_card_ctx(
     confidence, flag_reason = _classify_review_confidence(row, meta)
     seconds = await asyncio.to_thread(_downloaded_seconds, row, meta)
     comparison = _comparison(row, meta, _source_summary(row, meta), seconds)
-    length_note = ""
-    if comparison and "Duration mismatch" in (flag_reason or ""):
-        # Said once: the warning has the difference, the comparison the two lengths.
-        line = comparison["lines"][-1]
-        if line["state"] == "differs":
-            length_note, line["note"] = line["note"], ""
 
     return {
         "job_id": job_id,
@@ -1433,8 +1428,10 @@ async def _review_card_ctx(
         "candidate_track_number": candidate_track_number,
         "changes": _enrichment_changes(meta) if is_enrichment else [],
         "confidence": confidence,
-        "match": _match_status(confidence, flag_reason, meta, staged=staging_exists, length_note=length_note),
-        "art": _job_art(row, meta),
+        "match": _match_status(confidence, flag_reason, meta, staged=staging_exists,
+                               delta=comparison["delta"] if comparison else None),
+        "art": f"/jobs/{job_id}/cover-art" if staging_exists else "",
+        "art_fallback": _row_art(row) or meta.get("thumbnail_url") or "",
     }
 
 
@@ -1452,6 +1449,7 @@ async def _placement(session: AsyncSession, meta: dict) -> dict[str, object]:
 
     # Album cohesion: does this join an existing album, and will the albumartist be
     # normalised to a locally-established name?
+    asked_album = album
     canonical_album: str | None = None
     normalised_aa: str | None = None
     if album:
@@ -1490,6 +1488,7 @@ async def _placement(session: AsyncSession, meta: dict) -> dict[str, object]:
         "dest": str(dest),
         "joins_existing": canonical_album is not None,
         "canonical_album": canonical_album,
+        "asked_album": asked_album,
         "normalised_aa": normalised_aa,
         "is_single": album is None,
         "visibility_on": reason != "off",
@@ -1807,7 +1806,7 @@ async def approve_rows(
                         "id": jid,
                         "label": label,
                         "status": "success",
-                        "message": "Approved and placed",
+                        "message": "Approved",
                     })
                 except Exception as exc:
                     logger.error("Batch approve failed for %s: %s", jid, exc)
@@ -1960,7 +1959,7 @@ async def approve_job(
 
     if _from_review(request):
         return _settled_response(
-            job_id, "Saved to the library.", state="done",
+            job_id, "Approved. It is in your library now.", state="done",
             open_next=form.get("advance") == "next",
         )
 
@@ -1975,7 +1974,7 @@ async def approve_job(
     dest_hint = f" → {placed_album}" if placed_album else ""
     response = HTMLResponse(
         f'<div id="job-{job_id}" class="job-placed-feedback">'
-        f'✓ {_html.escape(placed_title + dest_hint)} · placed'
+        f'✓ Approved {_html.escape(placed_title + dest_hint)}'
         f'</div>'
     )
     response.headers["HX-Trigger"] = json.dumps({
@@ -2000,7 +1999,7 @@ async def reject_job(
         return _settled_response(
             job_id,
             "Suggestion dismissed." if is_enrichment else
-            "Moved to Trash." if restore_available else "Rejected.",
+            "Rejected.",
             state="failed",
             undo=f"/jobs/{job_id}/restore" if restore_available else "",
         )
@@ -2089,7 +2088,7 @@ async def jobs_bulk_action(
                 "id": jid,
                 "label": label,
                 "status": "success",
-                "message": {"reject": "Moved to Trash", "cancel": "Cancelled", "dismiss": "Dismissed"}.get(action, "Completed"),
+                "message": {"reject": "Rejected", "cancel": "Cancelled", "dismiss": "Dismissed"}.get(action, "Completed"),
             })
         except Exception as exc:
             logger.error("Bulk action %s failed for %s: %s", action, jid, exc)

@@ -18,7 +18,7 @@ from service.api.shared import NOT_STORED, _error_badge, _get_track_with_file, t
 from service.config import settings
 from service.db.schema import Artist, Track, TrackFile
 from service.db.session import get_session
-from service.library import checks, maintenance
+from service.library import checks, loudness, maintenance
 from service.library.writer import safe_trash
 from service.library.writer import trash_empty_album_dir as _trash_empty_album_dir
 
@@ -46,20 +46,32 @@ _attention_cache: tuple[float, int] | None = None
 _ATTENTION_TTL_S = 300.0
 
 
-def _attention_badge(total: int, *, oob: bool = False) -> str:
-    # Shown on Library → Health and not in the navigation: a badge there means that
-    # something is waiting for you.
+def _attention_badge(total: int) -> str:
+    # On the way to Health from the Library pages, and not in the navigation: a badge there
+    # means that something is waiting for you.
     poll = 'hx-get="/nav/attention-count" hx-trigger="every 120s" hx-swap="outerHTML"'
     badge = f' class="tab__count tab__count--attention" aria-label="{total} critical"' if total else ""
-    swap = ' hx-swap-oob="true"' if oob else ""
-    return f'<span id="nav-attention-badge"{badge} {poll}{swap}>{total or ""}</span>'
+    return f'<span id="nav-attention-badge"{badge} {poll}>{total or ""}</span>'
 
 
 @router.get("/nav/attention-count", response_class=HTMLResponse)
 async def nav_attention_count(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """The number on the Health tab: what needs attention, not what could be better."""
+    """The number on the way to Health: what needs attention, not what could be better."""
+    return HTMLResponse(_attention_badge(await _critical_count(session)))
+
+
+@router.get("/library/health/brief", response_class=HTMLResponse)
+async def library_health_brief(session: AsyncSession = Depends(get_session)) -> HTMLResponse:
+    """The line under Health on the overview."""
+    total = await _critical_count(session)
+    if not total:
+        return HTMLResponse("No critical issues")
+    return HTMLResponse(f'<span class="text-warn">{total} critical issue{"" if total == 1 else "s"}</span>')
+
+
+async def _critical_count(session: AsyncSession) -> int:
     global _attention_cache
     now = time.monotonic()
     if _attention_cache is not None and now - _attention_cache[0] < _ATTENTION_TTL_S:
@@ -67,7 +79,7 @@ async def nav_attention_count(
     else:
         total = _attention_total(await _library_attention_counts(session))
         _attention_cache = (now, total)
-    return HTMLResponse(_attention_badge(total))
+    return total
 
 
 async def _health_ctx(session: AsyncSession) -> dict:
@@ -81,6 +93,9 @@ async def _health_ctx(session: AsyncSession) -> dict:
     found = [{"check": c, "count": counts[c.key]} for c in checks.CHECKS if c.key in counts]
     return {
         "found": found,
+        "wrong": [f for f in found if f["count"] and f["check"].group == "critical"],
+        "better": checks.by_importance([f for f in found if f["count"] and f["check"].group == "optional"]),
+        "passed": [f for f in found if not f["count"]],
         "critical": total,
         "optional": sum(1 for f in found if f["count"] and f["check"].group == "optional"),
         "queue_ok": queue_ok,
@@ -96,7 +111,7 @@ async def library_health_page(
 ) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "library_health.html",
-        {"active": "library", "library_view": "health", **await _health_ctx(session)}, headers=NOT_STORED)
+        {"active": "library", **await _health_ctx(session)}, headers=NOT_STORED)
 
 
 @router.get("/library/health/counts", response_class=HTMLResponse)
@@ -110,8 +125,8 @@ async def library_health_counts(
     ctx = await _health_ctx(session)
     if check:
         ctx["found"] = [f for f in ctx["found"] if f["check"].key == check]
-    html = templates.get_template("partials/health_counts.html").render({**ctx, "one": bool(check)})
-    return HTMLResponse(html + ("" if check else _attention_badge(ctx["critical"], oob=True)))
+    return HTMLResponse(
+        templates.get_template("partials/health_counts.html").render({**ctx, "one": bool(check)}))
 
 
 @router.get("/library/maintenance", response_class=HTMLResponse)
@@ -120,7 +135,6 @@ async def library_maintenance_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "library_maintenance.html", {
         "active": "library",
         "rescan": await maintenance.view("rescan"),
-        "loudness": await _loudness_status(),
         "trash": await asyncio.to_thread(_trash_summary),
     }, headers=NOT_STORED)
 
@@ -131,17 +145,28 @@ async def library_loudness_page(request: Request) -> HTMLResponse:
         "active": "library", "tasks": [await maintenance.view(key) for key in _LOUDNESS]}, headers=NOT_STORED)
 
 
-async def _loudness_status() -> str:
-    """The latest of the two ways to measure, for the row that leads to them."""
+@router.get("/library/maintenance/loudness/coverage", response_class=HTMLResponse)
+async def loudness_coverage(request: Request, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
+    """How many tracks are measured. Asked for after the page, because the first time every
+    file is read; it asks again until all of them are."""
+    status, active = await _loudness_status()
+    paths = list((await session.execute(select(TrackFile.path))).scalars())
+    counted = None if active else await asyncio.to_thread(loudness.coverage, paths)
+    return templates.TemplateResponse(request, "partials/loudness_coverage.html", {
+        "status": status, "active": active, "counted": counted}, headers=NOT_STORED)
+
+
+async def _loudness_status() -> tuple[str, bool]:
+    """The latest of the two ways to measure, and whether one of them is going."""
     tasks = [await maintenance.view(key) for key in _LOUDNESS]
-    if any(t["active"] for t in tasks):
-        return "Measuring…"
+    for task in tasks:
+        if task["active"]:
+            return f"Measuring: {task['done']} of {task['total']}" if task["total"] else "Measuring…", True
     records = [r for r in map(maintenance.read, _LOUDNESS) if r.get("finished_at")]
     if not records:
-        return "New downloads are measured automatically"
+        return "", False
     last = max(records, key=lambda r: r["finished_at"])
-    what = "Last run failed" if last.get("state") == "failed" else "Last measured"
-    return f"{what} {maintenance.ago(last['finished_at'])}"
+    return (f"Last run failed {maintenance.ago(last['finished_at'])}" if last.get("state") == "failed" else ""), False
 
 
 def _trash_summary() -> str:

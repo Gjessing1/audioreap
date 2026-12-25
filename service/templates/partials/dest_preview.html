@@ -1,55 +1,38 @@
-{# What saving will do: which album it joins and who can see it. The path itself is a
-   technical detail, so it is swapped in down there. #}
+{# What approving will do, under the album it is about: does it join one that is there,
+   and who can see it. The path itself is a technical detail, and is swapped in down there. #}
+{% from "partials/media.html" import icon %}
 <dd id="dest-path-{{ job_id }}" hx-swap-oob="true">{{ dest }}</dd>
-<div class="rv-dest">
-  <div class="rv-dest-notes">
-    {% if is_single %}
-    <span class="rv-dest-note">Saved as a single</span>
-    {% elif joins_existing %}
-    <span class="rv-dest-note rv-dest-note--ok">Joins “{{ canonical_album }}” in your library</span>
-    {% else %}
-    <span class="rv-dest-note">New album in your library</span>
-    {% endif %}
-    {% if normalised_aa %}
-    <span class="rv-dest-note rv-dest-note--ok">Album artist: {{ normalised_aa }}</span>
-    {% endif %}
+<p class="rv-dest">
+  {%- if is_single %}Saved as a single
+  {%- elif joins_existing %}{% if canonical_album != asked_album %}Joins “{{ canonical_album }}”, already in your library{% else %}Already in your library{% endif %}
+  {%- else %}New in your library{% endif %}
+  {%- if normalised_aa %} · Album artist: {{ normalised_aa }}{% endif -%}
+</p>
+{% if visibility_on %}
+{# Shared vs private library. What was decided for the album is only said here. #}
+{% if in_album_batch or visibility_locked %}
+<p class="rv-dest">{{ icon('only-me' if is_private else 'everyone') }}<span>Visible {{ 'only to you' if is_private else 'to everyone' }}
+  {%- if visibility_reason == 'compilation' %}, like every compilation
+  {%- elif visibility_reason == 'replacement' %}, like the original
+  {%- elif visibility_reason == 'existing_album' and not in_album_batch %}, like the rest of the album
+  {%- elif not visibility_locked %}. Change it on the album, in the list{% endif -%}
+</span></p>
+{% else %}
+<div class="rv-vis">
+  <span class="rv-dest" id="rv-vis-label-{{ job_id }}">{{ icon('only-me' if is_private else 'everyone') }}Visible to</span>
+  <div class="rv-vis-seg" role="group" aria-labelledby="rv-vis-label-{{ job_id }}">
+    {% for value, label in [('shared', 'Everyone'), ('private', 'Only me')] %}
+    {% set on = (value == 'private') == is_private %}
+    <button type="button" class="rv-vis-opt{% if on %} is-on{% endif %}"
+            aria-pressed="{{ 'true' if on else 'false' }}"
+            hx-post="/jobs/{{ job_id }}/visibility"
+            hx-vals='{"visibility": "{{ value }}"}'
+            hx-include="#rv-form-{{ job_id }}"
+            hx-target="#dest-preview-{{ job_id }}"
+            hx-swap="innerHTML">{{ label }}</button>
+    {% endfor %}
   </div>
-  {% if visibility_on %}
-  {# Shared vs private library. #}
-  <div class="rv-vis">
-    <span class="rv-vis-label" id="rv-vis-label-{{ job_id }}">Visible to</span>
-    {% if in_album_batch %}
-    {# Decided for the album, in the list. #}
-    <span class="rv-vis-fixed">{{ 'Only me' if is_private else 'Everyone' }}</span>
-    <span class="rv-dest-note">{% if visibility_locked %}like the rest of the album{% else %}follows the album; change it in the list{% endif %}</span>
-    {% elif visibility_locked %}
-    <span class="rv-vis-fixed">{{ 'Only me' if is_private else 'Everyone' }}</span>
-    <span class="rv-dest-note">
-      {%- if visibility_reason == 'compilation' -%}
-        compilations stay in the shared library
-      {%- elif visibility_reason == 'replacement' -%}
-        a replacement stays where the original is
-      {%- else -%}
-        like the rest of the album; change it on the artist’s page
-      {%- endif -%}
-    </span>
-    {% else %}
-    <div class="rv-vis-seg" role="group" aria-labelledby="rv-vis-label-{{ job_id }}">
-      {% for value, label in [('shared', 'Everyone'), ('private', 'Only me')] %}
-      {% set on = (value == 'private') == is_private %}
-      <button type="button" class="rv-vis-opt{% if on %} is-on{% endif %}"
-              aria-pressed="{{ 'true' if on else 'false' }}"
-              hx-post="/jobs/{{ job_id }}/visibility"
-              hx-vals='{"visibility": "{{ value }}"}'
-              hx-include="#rv-form-{{ job_id }}"
-              hx-target="#dest-preview-{{ job_id }}"
-              hx-swap="innerHTML">{{ label }}</button>
-      {% endfor %}
-    </div>
-    <span class="rv-dest-note">
-      {%- if visibility_reason == 'artist_folder' %}the artist is already in the private library{% endif -%}
-    </span>
-    {% endif %}
-  </div>
-  {% endif %}
+  {% if visibility_reason == 'artist_folder' %}<span class="rv-dest">The artist is already in the private library</span>{% endif %}
 </div>
+{% endif %}
+{% endif %}

@@ -1,0 +1,9 @@
+{# In the bar of every page that browses the library: Health, with the number of things that
+   are wrong, and what is asked for less often. #}
+{% from "partials/media.html" import menu, icon %}
+<a class="icon-btn library-health" href="/library/health" title="Library health">{{ icon('health') }}<span class="sr-only">Library health</span>
+  <span id="nav-attention-badge" hx-get="/nav/attention-count" hx-trigger="load" hx-swap="outerHTML"></span></a>
+{% call menu('More') %}
+<a href="/library/maintenance">Maintenance</a>
+<a href="/settings/library">Library settings</a>
+{% endcall %}

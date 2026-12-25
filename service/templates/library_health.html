@@ -1,39 +1,39 @@
 {# What was checked and how much was found. Why it matters, and what to do, is on each page. #}
 {% extends "base.html" %}
 {% from "partials/health_macros.html" import summary, check_state %}
-{% from "partials/pref_macros.html" import link_row %}
-{% from "partials/media.html" import icon %}
-{% block title %}Library health — audioreap{% endblock %}
-{% block heading %}Library{% endblock %}
-{% macro check_row(f) %}
-<a class="pref" id="check-{{ f.check.key }}" href="/library/health/{{ f.check.key }}">
-  <span class="pref__text"><span class="pref__title">{{ f.check.title }}</span></span>
-  {{ check_state(f) }}
-  <span class="row-arrow">{{ icon('more') }}</span>
-</a>
+{% from "partials/media.html" import icon, menu, tone_icon %}
+{% set back_url = '/library' %}
+{% block title %}Library health — Audioreap{% endblock %}
+{% block heading %}Library health{% endblock %}
+{% block app_actions %}
+{% call menu('More') %}<a href="/library/maintenance">Maintenance</a>{% endcall %}
+{% endblock %}
+{% macro check_rows(rows) %}
+<div class="pref-group">
+  {% for f in rows %}
+  <a class="pref" id="check-{{ f.check.key }}" href="/library/health/{{ f.check.key }}">
+    <span class="pref__icon{% if f.count and f.check.group == 'critical' %} text-warn{% endif %}">{{ icon(f.check.key) }}</span>
+    <span class="pref__text"><span class="pref__title">{{ f.check.title }}</span></span>
+    {{ check_state(f) }}
+    <span class="row-arrow">{{ icon('more') }}</span>
+  </a>
+  {% endfor %}
+</div>
 {% endmacro %}
 {% block content %}
-{% include "partials/library_nav.html" %}
-<div data-ptr-reload data-fresh></div>
-{{ summary(critical, optional, queue_ok, worker_ok, running) }}
-{% set wrong = found|selectattr('count')|selectattr('check.group', 'equalto', 'critical')|list %}
-{% set better = found|selectattr('count')|selectattr('check.group', 'equalto', 'optional')|list %}
-{% set passed = found|rejectattr('count')|list %}
-{% if wrong %}
-<h2 class="pref-heading">Critical issues</h2>
-<div class="pref-group">{% for f in wrong %}{{ check_row(f) }}{% endfor %}</div>
-{% endif %}
-{% if better %}
-<h2 class="pref-heading">Optional improvements</h2>
-<div class="pref-group">{% for f in better %}{{ check_row(f) }}{% endfor %}</div>
-{% endif %}
+<div class="page-health" data-fresh>
+<div data-ptr-reload></div>
+{{ summary(critical, queue_ok, worker_ok, running) }}
+<div class="health-lists">
+{% if wrong %}<section><h2 class="pref-heading">Critical issues</h2>{{ check_rows(wrong) }}</section>{% endif %}
+{% if better %}<section><h2 class="pref-heading">Improvements</h2>{{ check_rows(better) }}</section>{% endif %}
+</div>
 {% if passed %}
 <details class="fold" id="passed-checks">
-  <summary>Passed checks ({{ passed|length }})</summary>
-  <div class="pref-group">{% for f in passed %}{{ check_row(f) }}{% endfor %}</div>
+  <summary><span class="text-ok">{{ tone_icon('verified') }}</span> Passed checks ({{ passed|length }})</summary>
+  {{ check_rows(passed) }}
 </details>
 {% endif %}
-<h2 class="pref-heading">Tools</h2>
-<div class="pref-group">{{ link_row('Library maintenance', '/library/maintenance') }}</div>
+</div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-compact"></script>{% endblock %}

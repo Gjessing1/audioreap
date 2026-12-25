@@ -293,7 +293,7 @@ def test_review_shows_original_title_and_direct_source_link() -> None:
     assert "Open source ↗" in html
     assert 'target="_blank" rel="noopener noreferrer"' in html
     assert "3:21" in html and "4:00" in html
-    assert "0:39 shorter" in html
+    assert "(−0:39)" in html
 
 
 def test_review_row_opens_the_review_and_shows_a_risky_source() -> None:
@@ -332,12 +332,12 @@ def test_jobs_batch_result_names_failures_and_offers_reject_undo() -> None:
             "undo_ids": ["ok"],
         },
     })
-    assert "1 succeeded" in html
+    assert "1 track rejected" in html
     assert "1 failed" in html
     assert "Bad Track" in html
     assert "File is busy" in html
     assert "/jobs/bulk-restore" in html
-    assert "Undo rejected" in html
+    assert ">Undo</button>" in html
 
 
 def test_rejected_job_card_prefers_restore_over_redownload() -> None:
@@ -387,7 +387,7 @@ def test_review_card_text_match() -> None:
 def test_review_card_missing_staging() -> None:
     html = _render("partials/review_card.html",
                    _review_ctx(query="", staging_exists=False))
-    assert "Re-download" in html
+    assert "Download again" in html and "Approve" not in html
 
 
 def test_review_card_with_album_batch() -> None:
@@ -410,8 +410,8 @@ def test_review_card_flagged_with_album_batch() -> None:
         album_batch_label="The Beatles — Abbey Road",
     ))
     assert "Check this track" in html
-    assert "Keep on album" in html and 'data-keep-album="Abbey Road"' in html
-    assert 'data-keep-album="Abbey Road"' in html
+    assert "Add to album" in html and 'data-keep-album="Abbey Road"' in html
+    assert "Approve anyway" in html   # the warning is overridden, and the button says so
 
 
 def test_browse_row() -> None:
@@ -497,6 +497,7 @@ def test_dest_preview() -> None:
         "dest": "/music/Radiohead/OK Computer (1997)/03 - Paranoid Android.ogg",
         "joins_existing": True,
         "canonical_album": "OK Computer",
+        "asked_album": "Ok computer",
         "normalised_aa": None,
         "job_id": "job-1",
         "visibility_on": False,
@@ -591,6 +592,7 @@ def test_dest_preview_single() -> None:
         "dest": "/music/Singles/Aphex Twin/Avril 14th.ogg",
         "joins_existing": False,
         "canonical_album": None,
+        "asked_album": "Recovery",
         "normalised_aa": None,
         "job_id": "job-1",
         "visibility_on": False,
@@ -609,6 +611,7 @@ def _dest_vis_ctx(**over: Any) -> dict:
         "dest": "/music/_private/Eminem/Recovery (2010)/01 - Cold Wind Blows.ogg",
         "joins_existing": False,
         "canonical_album": None,
+        "asked_album": "Recovery",
         "normalised_aa": None,
         "is_single": False,
         "visibility_on": True,
@@ -631,8 +634,7 @@ def test_dest_preview_visibility_choice() -> None:
 def test_dest_preview_of_an_album_track_follows_the_album() -> None:
     html = _render("partials/dest_preview.html", _dest_vis_ctx(in_album_batch=True))
     assert "/visibility" not in html
-    assert "Only me" in html
-    assert "follows the album" in html
+    assert "Visible only to you" in html and "on the album" in html
 
 
 def test_dest_preview_visibility_locked() -> None:
@@ -640,7 +642,7 @@ def test_dest_preview_visibility_locked() -> None:
         is_private=False, visibility_reason="compilation", visibility_locked=True,
     ))
     assert "/visibility" not in html
-    assert "compilations stay in the shared library" in html
+    assert "Visible to everyone, like every compilation" in html
 
 
 # ── Lyrics panel ─────────────────────────────────────────────────────────────
@@ -695,7 +697,7 @@ def test_health_artist_credits_renders() -> None:
     })
     assert "Vitamin String Quartet" in html
     assert "Set to Ramin Djawadi" in html
-    assert "Fix all" in html
+    assert "Repair all" in html
 
 
 def test_health_artist_credits_empty() -> None:

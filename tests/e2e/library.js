@@ -38,7 +38,8 @@ const ok = (name, passed, got) => {
     ok('the navigation says where you are', await d.locator('.library-nav [aria-current]').innerText() === 'Overview');
     ok('the numbers are links', await d.locator('.stats--links a').count() === 4);
     ok('something recent', await d.locator('.album-tile').count() > 3);
-    ok('Health has a number', Number(await d.locator('#nav-attention-badge').innerText()) > 0);
+    ok('Health has a number, in the bar and not among the tabs', Number(await d.locator('.library-health #nav-attention-badge').innerText()) > 0 && await d.locator('.library-nav a').count() === 5);
+    ok('and says how it is on the overview', (await d.innerText('.library-upkeep')).includes('4 critical issues'), await d.innerText('.library-upkeep'));
     await shot(d, 'overview-desktop');
   });
   await step('tracks', async () => {
@@ -135,21 +136,21 @@ const ok = (name, passed, got) => {
   await step('health', async () => {
     await d.goto(U + '/library/health'); await settle(d); await shot(d, 'health-desktop');
     const said = await d.innerText('#health-summary');
-    ok('says how much is critical', /^4 critical issues\s+\d optional improvements$/.test(said), said);
+    ok('says how much is critical', /^Library needs attention\s+4 critical issues$/.test(said), said);
+    ok('what is better comes after, the most first', await d.evaluate(() => { const n = [...document.querySelectorAll('.health-lists section:last-child .pref__value')].map((el) => parseInt(el.innerText)); return n.length > 2 && n.every((c, i) => !i || c <= n[i - 1]); }));
     ok('no explanations on the overview', !(await d.innerText('main')).includes('Players show'));
-    const before = Number(await d.innerText('#nav-attention-badge'));
     await d.click('#check-missing-files'); await d.waitForURL('**/library/health/missing-files'); await d.waitForSelector('.fix-row'); await settle(d);
     await shot(d, 'health-missing');
     ok('a check is a page that explains itself', (await d.innerText('.page-intro')).includes('files are gone') && /2 tracks/.test(await found()), await found());
-    await d.locator('text=Remove from list').first().click(); await agree(d);
+    await d.locator('.fix-row button:has-text("Remove")').first().click(); await agree(d);
     await d.waitForFunction(() => document.querySelector('[data-check-head]').innerText.includes('1 track'));
     ok('the focus is on the next one', await d.evaluate(() => Boolean(document.activeElement.closest('.fix-row'))));
-    await d.locator('text=Remove from list').first().click(); await agree(d);
+    await d.locator('.fix-row button:has-text("Remove")').first().click(); await agree(d);
     await d.waitForSelector('text=Every track has its file'); await d.waitForSelector('[data-check-head] .text-ok');
     ok('and then on the heading', await d.evaluate(() => document.activeElement.matches('[data-check-head]')), await d.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
     await d.locator('#app-bar > a').first().click(); await d.waitForURL('**/library/health'); await settle(d);
-    ok('every number followed', Number(await d.innerText('#nav-attention-badge')) === before - 1 && (await d.innerText('#health-summary')).includes('3 critical issues'), [before, await d.innerText('#nav-attention-badge'), await d.innerText('#health-summary')]);
-    ok('what passed is folded away', await d.innerText('#passed-checks summary') === 'Passed checks (1)' && !(await d.locator('#check-missing-files').isVisible()));
+    ok('every number followed', (await d.innerText('#health-summary')).includes('3 critical issues'), await d.innerText('#health-summary'));
+    ok('what passed is folded away', (await d.innerText('#passed-checks summary')).trim() === 'Passed checks (1)' && !(await d.locator('#check-missing-files').isVisible()));
   });
   await step('duplicates and splits', async () => {
     await d.goto(U + '/library/health/splits'); await d.waitForSelector('.fix-group'); await shot(d, 'health-splits');
@@ -157,7 +158,7 @@ const ok = (name, passed, got) => {
     await d.waitForSelector('text=Every album is in one place');
     ok('merged, and the page is still the check', path(d) === '/library/health/splits');
     await d.goto(U + '/library/health/dupes'); await d.waitForSelector('.fix-group'); await shot(d, 'health-dupes');
-    await d.locator('.fix-row--sub >> text=Move to Trash').first().click(); await agree(d);
+    await d.locator('.fix-row--sub >> text=Remove').first().click(); await agree(d);
     await d.waitForSelector('text=Nothing is stored twice');
     ok('there is no button for the last copy', !(await d.locator('.fix-row button').count()));
   });
@@ -167,8 +168,13 @@ const ok = (name, passed, got) => {
     ok('marked as fine is not counted', true);
   });
   await step('maintenance', async () => {
-    await d.goto(U + '/library'); await d.click('[aria-label=More]'); await d.click('text=Library maintenance'); await d.waitForURL('**/library/maintenance'); await shot(d, 'maintenance');
+    await d.goto(U + '/library'); await d.click('[aria-label=More]'); await d.click('.menu__items >> text=Maintenance'); await d.waitForURL('**/library/maintenance'); await shot(d, 'maintenance');
     ok('says what is in Trash', /Trash\s+\d+ files? · \d+ MB/.test(await d.innerText('main')), await d.innerText('main'));
+    await d.waitForSelector('#loudness-coverage:has-text("tracks measured")', { timeout: 15000 });
+    ok('says how much is measured', /^\d+ of \d+ tracks measured/.test(await d.innerText('#loudness-coverage')), await d.innerText('#loudness-coverage'));
+    ok('nothing to search here', !(await d.locator('#jump-btn').count()));
+    await d.click('#task-rescan button'); await d.waitForSelector('#task-rescan time');
+    ok('a scan says when, in this clock', /^Last scan: Today, \d\d:\d\d/.test((await d.innerText('#task-rescan .pref__sub'))), await d.innerText('#task-rescan .pref__sub'));
     ok('nothing says "Not run yet"', !(await d.innerText('main')).includes('Not run'));
     await d.click('a:has-text("Loudness")'); await d.waitForURL('**/loudness'); await shot(d, 'loudness');
     const row = d.locator('#task-replaygain');
@@ -193,10 +199,11 @@ const ok = (name, passed, got) => {
         await m.goto(U + url); await settle(m); await shot(m, `phone-${scheme}-${name}`);
         ok(`${name} fits (${scheme})`, await sideways(m) <= 0, await sideways(m));
       }
-      ok('the active tab is in view', await m.evaluate(async () => { location.href = '/library/health'; return true; }));
-      await m.waitForSelector('.library-nav [aria-current] #nav-attention-badge'); await settle(m);
+      await m.goto(U + '/library/genres'); await settle(m);
       const tab = await m.locator('.library-nav [aria-current]').boundingBox();
-      ok('Health can be read in the navigation', tab.x >= 0 && tab.x + tab.width <= 391, tab);
+      ok('every tab fits', tab.x >= 0 && tab.x + tab.width <= 391 && await m.locator('#tab-bar').isVisible(), tab);
+      await m.click('.library-health'); await m.waitForURL('**/library/health'); await settle(m);
+      ok('a page you go back from has no tab bar', !(await m.locator('#tab-bar').isVisible()));
       const small = await m.evaluate(() => [...document.querySelectorAll('#content :is(button, a.btn, select, summary), main :is(button, a.btn, select, summary)')]
         .filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 40 && !el.matches('.link-btn')).map((el) => el.outerHTML.slice(0, 90)));
       ok('everything can be hit with a thumb', !small.length, small);

@@ -21,13 +21,14 @@ from service.db.schema import Album, Artist, Track, TrackFile
 
 @dataclass(frozen=True)
 class Check:
-    key: str            # also its address: /library/health/<key>
+    key: str            # also its address: /library/health/<key>, and its icon
     group: str          # critical | optional
     title: str
     unit: str           # what is counted, one of them
     about: str          # why it matters and what to do, on its own page only
     tasks: tuple[str, ...] = ()     # maintenance tasks that help
     suppressed: str = ""            # the Tracks filter with what was marked OK
+    nice: bool = False              # an extra, below what makes the library itself better
 
     def count_label(self, count: int) -> str:
         return f"{count} {self.unit}{'' if count == 1 else 's'}"
@@ -54,13 +55,19 @@ CHECKS: tuple[Check, ...] = (
           "Tracks without a MusicBrainz ID can’t be matched to their album or recognised as duplicates."),
     Check("no-cover", "optional", "Missing covers", "album",
           "Open an album to choose a cover yourself.", tasks=("covers",)),
-    Check("low-quality", "optional", "Incomplete details", "track",
+    Check("low-quality", "optional", "Incomplete metadata", "track",
           "Several details are missing, such as the year, the track number or the album.",
           suppressed="quality_suppressed"),
     Check("no-lyrics", "optional", "Missing lyrics", "track",
-          "Instrumentals stay on this list.", tasks=("lyrics", "lyrics-synced", "lyrics-words")),
+          "Instrumentals stay on this list.", tasks=("lyrics", "lyrics-synced", "lyrics-words"), nice=True),
 )
 CHECKS_BY_KEY = {c.key: c for c in CHECKS}
+
+
+def by_importance(found: list[dict]) -> list[dict]:
+    """Improvements with the ones that matter most first: what is wrong with the music
+    itself before the extras, and then where there is most to do."""
+    return sorted(found, key=lambda f: (f["check"].nice, -f["count"]))
 
 
 def low_bitrate():

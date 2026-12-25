@@ -1,13 +1,8 @@
 {% extends "base.html" %}
-{% from "partials/media.html" import track_cover, menu, icon %}
-{% block title %}Library — audioreap{% endblock %}
+{% from "partials/media.html" import track_cover, icon %}
+{% block title %}Library — Audioreap{% endblock %}
 {% block heading %}Library{% endblock %}
-{% block app_actions %}
-{% call menu('More') %}
-<a href="/library/maintenance">Library maintenance</a>
-<a href="/settings/library">Library settings</a>
-{% endcall %}
-{% endblock %}
+{% block app_actions %}{% include "partials/library_actions.html" %}{% endblock %}
 {% block content %}
 {% include "partials/library_nav.html" %}
 <div data-ptr-reload></div>
@@ -21,6 +16,17 @@
   <span class="list-row__text"><span class="list-row__title">{{ needs_review_count }} track{{ '' if needs_review_count == 1 else 's' }} ready to review</span></span>
   <span class="row-arrow">{{ icon('more') }}</span>
 </a>
+{% endif %}
+
+{% if stats.tracks %}
+<nav class="pref-group library-upkeep" aria-label="Library upkeep">
+  <a class="pref" href="/library/health"><span class="pref__icon">{{ icon('health') }}</span>
+    <span class="pref__text"><span class="pref__title">Health</span><span class="pref__sub" hx-get="/library/health/brief" hx-trigger="load">Checking…</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span></a>
+  <a class="pref" href="/library/maintenance"><span class="pref__icon">{{ icon('maintenance') }}</span>
+    <span class="pref__text"><span class="pref__title">Maintenance</span><span class="pref__sub">Scan, loudness and Trash</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span></a>
+</nav>
 {% endif %}
 
 {% if recent_rail %}
@@ -48,4 +54,4 @@
 <div hx-get="/library/navidrome-rails" hx-trigger="load" hx-swap="outerHTML"></div>
 <div id="library-viz" hx-get="/library/viz" hx-trigger="load"></div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-compact"></script>{% endblock %}

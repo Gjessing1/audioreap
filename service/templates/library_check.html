@@ -1,7 +1,7 @@
 {# One check from Library health: what it means, what helps, and what it found. #}
 {% extends "base.html" %}
 {% set back_url = '/library/health' %}
-{% block title %}{{ check.title }} — Library health — audioreap{% endblock %}
+{% block title %}{{ check.title }} — Library health — Audioreap{% endblock %}
 {% block heading %}{{ check.title }}{% endblock %}
 {% block content %}
 <div class="page-narrow" data-fresh data-health="{{ check.key }}">
@@ -16,7 +16,7 @@
 <p class="page-intro">Tracks LRCLIB had nothing for are skipped.
   <button type="button" class="link-btn" hx-post="/library/health/reset-lyrics-misses" hx-swap="none">Include them next time</button></p>
 {% endif %}
-{% if told %}<details class="pref-more"><summary>Learn more</summary>{% for about in told %}<p>{{ about }}</p>{% endfor %}</details>{% endif %}
+{% if told %}<details class="fold pref-more"><summary>Learn more</summary><div class="fold__body">{% for about in told %}<p>{{ about }}</p>{% endfor %}</div></details>{% endif %}
 {% elif check.key == 'no-mbid' %}{% include "partials/identify_form.html" %}{% endif %}
 <h2 class="pref-heading pref-heading--count" tabindex="-1" data-check-head>Found <span id="state-{{ check.key }}"></span></h2>
 <div class="check-list" data-check-list hx-get="/library/health/{{ check.key }}/list" hx-trigger="load, reload">
@@ -25,4 +25,4 @@
 {% if check.suppressed %}<p class="page-intro"><a href="/library/browse?f={{ check.suppressed }}">Tracks you marked as fine</a></p>{% endif %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-compact"></script>{% endblock %}

@@ -1,6 +1,7 @@
-{% from "partials/media.html" import tone_icon %}
+{% from "partials/media.html" import tone_icon, note_cover, icon %}
+{% macro tracks(n) %}{{ n }} track{{ '' if n == 1 else 's' }}{% endmacro %}
 {# Status is what the tabs choose; who asked for it is a filter on any of them. #}
-<div class="jobs-queue" data-jobs-view="{{ jobs_view }}" data-jobs-origin="{{ jobs_origin }}" data-list-qs="{{ list_qs }}">
+<div class="jobs-queue" data-jobs-view="{{ jobs_view }}" data-jobs-origin="{{ jobs_origin }}" data-list-qs="{{ list_qs }}"{% if show_origins %} data-origins{% endif %}>
   {% set origin_qs = '' if jobs_origin == 'all' else '&origin=' ~ jobs_origin %}
   <nav class="tabs" aria-label="Job status">
     {% for key, label in [('review', 'Review'), ('active', 'Active'), ('failed', 'Failed'), ('completed', 'Done')] %}
@@ -18,13 +19,11 @@
     {% endfor %}
   </nav>
 
-  {% if show_origins %}
-  <div class="chip-row" role="group" aria-label="Requested in">
-    {% for key, label in [('all', 'All'), ('web', 'audioreap'), ('jellysonic', 'Jellysonic')] %}
-    <a class="chip{% if jobs_origin == key %} chip--on{% endif %}" id="jobs-origin-{{ key }}"
-       href="/jobs?view={{ jobs_view }}{% if key != 'all' %}&origin={{ key }}{% endif %}" data-jobs-link
-       {% if jobs_origin == key %}aria-current="true"{% endif %}>{{ label }}{% if key != 'all' and origin_counts[key] %} {{ origin_counts[key] }}{% endif %}</a>
-    {% endfor %}
+  {# Chosen in the app bar (jobs.html). Only a filter that is on takes room here. #}
+  {% if jobs_origin != 'all' %}
+  <div class="chip-row">
+    <a class="chip chip--on chip--remove" href="/jobs?view={{ jobs_view }}" data-jobs-link aria-label="Stop filtering by source">
+      {{- 'Jellysonic' if jobs_origin == 'jellysonic' else 'Audioreap' }}{{ icon('close') }}</a>
   </div>
   {% endif %}
 
@@ -41,9 +40,9 @@
     <p>Nothing is downloading.</p>
     {% if queue_counts.review %}<a class="btn" href="/jobs?view=review{{ origin_qs }}">Review {{ queue_counts.review }} track{{ 's' if queue_counts.review != 1 }}</a>{% else %}<a class="btn" href="/acquire">Find music</a>{% endif %}
     {% elif jobs_view == 'failed' %}
-    <p>No failed jobs.</p>
+    <p>Nothing has failed.</p>
     {% else %}
-    <p>No finished jobs yet.</p>
+    <p>Nothing has finished yet.</p>
     {% endif %}
   </div>
 {% else %}
@@ -55,7 +54,7 @@
 {# Takes the app bar's place while tracks are being selected. #}
 {% if review or active_jobs %}
 <div class="select-bar" id="batch-toolbar" role="toolbar" aria-label="Selected tracks">
-  <button type="button" class="icon-btn" data-select-exit aria-label="Stop selecting">✕</button>
+  <button type="button" class="icon-btn" data-select-exit aria-label="Stop selecting">{{ icon('close') }}</button>
   <span id="batch-count-label" aria-live="polite">0 selected</span>
   <button type="button" class="btn btn-sm btn-ghost" data-select-all>All</button>
   {% if review %}
@@ -65,13 +64,11 @@
           hx-vals='{"action":"reject"}'
           hx-target="#job-list"
           hx-swap="innerHTML"
-          hx-confirm="Reject and move all selected staged files to Trash?"
-          data-confirm-title="Reject selected tracks?"
+          hx-confirm="Reject the selected tracks?"
+          data-confirm-title="Reject {tracks}?"
           data-confirm-count="selected"
-          data-confirm-message="Reject {count} selected track(s)."
-          data-confirm-consequence="Their staged files will move to Trash."
-          data-confirm-recovery="You can restore rejected files from the outcome message or Failed view."
-          data-confirm-action-label="Move to Trash"
+          data-confirm-message="The downloaded files go to Trash. You can undo it."
+          data-confirm-action-label="Reject"
           data-confirm-variant="danger"
           data-requires-job-selection disabled>Reject</button>
   <button type="button" class="btn btn-sm"
@@ -79,12 +76,11 @@
           hx-include=".job-check:checked"
           hx-target="#job-list"
           hx-swap="innerHTML"
-          hx-confirm="Approve all selected tracks with their current metadata?"
-          data-confirm-title="Approve selected tracks?"
+          hx-confirm="Approve the selected tracks?"
+          data-confirm-title="Approve {tracks}?"
           data-confirm-count="selected"
-          data-confirm-message="Approve {count} selected track(s) using their current metadata."
-          data-confirm-consequence="Approved files will be tagged and moved into the music library."
-          data-confirm-action-label="Approve tracks"
+          data-confirm-message="{tracks} will be added to your library."
+          data-confirm-action-label="Approve"
           data-requires-job-selection disabled>Approve</button>
   {% else %}
   <button type="button" class="btn btn-sm btn-ghost btn-reject"
@@ -93,8 +89,12 @@
           hx-include=".job-check:checked"
           hx-target="#job-list"
           hx-swap="innerHTML"
-          hx-confirm="Cancel selected active jobs?"
-          data-requires-job-selection disabled>Cancel jobs</button>
+          hx-confirm="Stop downloading the selected tracks?"
+          data-confirm-title="Cancel {tracks}?"
+          data-confirm-count="selected"
+          data-confirm-message="Nothing of them is kept."
+          data-confirm-action-label="Cancel downloads"
+          data-requires-job-selection disabled>Cancel downloads</button>
   {% endif %}
 </div>
 {% endif %}
@@ -102,27 +102,43 @@
 {% for section in review_sections|default([]) %}
 <section class="job-group" data-group
          {% if section.type == 'album' %}id="album-{{ section.album_job_id }}" aria-label="{{ section.title }}"{% else %}aria-label="Single tracks"{% endif %}>
+  {% set is_album = section.type == 'album' %}
+  {% set approve_ids = section.clean_ids if is_album else safe_review_ids %}
+  {% set staying = section.total_count - approve_ids|length %}
+  {% set placement = section.placement|default(none) %}
   <header class="job-group__head">
     <input type="checkbox" class="group-check" data-group-check
-           aria-label="Select all of {{ section.title if section.type == 'album' else 'the single tracks' }}">
-    {% if section.type == 'album' %}
-    <span class="cover cover--md" aria-hidden="true"><img src="{{ section.art }}" alt="" loading="lazy" onerror="artFallback(this)"></span>
-    {% endif %}
+           aria-label="Select all of {{ section.title if is_album else 'the single tracks' }}">
+    {% if is_album %}{{ note_cover(section.art, section.art_fallback|default(''), 'cover--md') }}{% endif %}
     <div class="job-group__text">
-      <h2 class="job-group__title">{{ section.title if section.type == 'album' else 'Single tracks' }}</h2>
+      <h2 class="job-group__title">{{ section.title if is_album else 'Single tracks' }}</h2>
       <p class="job-group__sub">
-        {%- if section.type == 'album' %}{{ section.artist }} · {% endif -%}
-        {{ section.total_count }} track{{ 's' if section.total_count != 1 }}
-        {%- if section.flagged_count %} · <span class="text-warn">{{ tone_icon('flagged') }}{{ section.flagged_count }} to check</span>{% endif -%}
+        {%- if is_album %}{{ section.artist }} · {% endif -%}
+        {{ tracks(section.total_count) }}
         {%- if section.from_player|default(false) and jobs_origin == 'all' %} · Jellysonic{% endif -%}
       </p>
+    </div>
+    {% if approve_ids or (placement and placement.visibility_on) %}
+    <div class="job-group__bar">
+      {% if approve_ids %}
+      <form hx-post="/jobs/batch-approve?{{ list_qs }}"
+            hx-target="#job-list"
+            hx-swap="innerHTML"
+            hx-confirm="Approve {{ tracks(approve_ids|length) }}?"
+            data-confirm-title="Approve {{ tracks(approve_ids|length) }}?"
+            data-confirm-message="{{ tracks(approve_ids|length) }} will be added to your library."
+            {% if staying %}data-confirm-consequence="{{ staying }} {{ 'flagged ' if is_album }}track{{ ' will remain' if staying == 1 else 's will remain' }} in Review."{% endif %}
+            data-confirm-action-label="Approve">
+        {% for jid in approve_ids %}<input type="hidden" name="job_id" value="{{ jid }}">{% endfor %}
+        <button type="submit" class="btn btn-sm">Approve {{ tracks(approve_ids|length) }}</button>
+      </form>
+      {% endif %}
       {# One decision for the whole album; a review of one of its tracks only says so. #}
-      {% set placement = section.placement|default(none) %}
       {% if placement and placement.visibility_on %}
       {% if placement.visibility_locked %}
-      <p class="job-group__sub">Visible to {{ 'only you' if placement.is_private else 'everyone' }}</p>
+      <span class="job-group__visibility">{{ icon('only-me' if placement.is_private else 'everyone') }}<span class="sr-only">Visible to </span>{{ 'Only me' if placement.is_private else 'Everyone' }}</span>
       {% else %}
-      <label class="job-group__visibility">Visible to
+      <label class="job-group__visibility" title="Who can see this album">{{ icon('only-me' if placement.is_private else 'everyone') }}<span class="sr-only">Visible to</span>
         <select name="visibility"
                 hx-post="/jobs/albums/{{ section.album_job_id }}/visibility?{{ list_qs }}"
                 hx-trigger="change" hx-target="#job-list" hx-swap="innerHTML">
@@ -133,40 +149,23 @@
       {% endif %}
       {% endif %}
     </div>
-    {% if section.type == 'album' and section.clean_count %}
-    <form hx-post="/jobs/batch-approve?{{ list_qs }}"
-          hx-target="#job-list"
-          hx-swap="innerHTML"
-          hx-confirm="Approve {{ section.clean_count }} unflagged track(s) from &quot;{{ section.label }}&quot;?"
-          data-confirm-title="{% if section.flagged_count %}Approve {{ section.clean_count }} of {{ section.total_count }} tracks?{% else %}Approve this album?{% endif %}"
-          data-confirm-message="{{ section.label }}: {{ section.clean_count }} track{{ 's' if section.clean_count != 1 }} without warnings will be tagged and moved into the library."
-          data-confirm-consequence="{% if section.flagged_count %}The {{ section.flagged_count }} flagged stay in Review.{% endif %}"
-          data-confirm-action-label="Approve">
-      {% for jid in section.clean_ids %}<input type="hidden" name="job_id" value="{{ jid }}">{% endfor %}
-      <button type="submit" class="btn btn-sm">{% if section.flagged_count %}Approve {{ section.clean_count }} of {{ section.total_count }}{% else %}Approve album{% endif %}</button>
-    </form>
-    {% elif section.type == 'singles' and safe_review_count %}
-    <form hx-post="/jobs/batch-approve?{{ list_qs }}"
-          hx-target="#job-list"
-          hx-swap="innerHTML"
-          hx-confirm="Approve {{ safe_review_count }} strong match(es)? These have fingerprint confirmation or strong title and artist matches, with no warnings."
-          data-confirm-title="Save strong matches?"
-          data-confirm-consequence="The current metadata will be written and the files moved into your library."
-          data-confirm-action-label="Save to library">
-      {% for jid in safe_review_ids %}<input type="hidden" name="job_id" value="{{ jid }}">{% endfor %}
-      <button type="submit" class="btn btn-sm" title="Fingerprint-confirmed or strong text matches with no warnings">Approve {{ safe_review_count }} strong</button>
-    </form>
     {% endif %}
   </header>
-  <div class="job-rows" role="list">
-    {% for item in section.jobs %}
-    {% with job = item.job, confidence = item.confidence, match = item.match, art = item.art, src = item.src,
+  {% for part in section.parts %}
+  {# With nothing to look at first, the button above says it all. #}
+  {% if section.parts|length > 1 or part.key == 'waiting' %}
+  <h3 class="job-part job-part--{{ part.key }}" id="part-{{ section.album_job_id|default('singles') }}-{{ part.key }}">{{ part.title }} ({{ part.jobs|length }})</h3>
+  {% endif %}
+  <div class="job-rows" role="list" aria-label="{{ part.title }}">
+    {% for item in part.jobs %}
+    {% with job = item.job, confidence = item.confidence, match = item.match, art = item.art, art_fallback = item.art_fallback, src = item.src,
             track_number = item.track_number, review_reason = item.reason,
-            in_album = section.type == 'album', album_artist = section.artist|default('') %}
+            in_album = is_album, album_artist = section.artist|default('') %}
     {% include "partials/job_row.html" %}
     {% endwith %}
     {% endfor %}
   </div>
+  {% endfor %}
 </section>
 {% endfor %}
 
@@ -223,7 +222,7 @@
     <button type="button" class="btn btn-sm btn-tonal" hx-post="/jobs/albums/{{ ph.album_job_id }}/retry?{{ list_qs }}"
             hx-target="#job-list" hx-swap="innerHTML">Retry</button>
     <button type="button" class="icon-btn" hx-delete="/jobs/albums/{{ ph.album_job_id }}?{{ list_qs }}"
-            hx-target="#job-list" hx-swap="innerHTML" aria-label="Remove {{ ph.title }} from the list">✕</button>
+            hx-target="#job-list" hx-swap="innerHTML" aria-label="Remove {{ ph.title }} from the list">{{ icon('close') }}</button>
     {% endif %}
   </header>
 </section>
@@ -248,10 +247,10 @@
           hx-post="/jobs/retry-all-failed?{{ list_qs }}"
           hx-target="#job-list"
           hx-swap="innerHTML"
-          hx-confirm="Retry all {{ queue_counts.failed }} failed job(s)?"
-          data-confirm-title="Retry failed jobs?"
-          data-confirm-message="Queue all {{ queue_counts.failed }} failed job(s) again."
-          data-confirm-action-label="Retry jobs">Retry all</button>
+          hx-confirm="Retry everything that failed?"
+          data-confirm-title="Retry {{ queue_counts.failed }} failed download{{ '' if queue_counts.failed == 1 else 's' }}?"
+          data-confirm-message="{{ 'It is' if queue_counts.failed == 1 else 'They are' }} downloaded again from the same source."
+          data-confirm-action-label="Retry">Retry all</button>
 </div>
 {% endif %}
 
@@ -265,10 +264,9 @@
           hx-delete="/jobs/clear?{{ list_qs }}"
           hx-target="#job-list"
           hx-swap="innerHTML"
-          hx-confirm="Permanently remove completed job history?"
-          data-confirm-title="Clear completed history?"
-          data-confirm-message="Remove completed and cancelled job records from this list."
-          data-confirm-consequence="This removes history records permanently; music files are not affected."
+          hx-confirm="Clear the history?"
+          data-confirm-title="Clear history?"
+          data-confirm-message="Finished and cancelled downloads are removed from this list for good. Your music is not affected."
           data-confirm-action-label="Clear history"
           data-confirm-variant="danger">Clear history</button>
 </div>

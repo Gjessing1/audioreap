@@ -59,6 +59,13 @@ class ScanResult:
     skipped: int = 0
     errors: int = 0
 
+    @property
+    def summary(self) -> str:
+        """What changed, in words: "3 added, 1 removed"."""
+        found = [f"{count} {what}" for count, what in (
+            (self.added, "added"), (self.updated, "updated"), (self.removed, "removed")) if count]
+        return ", ".join(found) or "no changes"
+
 
 def _artist_id(name: str) -> str:
     digest = hashlib.sha1(normalize(name).encode()).hexdigest()

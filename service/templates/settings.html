@@ -3,7 +3,7 @@
 {% from "partials/media.html" import icon, menu %}
 {% set has_search_bar = true %}
 {% set back_url = none if root else '/settings/' ~ category if view != category else '/settings' %}
-{% block title %}{{ 'Settings' if root else title ~ ' — Settings' }} — audioreap{% endblock %}
+{% block title %}{{ 'Settings' if root else title ~ ' — Settings' }} — Audioreap{% endblock %}
 {% block heading %}{% if root %}Settings{% else %}<span class="when-narrow">{{ title }}</span><span class="when-wide">Settings</span>{% endif %}{% endblock %}
 {% block app_actions %}
 {% if not root %}

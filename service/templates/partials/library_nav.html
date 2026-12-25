@@ -1,11 +1,10 @@
-{# The ways into the library. Each is a page with an address; static/library.js brings back
+{# The ways to browse the library. Each is a page with an address; static/library.js brings back
    the search and filters a view had, for as long as the tab is open. #}
 <nav class="tabs library-nav" aria-label="Library">
   {% for key, label, url in [
     ('overview', 'Overview', '/library'), ('tracks', 'Tracks', '/library/browse'),
     ('albums', 'Albums', '/library/albums'), ('artists', 'Artists', '/library/artists'),
-    ('genres', 'Genres', '/library/genres'), ('health', 'Health', '/library/health')] %}
-  <a class="tab{% if library_view == key %} tab--active{% endif %}" href="{{ url }}"{% if library_view == key %} aria-current="page"{% endif %}>{{ label }}
-    {%- if key == 'health' %} <span id="nav-attention-badge" hx-get="/nav/attention-count" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}</a>
+    ('genres', 'Genres', '/library/genres')] %}
+  <a class="tab{% if library_view == key %} tab--active{% endif %}" href="{{ url }}"{% if library_view == key %} aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>

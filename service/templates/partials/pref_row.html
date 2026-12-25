@@ -1,5 +1,6 @@
 {# One of the server's settings: a switch that saves at once, or a value that opens its dialog. #}
 {% from "partials/pref_macros.html" import switch, choice_dialog %}
+{% from "partials/media.html" import icon %}
 {% set p = r.pref %}
 {% set post = '/settings/values/' ~ p.key %}
 {% if p.is_switch %}
@@ -15,8 +16,10 @@
   <button type="button" class="pref" id="set-{{ p.key }}" data-sheet-open="pick-{{ p.key }}" aria-haspopup="dialog">
     <span class="pref__text"><span class="pref__title">{{ p.title }}</span>
       {% if r.waiting %}<span class="pref__sub text-warn">Restart the server to use the new value</span>
-      {% elif long %}<span class="pref__sub">{{ r.shown }}</span>{% endif %}</span>
+      {% elif long %}<span class="pref__sub">{{ r.shown }}</span>
+      {% elif p.summary %}<span class="pref__sub">{{ p.summary }}</span>{% endif %}</span>
     {% if not long %}<span class="pref__value">{{ r.shown }}</span>{% endif %}
+    <span class="row-arrow">{{ icon('more') }}</span>
   </button>
   {{ choice_dialog('pick-' ~ p.key, p.title, p.options, r.value,
                    'data-feedback-quiet hx-post="' ~ post ~ '" hx-target="#pref-' ~ p.key ~ '" hx-swap="outerHTML"',

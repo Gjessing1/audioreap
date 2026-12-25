@@ -58,8 +58,8 @@ TASKS: dict[str, Task] = {t.key: t for t in (
          job="backfill_replaygain", kwargs={"full": True},
          confirm="Measure every track again? This can take hours, and changes the loudness tags in all files."),
     Task("ytdlp", "Download engine", "Update", "/settings/server", job="update_ytdlp"),
-    Task("rescan", "Rescan files", "Rescan", "/library/maintenance",
-         "After changing files outside Audioreap"),
+    Task("rescan", "Scan library", "Rescan", "/library/maintenance",
+         "Finds music that was added or changed outside Audioreap"),
 )}
 
 
@@ -100,7 +100,9 @@ class Run:
         self.total = 0
         self.done = 0
         self.summary = ""
-        self._record = {"job_id": read(key).get("job_id"), "state": "running", "started_at": _now()}
+        previous = read(key)
+        self._record = {"job_id": previous.get("job_id"), "state": "running", "started_at": _now(),
+                        "last_ok": _last_ok(previous)}
         self._saved = 0.0
         self.save()
 
@@ -126,7 +128,8 @@ def recorded(key: str) -> Iterator[Run]:
         run.summary = reason[:300]
         run.save(state="failed", finished_at=_now())
         raise
-    run.save(state="done", finished_at=_now())
+    now = _now()
+    run.save(state="done", finished_at=now, last_ok=now)
 
 
 async def enqueue(key: str) -> bool:
@@ -139,7 +142,7 @@ async def enqueue(key: str) -> bool:
     job_id = f"maintenance:{key}:{uuid.uuid4().hex[:8]}"
     # Before the worker can pick it up, or its "running" would be overwritten.
     previous = read(key)
-    _save(key, {"job_id": job_id, "state": "queued", "queued_at": _now()})
+    _save(key, {"job_id": job_id, "state": "queued", "queued_at": _now(), "last_ok": _last_ok(previous)})
     try:
         async with arq_pool() as redis:
             await redis.enqueue_job(task.job, _job_id=job_id, **task.kwargs)
@@ -171,6 +174,11 @@ async def settled(key: str) -> dict[str, Any]:
         record.update(state="failed", finished_at=_now(), summary="Stopped before it was finished")
         _save(key, record)
     return record
+
+
+def _last_ok(record: dict[str, Any]) -> str | None:
+    """When it last went well, which a failure since then doesn't change."""
+    return record.get("last_ok") or (record.get("finished_at") if record.get("state") == "done" else None)
 
 
 def _age(stamp: str | None) -> float:
@@ -226,6 +234,8 @@ async def view(key: str) -> dict[str, Any]:
         "percent": min(100, round(done / total * 100)) if total else None,
         "summary": summary,
         "when": when,
+        "last_ok": _last_ok(record),
+        "last_ok_ago": ago(_last_ok(record)),
         "status": _status(TASKS[key], state, when, summary),
     }
 

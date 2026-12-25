@@ -1,6 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Genres — audioreap{% endblock %}
+{% block title %}Genres — Audioreap{% endblock %}
 {% block heading %}Library{% endblock %}
+{% block app_actions %}{% include "partials/library_actions.html" %}{% endblock %}
 {% block content %}
 {% include "partials/library_nav.html" %}
 <div data-ptr-reload></div>
@@ -10,4 +11,4 @@
 <p id="genre-no-match" class="search-note" role="status" hidden>No genres match.</p>
 {% include "partials/genre_list.html" %}
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-compact"></script>{% endblock %}

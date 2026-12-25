@@ -33,6 +33,8 @@ const VIEWS = {
   discography: ['/discography/artist-0'],
   release: ['/discography/artist-0', async (p) => { await p.locator('.release__open:visible').first().click(); await p.waitForSelector('#album-sheet .track-row'); }],
   jobs: ['/jobs?view=review'],
+  'jobs filter': ['/jobs?view=review', async (p) => { await p.click('[data-origin-menu] summary'); await p.waitForSelector('#jobs-origin-jellysonic'); }],
+  approve: ['/jobs?view=review', async (p) => { await p.click('#album-demo-long .job-group__bar button[type=submit]'); await p.waitForSelector('#confirm-dialog[open]'); }],
   review: ['/jobs?view=review', async (p) => { await p.click('#open-demo-flagged'); await p.waitForSelector('#review-demo-flagged'); }],
   sources: ['/jobs?view=review', async (p) => { await p.click('#open-demo-flagged'); await p.click('[data-source-toggle]'); await p.waitForSelector('.source-option'); }],
   details: ['/jobs?view=review', async (p) => { await p.click('#open-demo-verified'); await p.click('#review-demo-verified [data-sheet-open^="edit-sheet"]'); await p.waitForSelector('dialog[open]'); }],
@@ -63,7 +65,7 @@ const VIEWS = {
   about: ['/settings/about', async (p) => { await p.waitForSelector('#about-app:not([hidden])'); }],
   editor: ['/library/browse?q=dreams', editor],
   lyrics: ['/library/browse?q=dreams', async (p) => { await editor(p); await unfold(p, 'Lyrics', '#lyrics-form'); }],
-  replace: ['/library/browse?q=dreams', async (p) => { await editor(p); await unfold(p, 'Replace the audio'); await p.click('#editor-replace button:has-text("Search")'); await p.waitForSelector('#track-sheet .source-option'); }],
+  replace: ['/library/browse?q=dreams', async (p) => { await editor(p); await unfold(p, 'Replace source'); await p.click('#editor-replace button:has-text("Search")'); await p.waitForSelector('#track-sheet .source-option'); }],
   match: ['/library/browse?q=dreams', async (p) => { await editor(p); await unfold(p, 'MusicBrainz'); await p.click('#editor-match button:has-text("Search")'); await p.waitForSelector('#track-sheet .match-row'); }],
 };
 

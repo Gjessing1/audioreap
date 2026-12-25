@@ -1,6 +1,6 @@
 {
-  "name": "audioreap",
-  "short_name": "audioreap",
+  "name": "Audioreap",
+  "short_name": "Audioreap",
   "description": "Music acquisition console for Navidrome",
   "start_url": "/",
   "display": "standalone",

@@ -664,6 +664,18 @@ def run_rsgain(paths: list[Path], *, album: bool, skip_existing: bool = False) -
         return False
 
 
+def has_loudness(path: Path) -> bool:
+    """Whether the file carries a measured loudness (ReplayGain)."""
+    try:
+        audio = MutagenFile(str(path))
+    except Exception as exc:
+        logger.debug("loudness of %s not read: %s", path, exc)
+        return False
+    # By name in every container, in whatever case the tool that measured it wrote.
+    names = (getattr(audio, "tags", None) or {}).keys()
+    return any(str(name).lower().endswith("replaygain_track_gain") for name in names)
+
+
 def _embed_vorbis_art(audio: object, data: bytes) -> None:
     """Embed JPEG artwork into a Vorbis-comment-based file."""
     import base64

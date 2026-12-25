@@ -1,5 +1,5 @@
 {% from "partials/media.html" import tone_icon %}
-{% macro summary(critical, optional, queue_ok, worker_ok, running, oob=False) %}
+{% macro summary(critical, queue_ok, worker_ok, running, oob=False) %}
 {% set broken = not queue_ok or not worker_ok %}
 <section class="health-summary health-summary--{{ 'danger' if broken else 'warn' if critical else 'ok' }}" id="health-summary"{% if oob %} hx-swap-oob="true"{% endif %} aria-live="polite">
   {{ tone_icon('flagged' if broken or critical else 'verified') }}
@@ -8,8 +8,8 @@
     <h2>Downloads are not running</h2>
     <p>{{ 'The queue can’t be reached.' if not queue_ok else 'The download service has stopped.' }} <a href="/settings/server">Server status</a></p>
     {% else %}
-    <h2>{% if critical %}{{ critical }} critical issue{{ '' if critical == 1 else 's' }}{% else %}No critical issues{% endif %}</h2>
-    {% if optional %}<p>{{ optional }} optional improvement{{ '' if optional == 1 else 's' }}</p>{% endif %}
+    <h2>{{ 'Library needs attention' if critical else 'Library healthy' }}</h2>
+    <p>{% if critical %}{{ critical }} critical issue{{ '' if critical == 1 else 's' }}{% else %}No critical issues{% endif %}</p>
     {% endif %}
     {% for t in running %}<p{% if loop.first %} hx-get="/library/health/counts" hx-trigger="every 15s" hx-swap="none"{% endif %}><span class="spinner"></span> <a href="{{ t.task.where }}">{{ t.task.title }}</a></p>{% endfor %}
   </div>

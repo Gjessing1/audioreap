@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "partials/library_tools.html" import bulk_edit %}
-{% block title %}Tracks — audioreap{% endblock %}
+{% block title %}Tracks — Audioreap{% endblock %}
 {% block heading %}Library{% endblock %}
+{% block app_actions %}{% include "partials/library_actions.html" %}{% endblock %}
 {% block content %}
 {% include "partials/library_nav.html" %}
 <div data-ptr-reload></div>
@@ -29,6 +30,6 @@
 {% include "partials/track_sheet.html" %}
 {% endblock %}
 {% block scripts %}
-<script src="/static/library.js?v=20261225-settings"></script>
-<script src="/static/editor.js?v=20261225-editor"></script>
+<script src="/static/library.js?v=20261225-compact"></script>
+<script src="/static/editor.js?v=20261225-compact"></script>
 {% endblock %}

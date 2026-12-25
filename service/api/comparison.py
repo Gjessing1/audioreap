@@ -22,13 +22,13 @@ def format_length(seconds: object) -> str:
 
 
 def compare_lengths(wanted: float | None, got: float | None) -> tuple[str, str]:
-    """(state, how they differ) of two lengths in seconds."""
+    """(state, the difference as "+0:37") of two lengths in seconds."""
     if not wanted or not got:
         return "unknown", ""
     delta = got - wanted
     if abs(delta) <= _AGREE_SECONDS:
         return "same", ""
-    text = f"{format_length(abs(delta))} {'longer' if delta > 0 else 'shorter'}"
+    text = f"{'+' if delta > 0 else '−'}{format_length(abs(delta))}"
     limit = max(_MISMATCH_SECONDS, wanted * _MISMATCH_FRACTION)
     return ("differs" if abs(delta) > limit else "close"), text
 
@@ -69,7 +69,7 @@ def compare_recordings(
     source_seconds: float | None,
 ) -> list[dict[str, object]]:
     """One line per property: ``wanted``, ``got``, and a ``state``: "same", "close",
-    "differs", or "unknown" when the source doesn't say. ``note`` is what differs."""
+    "differs", or "unknown" when the source doesn't say. ``note`` is what differs, and ``delta`` by how much, for a length."""
     lines: list[dict[str, object]] = []
     named_artist, named_title = _split_source_title(source_title)
 
@@ -89,7 +89,7 @@ def compare_recordings(
             note = "Another title"
     else:
         state, note = "unknown", ""
-    lines.append({"label": "Title", "wanted": title, "got": source_title, "state": state, "note": note})
+    lines.append({"label": "Title", "wanted": title, "got": source_title, "state": state, "note": note, "delta": ""})
 
     wanted_artist = _words(artist)
     if wanted_artist and wanted_artist in _words(f"{source_title} {source_channel}"):
@@ -99,11 +99,12 @@ def compare_recordings(
         state, note = "differs", "Another artist"
     else:
         state, note = "unknown", ""
-    lines.append({"label": "Artist", "wanted": artist, "got": source_channel or named_artist, "state": state, "note": note})
+    lines.append({"label": "Artist", "wanted": artist, "got": source_channel or named_artist, "state": state, "note": note, "delta": ""})
 
+    # The difference itself, beside the length it belongs to: 4:45 (+0:37).
     state, note = compare_lengths(seconds, source_seconds)
     lines.append({
-        "label": "Length", "wanted": format_length(seconds), "got": format_length(source_seconds),
-        "state": state, "note": note,
+        "label": "Duration", "wanted": format_length(seconds), "got": format_length(source_seconds),
+        "state": state, "note": "", "delta": note,
     })
     return lines

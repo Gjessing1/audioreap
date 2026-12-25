@@ -36,6 +36,15 @@
     sheet.scrollTop = 0;
   });
 
+  // Save pressed in the moment before htmx knows the form would leave the page, and the edit
+  // with it. Send it the way it was meant.
+  body.addEventListener('submit', (event) => {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    htmx.process(event.target);
+    htmx.trigger(event.target, 'submit');
+  });
+
   /* ── Closing, with or without what was typed ───────────────────────────── */
   const edited = () => Array.from(sheet.querySelectorAll('[data-keep-edits]')).some((form) =>
     Array.from(form.elements).some((el) => el.name && el.type !== 'hidden' && 'defaultValue' in el && el.value !== el.defaultValue));

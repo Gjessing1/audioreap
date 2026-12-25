@@ -13,7 +13,7 @@
     <a href="/acquire?q={{ (t.artist ~ ' ' ~ t.title) | urlencode }}" class="btn btn-sm btn-tonal">Find it</a>
     {% endif %}
     <button type="button" class="btn btn-sm btn-ghost" hx-delete="/library/tracks/{{ t.id }}" hx-target="#health-mf-{{ safe_id }}" hx-swap="outerHTML"
-            hx-confirm="Remove {{ t.title }} from the list? There is no file left to delete.">Remove from list</button>
+            hx-confirm="Remove {{ t.title }} from the list? There is no file left to delete." data-confirm-action-label="Remove">Remove</button>
   </span>
 </div>
 {% endfor %}

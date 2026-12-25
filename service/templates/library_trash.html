@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% set back_url = '/library/maintenance' %}
-{% block title %}Trash — audioreap{% endblock %}
+{% set no_search = true %}
+{% block title %}Trash — Audioreap{% endblock %}
 {% block heading %}Trash{% endblock %}
 {% block content %}
 <div class="page-narrow" data-fresh data-health="trash">
 <div data-check-list data-check-head tabindex="-1" hx-get="/library/trash/list" hx-trigger="reload">{% include "partials/trash_list.html" %}</div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-compact"></script>{% endblock %}

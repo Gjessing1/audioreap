@@ -1,6 +1,6 @@
 {
   "appId": "io.gjessing.audioreap",
-  "appName": "audioreap",
+  "appName": "Audioreap",
   "webDir": "mobile",
   "loggingBehavior": "debug",
   "android": {

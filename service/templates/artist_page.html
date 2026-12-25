@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/media.html" import track_cover, play_button, icon %}
-{% block title %}{{ artist.name }} — audioreap{% endblock %}
+{% block title %}{{ artist.name }} — Audioreap{% endblock %}
 {% set back_url = "/library/artists" %}
 {% block heading %}{{ artist.name }}{% endblock %}
 {% block content %}
@@ -109,7 +109,7 @@
 </dialog>
 {% endblock %}
 {% block scripts %}
-<script src="/static/library.js?v=20261225-settings"></script>
+<script src="/static/library.js?v=20261225-compact"></script>
 <script src="/static/discography.js?v=20261225-music"></script>
-<script src="/static/editor.js?v=20261225-editor"></script>
+<script src="/static/editor.js?v=20261225-compact"></script>
 {% endblock %}
