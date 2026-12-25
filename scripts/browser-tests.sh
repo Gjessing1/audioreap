@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 suites=("$@")
 if [ ${#suites[@]} -eq 0 ]; then
-  suites=(accessibility editor:editor editor:rest jobs_review find library:lists library:pages library:health library:phone)
+  suites=(accessibility editor:editor editor:rest jobs_review find settings library:lists library:pages library:health library:phone)
 fi
 
 export RUN="audioreap-e2e-$$"

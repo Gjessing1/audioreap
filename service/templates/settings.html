@@ -1,0 +1,44 @@
+{# A phone shows either the categories or one page; with more room they are side by side. #}
+{% extends "base.html" %}
+{% from "partials/media.html" import icon, menu %}
+{% set has_search_bar = true %}
+{% set back_url = none if root else '/settings/' ~ category if view != category else '/settings' %}
+{% block title %}{{ 'Settings' if root else title ~ ' — Settings' }} — audioreap{% endblock %}
+{% block heading %}{% if root %}Settings{% else %}<span class="when-narrow">{{ title }}</span><span class="when-wide">Settings</span>{% endif %}{% endblock %}
+{% block app_actions %}
+{% if not root %}
+<a class="icon-btn when-narrow" href="/settings?find=1" aria-label="Search settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></a>
+{% if view in ('downloads', 'library') %}
+{% call menu('More') %}
+<button type="button" hx-post="/settings/{{ view }}/reset" hx-target="#settings-body" data-feedback-working="Resetting…"
+        hx-confirm="Reset the settings on this page to their defaults?" data-confirm-title="Reset {{ title }} settings?"
+        data-confirm-message="Every setting on this page goes back to its default." data-confirm-action-label="Reset">Reset to defaults</button>
+{% endcall %}
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block content %}
+<div class="settings" data-fresh data-settings="{{ 'root' if root else 'page' if view == category else 'subpage' }}">
+  <div class="settings__nav">
+    <form class="settings-search" role="search" action="/settings" autocomplete="off"
+          hx-get="/settings/search" hx-target="#settings-nav" hx-sync="this:replace"
+          hx-trigger="submit, input changed delay:150ms from:#settings-q">
+      <input type="hidden" name="view" value="{{ view }}">{% if root %}<input type="hidden" name="root" value="1">{% endif %}
+      <label class="search-field">
+        <span class="search-field__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span>
+        <input id="settings-q" name="q" type="search" value="{{ q }}" placeholder="Search settings" aria-label="Search settings" enterkeyhint="search">
+        <button type="button" class="icon-btn search-field__clear" data-settings-clear aria-label="Clear the search">{{ icon('close') }}</button>
+      </label>
+    </form>
+    <div id="settings-nav">{% include "partials/settings_nav.html" %}</div>
+  </div>
+  <section class="settings__pane" aria-labelledby="settings-title">
+    <div class="settings__head">
+      {% if view != category %}<a class="icon-btn" href="/settings/{{ category }}" data-back aria-label="Back to Advanced"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg></a>{% endif %}
+      <h2 id="settings-title">{{ title }}</h2>
+    </div>
+    <div id="settings-body">{% include template %}</div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/settings.js?v=20261225-settings"></script>{% endblock %}

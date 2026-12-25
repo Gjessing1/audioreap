@@ -1,0 +1,11 @@
+<h3 class="pref-heading">Changed settings</h3>
+{% include "partials/settings_changed.html" %}
+<h3 class="pref-heading">Set when the server starts</h3>
+<p class="pref-foot">Read only. Change these in the server’s environment and restart it. Passwords and keys are never shown.</p>
+{% for title, values in config.groups.items() %}
+<details class="pref-more pref-more--box">
+  <summary>{{ title }}</summary>
+  <dl class="config-list">{% for name, value in values %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+</details>
+{% endfor %}
+<p class="pref-foot">Changes made in Settings are saved in <code>{{ config.file }}</code> and come before the environment.</p>

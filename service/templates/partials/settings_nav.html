@@ -1,0 +1,29 @@
+{# The categories, or what a search found. #}
+{% from "partials/pref_macros.html" import page_icon %}
+{% from "partials/media.html" import icon %}
+{% if q.strip() %}
+<p class="sr-only" role="status">{{ found|length }} result{{ '' if found|length == 1 else 's' }}</p>
+{% if found %}
+<ul class="settings-found">
+  {% for e in found %}
+  <li><a class="pref" href="{{ e.url }}"><span class="pref__text"><span class="pref__title">{{ e.title }}</span><span class="pref__sub">{{ e.where }}</span></span></a></li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="search-note">No settings match “{{ q.strip() }}”.</p>
+{% endif %}
+{% else %}
+<nav aria-label="Settings">
+  {% for group, pages in groups.items() %}
+  <h2 class="pref-heading">{{ group }}</h2>
+  <div class="pref-group">
+    {% for p in pages %}
+    <a class="pref pref--category{% if p.key == shown %} is-shown{% endif %}" href="/settings/{{ p.key }}"{% if p.key == shown and not root %} aria-current="page"{% endif %}>
+      <span class="pref__icon">{{ page_icon(p.key) }}</span>
+      <span class="pref__text"><span class="pref__title">{{ p.title }}</span><span class="pref__sub">{{ p.about }}</span></span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</nav>
+{% endif %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "partials/pref_macros.html" import link_row %}
+{% set back_url = '/library' %}
+{% block title %}Library maintenance — audioreap{% endblock %}
+{% block heading %}Library maintenance{% endblock %}
+{% block content %}
+<div class="page-narrow" data-fresh>
+<div class="pref-group">
+  {% with t = rescan %}{% include "partials/maintenance_task.html" %}{% endwith %}
+  {{ link_row('Loudness', '/library/maintenance/loudness', loudness) }}
+  {{ link_row('Trash', '/library/trash', trash) }}
+</div>
+<h2 class="pref-heading">Related</h2>
+<div class="pref-group">
+  {{ link_row('Library health', '/library/health') }}
+  {{ link_row('Automatic scan and repair', '/settings/library') }}
+</div>
+</div>
+{% endblock %}

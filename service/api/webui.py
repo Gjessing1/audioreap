@@ -16,7 +16,7 @@ from service.api.routes import (
     health,
     discography,
     playlists,
-    admin,
+    settings,
     app_release,
     pictures,
     push,
@@ -25,5 +25,5 @@ from service.api.shared import templates  # noqa: F401  (re-export)
 
 router = APIRouter()
 for _mod in (acquire, jobs, library, tracks, albums, artists, artwork, health,
-             discography, playlists, admin, app_release, pictures, push):
+             discography, playlists, settings, app_release, pictures, push):
     router.include_router(_mod.router)

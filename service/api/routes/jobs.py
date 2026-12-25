@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request
@@ -337,13 +337,17 @@ def _enrichment_change_count(meta: dict) -> int | None:
 
 
 def _match_status(
-    confidence: str, flag_reason: str | None, meta: dict, *, staged: bool
+    confidence: str, flag_reason: str | None, meta: dict, *, staged: bool, length_note: str = ""
 ) -> dict[str, object]:
     """How well a track was identified, said once: the chip on its row and the
     status in its review are the same judgement.
 
     ``tone`` is one of the review confidences. ``percent`` is what the deciding
     signal scored: fingerprint similarity, or how alike title and artist are.
+
+    ``lines`` is ``detail`` for the review, a warning at a time. ``length_note`` is how the
+    comparison below it words a wrong length ("1:46 shorter"): the warning then says it the
+    same way, and the two lengths are only in the comparison.
     """
     source = meta.get("mb_match_source")
     fingerprint = bool(meta.get("mb_from_acoustid") or source == "acoustid")
@@ -356,14 +360,14 @@ def _match_status(
 
     def status(tone: str, label: str, detail: str, chip: str | None = None) -> dict[str, object]:
         return {
-            "tone": tone, "label": label, "detail": detail, "percent": percent,
+            "tone": tone, "label": label, "detail": detail, "lines": [detail], "percent": percent,
             "chip": chip or (f"{percent}%" if percent else label),
         }
 
     if not staged:
         percent = None
         return status("flagged", "File missing",
-                      "The downloaded file is gone. Download it again, or pick another source.",
+                      "Download it again, or choose another source.",
                       "Missing")
     if meta.get("is_enrichment"):
         count = _enrichment_change_count(meta) or 0
@@ -376,7 +380,18 @@ def _match_status(
     if flag_reason:
         # A score next to a warning reads as "93% fine".
         percent = None
-        return status("flagged", "Check this track", flag_reason, "Check")
+        found = status("flagged", "Check this track", flag_reason, "Check")
+        reasons = [part.strip() for part in flag_reason.split(" | ")]
+        wrong_length = [r for r in reasons if r.startswith("Duration mismatch")]
+        if wrong_length and length_note:
+            others = [r for r in reasons if r not in wrong_length]
+            found["lines"] = [
+                f"{length_note[:1].upper()}{length_note[1:]} than expected. It may be another version.", *others]
+            if not others:
+                found["label"] = "Wrong length"
+        else:
+            found["lines"] = reasons
+        return found
     if fingerprint:
         return status("verified", "Fingerprint match", "The audio itself matches this recording.",
                       None if percent else "Match")
@@ -386,15 +401,14 @@ def _match_status(
     if source == "text_search":
         if confidence == "verified":
             return status("verified", "Strong match",
-                          "Title and artist match. The audio fingerprint did not confirm it.")
+                          "Title and artist match.")
         return status("probable", "Partial match",
-                      "Title and artist only partly match, so check the details.")
+                      "Title and artist match only partly.")
     if source == "locked_recording":
         return status("probable", "Not confirmed",
-                      "The recording comes from the album's track list. "
-                      "The audio fingerprint did not confirm it.", "Unconfirmed")
+                      "The audio fingerprint did not confirm the recording.", "Unconfirmed")
     return status("probable", "No match",
-                  "No confident match in MusicBrainz, so check the details.")
+                  "Not found in MusicBrainz.")
 
 
 def _source_summary(row: AcquisitionJobRow, m: dict) -> dict | None:
@@ -470,7 +484,21 @@ def _row_art(row: AcquisitionJobRow) -> str:
     return str(candidate.get("thumbnail_url") or "")
 
 
-def _comparison(row: AcquisitionJobRow, meta: dict, src: dict | None) -> dict[str, object] | None:
+def _downloaded_seconds(row: AcquisitionJobRow, meta: dict) -> float | None:
+    """How long the downloaded file is. One answer for the warning, the comparison and the
+    player: what a source says about itself can differ from what came down."""
+    known = meta.get("file_duration_seconds")
+    if not known and row.staging_path:   # downloaded before that was kept
+        from service.library.tagger import read_tags
+
+        tagged = read_tags(Path(row.staging_path))
+        known = tagged.duration_seconds if tagged else None
+    return known or meta.get("source_duration_seconds") or meta.get("duration_seconds")
+
+
+def _comparison(
+    row: AcquisitionJobRow, meta: dict, src: dict | None, seconds: float | None
+) -> dict[str, Any] | None:
     """The review's comparison. A track asked for by its recording is compared with
     that; anything else with the recording it was matched to."""
     if meta.get("is_enrichment"):
@@ -495,8 +523,7 @@ def _comparison(row: AcquisitionJobRow, meta: dict, src: dict | None) -> dict[st
             or (wanted.get("duration_seconds") if asked else None),
             source_title=src.get("title") or "",
             source_channel=src.get("channel") or "",
-            source_seconds=meta.get("source_duration_seconds") or src.get("seconds")
-            or meta.get("duration_seconds"),
+            source_seconds=seconds or src.get("seconds"),
         ),
     }
 
@@ -1375,6 +1402,14 @@ async def _review_card_ctx(
         or (not staging_exists and "no confident" in force_reason.lower())
     )
     confidence, flag_reason = _classify_review_confidence(row, meta)
+    seconds = await asyncio.to_thread(_downloaded_seconds, row, meta)
+    comparison = _comparison(row, meta, _source_summary(row, meta), seconds)
+    length_note = ""
+    if comparison and "Duration mismatch" in (flag_reason or ""):
+        # Said once: the warning has the difference, the comparison the two lengths.
+        line = comparison["lines"][-1]
+        if line["state"] == "differs":
+            length_note, line["note"] = line["note"], ""
 
     return {
         "job_id": job_id,
@@ -1390,14 +1425,15 @@ async def _review_card_ctx(
         "show_mb_search": show_mb_search,
         "show_src_panel": show_src_panel,
         "source_url": source_url,
-        "comparison": _comparison(row, meta, _source_summary(row, meta)),
-        "length": format_length(meta.get("source_duration_seconds") or meta.get("duration_seconds")),
+        "comparison": comparison,
+        "length": format_length(seconds),
+        "seconds": seconds or 0,
         "artist_names": artist_names,
         "album_names": album_names,
         "candidate_track_number": candidate_track_number,
         "changes": _enrichment_changes(meta) if is_enrichment else [],
         "confidence": confidence,
-        "match": _match_status(confidence, flag_reason, meta, staged=staging_exists),
+        "match": _match_status(confidence, flag_reason, meta, staged=staging_exists, length_note=length_note),
         "art": _job_art(row, meta),
     }
 

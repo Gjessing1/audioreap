@@ -4,8 +4,8 @@
 {% block heading %}Library{% endblock %}
 {% block app_actions %}
 {% call menu('More') %}
-<button type="button" hx-post="/library/rescan" hx-swap="none" data-feedback-working="Scanning…">Rescan files</button>
-<a href="/library/health">Library health</a>
+<a href="/library/maintenance">Library maintenance</a>
+<a href="/settings/library">Library settings</a>
 {% endcall %}
 {% endblock %}
 {% block content %}
@@ -48,4 +48,4 @@
 <div hx-get="/library/navidrome-rails" hx-trigger="load" hx-swap="outerHTML"></div>
 <div id="library-viz" hx-get="/library/viz" hx-trigger="load"></div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}

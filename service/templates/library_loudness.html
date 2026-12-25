@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "partials/pref_macros.html" import more %}
+{% set back_url = '/library/maintenance' %}
+{% block title %}Loudness — audioreap{% endblock %}
+{% block heading %}Loudness{% endblock %}
+{% block content %}
+<div class="page-narrow" data-fresh>
+<p class="page-intro">Players use the measured loudness to play every track at the same volume. New downloads are measured automatically.</p>
+<div class="pref-group">{% for t in tasks %}{% include "partials/maintenance_task.html" %}{% endfor %}</div>
+{{ more(['Measurements are saved as ReplayGain tags in the music files. The sound itself is not changed.',
+         'Measuring everything again is only needed when the measurements look wrong.']) }}
+</div>
+{% endblock %}

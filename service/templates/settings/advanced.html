@@ -1,0 +1,5 @@
+{% from "partials/pref_macros.html" import link_row %}
+<div class="pref-group">
+  {{ link_row('YouTube sign-in', '/settings/advanced/youtube', 'For age-restricted videos', 'In use' if cookies.signed_in else 'Not set') }}
+  {{ link_row('Configuration', '/settings/advanced/configuration', 'Changed settings and what the server was started with') }}
+</div>

@@ -33,7 +33,7 @@
   {# The fonts are ours to serve (static/fonts, declared in app.css). This one is on every
      page, and would otherwise only be asked for once app.css has been read. #}
   <link rel="preload" href="/static/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/app.css?v=20261225-editor">
+  <link rel="stylesheet" href="/static/app.css?v=20261225-settings">
   <title>{% block title %}audioreap{% endblock %}</title>
 </head>
 <body>
@@ -52,7 +52,7 @@
       Jobs <span id="nav-review-badge" hx-get="/nav/review-count" hx-trigger="load, every 30s, jobsChanged from:body delay:1s" hx-swap="outerHTML"></span>
     </a>
     <a href="/library"   {% if active == 'library'   %}class="active" aria-current="page"{% endif %}>Library</a>
-    <a href="/admin/config" {% if active == 'settings' %}class="active" aria-current="page"{% endif %}>Settings</a>
+    <a href="/settings" {% if active == 'settings' %}class="active" aria-current="page"{% endif %}>Settings</a>
   </nav>
   <div class="app-bar__actions">
     {% block app_actions %}{% endblock %}
@@ -100,7 +100,7 @@
     </svg>
     <span class="tab-label">Library</span>
   </a>
-  <a href="/admin/config" class="tab-item {% if active == 'settings' %}active{% endif %}">
+  <a href="/settings" class="tab-item {% if active == 'settings' %}active{% endif %}">
     <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
       <line x1="3.5" y1="5.5" x2="16.5" y2="5.5"/><circle cx="8" cy="5.5" r="1.8"/>
       <line x1="3.5" y1="10" x2="16.5" y2="10"/><circle cx="13" cy="10" r="1.8"/>
@@ -173,16 +173,16 @@
 <audio id="audio-el" preload="none"></audio>
 
 <script src="/static/htmx.min.js"></script>
-<script src="/static/app.js?v=20261225-editor"></script>
+<script src="/static/app.js?v=20261225-settings"></script>
 {# The Android shell's web half — inert in a browser. Loaded before the theme
    controller below, which announces its resolved theme to it. #}
 <script src="/static/app-updater.js?v=20261121-updater"></script>
 <script src="/static/native.js?v=20261225-editor"></script>
 <script>
-  // Theme: auto, dark or light, chosen in Settings → Appearance. "auto" follows the OS.
+  // Theme: auto, dark or light, chosen in Settings → Appearance (static/settings.js). "auto"
+  // follows the OS.
   (function () {
     const KEY   = 'ar-theme';
-    const choices = document.querySelectorAll('input[name="ar-theme"]');
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const get   = () => localStorage.getItem(KEY) || 'auto';
 
@@ -202,7 +202,6 @@
       if (pref === 'auto' && !systemTheme) delete document.documentElement.dataset.theme;
       else document.documentElement.dataset.theme = resolved;
       try { localStorage.setItem(KEY, pref); } catch (e) {}
-      choices.forEach((choice) => { choice.checked = choice.value === pref; });
       // The Android shell colours the system bars from this; nothing listens in a browser.
       document.dispatchEvent(new CustomEvent('audioreap:theme', {
         detail: { pref: pref, resolved: resolved },
@@ -221,8 +220,8 @@
     // A browser flipping the OS setting while the page is open.
     media.addEventListener('change', () => { if (get() === 'auto') apply('auto'); });
 
+    window.audioreapTheme = { get: get, set: apply };
     apply(get());
-    choices.forEach((choice) => choice.addEventListener('change', () => apply(choice.value)));
   })();
 </script>
 {% block scripts %}{% endblock %}

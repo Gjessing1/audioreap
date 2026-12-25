@@ -216,22 +216,22 @@ async def test_merging_shows_the_album_or_stays_on_the_list(client, sessions, mo
 # ── Health ────────────────────────────────────────────────────────────────────
 
 
-async def test_the_first_thing_to_do_comes_first(client, sessions) -> None:
+async def test_the_overview_has_what_is_wrong_first_and_what_is_fine_folded_away(client, sessions) -> None:
     await own(sessions, "Neil Young", "Harvest", "Old Man", on_disk=False, cover=True)
     await own(sessions, "Moby", "Play", "Porcelain", "Natural Blues", cover=True, musicbrainz_recording_id="same")
     page = await client.get("/library/health")
-    said = text(page)
-    assert "2 things need attention Start with missing files (1)." in said
-    assert 'href="#check-missing-files"' in page.text
-    # What is fine is folded away, and what could be better does not count.
-    wrong, clear = page.text.split('id="all-clear"')
-    assert 'id="check-dupes"' in wrong and 'id="check-splits"' in clear
+    assert "2 critical issues" in text(page)
+    wrong, clear = page.text.split('id="passed-checks"')
+    assert 'href="/library/health/dupes"' in wrong and 'href="/library/health/splits"' in clear
+    # Why it matters is on the check's own page.
+    about = checks.CHECKS_BY_KEY["dupes"].about
+    assert about not in text(page) and about in text(await client.get("/library/health/dupes"))
 
 
-async def test_a_healthy_library_says_so_whatever_could_be_better(client, sessions) -> None:
+async def test_what_could_be_better_is_not_critical_and_is_still_said(client, sessions) -> None:
     await own(sessions, "Neil Young", "Harvest", "Old Man", musicbrainz_recording_id=None, bitrate=64)
     said = text(await client.get("/library/health"))
-    assert "Your library is healthy" in said and "Not identified" in said
+    assert "No critical issues" in said and "optional improvements" in said and "Unidentified tracks" in said
     assert "tab__count" not in (await client.get("/nav/attention-count")).text
 
 
@@ -253,7 +253,7 @@ async def test_every_check_counts_what_its_list_shows(client, sessions, monkeypa
     assert counts == {"missing-files": 1, "splits": 1, "dupes": 1, "artist-credits": 2, "low-bitrate": 1,
                       "no-mbid": 1, "no-cover": 1, "low-quality": 1, "no-lyrics": 2}
     for check in checks.CHECKS:
-        listed = await client.get(f"/library/health/{check.key}")
+        listed = await client.get(f"/library/health/{check.key}/list")
         assert listed.status_code == 200, check.key
         rows = {"splits": "fix-group", "dupes": "fix-group", "no-cover": "list-row\"", "no-lyrics": "list-row list-row--plain"}
         assert listed.text.count(f'class="{rows.get(check.key, "fix-row" + chr(34))}') == counts[check.key], check.key
@@ -269,7 +269,7 @@ async def test_a_cover_beside_the_music_is_a_cover(client, sessions) -> None:
 
 async def test_a_long_list_says_how_much_of_it_is_shown(client, sessions) -> None:
     await own(sessions, "Neil Young", None, *[f"Song {i}" for i in range(130)], musicbrainz_recording_id=None)
-    assert "The first 100 of 130." in text(await client.get("/library/health/no-mbid"))
+    assert "The first 100 of 130." in text(await client.get("/library/health/no-mbid/list"))
 
 
 async def test_after_a_fix_the_numbers_follow(client, sessions) -> None:
@@ -280,8 +280,41 @@ async def test_after_a_fix_the_numbers_follow(client, sessions) -> None:
         await session.execute(delete(Track))
         await session.commit()
     counts = await client.get("/library/health/counts")
-    assert counts.text.count("hx-swap-oob") == len(checks.CHECKS) - 1 + 3   # no lyrics; summary, trash and badge
-    assert "Your library is healthy" in text(counts)
+    assert counts.text.count("hx-swap-oob") == len(checks.CHECKS) - 1 + 2   # no lyrics; summary and badge
+    assert "No critical issues" in text(counts)
+    # A check's own page asks for its own number.
+    one = await client.get("/library/health/counts?check=missing-files")
+    assert one.text.count("hx-swap-oob") == 1 and 'id="state-missing-files"' in one.text
+
+
+async def test_a_check_that_does_not_exist_is_not_a_page(client) -> None:
+    assert (await client.get("/library/health/nonsense")).status_code == 404
+
+
+async def test_every_task_is_on_one_page_only(client, sessions, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "lyrics_enabled", True)
+    pages = ["/library/health", "/library/maintenance", "/library/maintenance/loudness", "/library/trash",
+             *(f"/library/health/{c.key}" for c in checks.CHECKS)]
+    found = {url: (await client.get(url)).text for url in pages}
+    for task in maintenance.TASKS.values():
+        on = [url for url, html in found.items() if f'id="task-{task.key}"' in html]
+        assert on == ([] if task.key == "ytdlp" else [task.where]), task.key
+        assert "Not run yet" not in "".join(found.values())
+
+
+async def test_maintenance_says_what_is_in_trash_and_when_loudness_was_measured(client) -> None:
+    said = text(await client.get("/library/maintenance"))
+    assert "Trash Empty" in said and "New downloads are measured automatically" in said
+    folder = settings.music_dir / ".trash" / "20261225T101500"
+    folder.mkdir(parents=True)
+    (folder / "Old.ogg").write_bytes(b"x" * 3 * 1024 * 1024)
+    with maintenance.recorded("replaygain"):
+        pass
+    said = text(await client.get("/library/maintenance"))
+    assert "1 file · 3 MB" in said and "Last measured just now" in said
+    assert "Old.ogg" in (await client.get("/library/trash")).text
+    listed = await client.get("/library/trash/list")
+    assert "Old.ogg" in listed.text and "<html" not in listed.text
 
 
 async def test_starting_maintenance_queues_it_and_its_row_follows(client, sessions) -> None:

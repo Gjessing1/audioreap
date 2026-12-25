@@ -22,7 +22,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from service.acquisition import queue
-from service.api.routes import acquire, albums, artists, discography, health, jobs, library, pictures, tracks
+from service.api.routes import acquire, albums, artists, discography, health, jobs, library, pictures, settings as settings_routes, tracks
 from service.api.shared import _acquisition_receipt
 from service.api.webui import router
 from service.config import settings
@@ -52,6 +52,7 @@ settings.staging_dir = AUDIT_DIR / "staging"
 settings.cache_dir = AUDIT_DIR / "cache"
 settings.data_dir = AUDIT_DIR
 settings.tmp_acquire_dir = AUDIT_DIR / "tmp"
+settings.android_app_dir = AUDIT_DIR / "app"
 settings.navidrome_url = ""
 settings.private_subdir = ""
 settings.lyrics_enabled = False
@@ -258,8 +259,18 @@ async def pretend_maintenance(key):
     return True
 
 
+async def two():
+    return 2
+
+
+async def connected():
+    return "ok"
+
+
 _tasks: list = []
 queue.queue_health = healthy
+queue.running_concurrency = two
+settings_routes._navidrome_state = connected
 maintenance.enqueue = pretend_maintenance
 health._ATTENTION_TTL_S = 0
 
@@ -327,6 +338,10 @@ async def lifespan(app):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     settings.staging_dir.mkdir(parents=True)
+    settings.android_app_dir.mkdir()
+    (settings.android_app_dir / "audioreap-9.9.0.apk").write_bytes(b"0" * 5_000_000)
+    (settings.android_app_dir / "version.json").write_text(json.dumps({
+        "versionCode": 99, "versionName": "9.9.0", "file": "audioreap-9.9.0.apk", "sha256": "a" * 64}))
     settings.tmp_acquire_dir.mkdir(parents=True)
     settings.music_dir.mkdir(parents=True)
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -343,7 +358,7 @@ async def lifespan(app):
             shutil.copyfile(ROOT / "tests/fixtures/audio/tone_1s.wav", path)
             session.add(TrackFile(track=track, path=str(path), codec="pcm", container="wav", created_at=now))
         for name, extra in [
-            ("flagged", {"force_staging_reason": "Duration mismatch: expected 3:43, downloaded 5:27. This may be a live performance or a different recording."}),
+            ("flagged", {"force_staging_reason": "Duration mismatch: expected 3:43, got 5:27 — may be a different version"}),
             ("probable", {"mb_match_source": "text_search", "text_search_similarity": .72}),
             ("verified", {"mb_match_source": "acoustid", "mb_from_acoustid": True}),
             ("enrichment", {"is_enrichment": True, "current_title": "Old title", "mb_match_source": "text_search"}),
@@ -353,7 +368,7 @@ async def lifespan(app):
                     "artist": "Daft Punk", "album": "Discovery", "mb_match_source": "text_search",
                     "source_title": TITLES[0], "source_channel": "Daft Punk Official",
                     "source_url": "https://www.youtube.com/watch?v=demo1234567", "source_duration_seconds": 327,
-                    "expected_duration_seconds": 223,
+                    "expected_duration_seconds": 223, "file_duration_seconds": 327,
                     **extra}
             path = settings.staging_dir / f"{name}.wav"
             if name != "missing":
@@ -387,10 +402,10 @@ async def lifespan(app):
             shutil.copyfile(ROOT / "tests/fixtures/audio/tone_1s.wav", path)
             meta = {**_meta(), "title": song, "artist": "Daft Punk", "album": "Discovery", "year": 2001,
                     "track_number": i + 1, "mb_release_id": "release-disc", "source_title": f"Daft Punk - {song}" + (" (Live 2007)" if i == 8 else ""),
-                    "source_duration_seconds": 192 if i == 8 else 224,
+                    "source_duration_seconds": 192 if i == 8 else 224, "file_duration_seconds": 192 if i == 8 else 224,
                     "mb_match_source": "locked_recording", "mb_from_acoustid": i != 6,
                     "acoustid_confidence": .97 - i / 200,
-                    "force_staging_reason": "Expected 4:58, got 3:12" if i == 8 else None}
+                    "force_staging_reason": "Duration mismatch: expected 4:58, got 3:12 — may be a different version" if i == 8 else None}
             row = _row(f"demo-long-{i}", "needs_review", now, staging_path=path, meta=meta)
             row.album_job_id, row.requested_by = "demo-long", "listener"
             row.candidate_json = TrackCandidate(

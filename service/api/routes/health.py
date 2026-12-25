@@ -1,4 +1,4 @@
-"""Library → Health: the checks, their lists and fixes, and the library's maintenance."""
+"""Library → Health: the checks, a page for each with its fixes, and the library's maintenance."""
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from service.acquisition import queue
-from service.api.shared import _error_badge, _get_track_with_file, templates
+from service.api.shared import NOT_STORED, _error_badge, _get_track_with_file, templates
 from service.config import settings
 from service.db.schema import Artist, Track, TrackFile
 from service.db.session import get_session
@@ -27,17 +27,17 @@ router = APIRouter()
 
 # The most a list shows. Its heading says so when there are more.
 _LIST_MAX = 100
-# What Health offers besides the tasks that belong to a check.
-_MAINTENANCE = ("rescan", "replaygain", "replaygain-full", "ytdlp")
+_LOUDNESS = ("replaygain", "replaygain-full")
 
 
 async def _library_attention_counts(session: AsyncSession) -> dict[str, int]:
-    """What every check found. Only the ``attention`` ones make it to the badge."""
+    """What every check found. Only the ``critical`` ones make it to the badge."""
     return await checks.counts(session)
 
 
 def _attention_total(counts: dict[str, int]) -> int:
-    return sum(counts.get(c.key, 0) for c in checks.CHECKS if c.group == "attention")
+    """Issues and not what they found: "340 tracks" says nothing about how much there is to do."""
+    return sum(1 for c in checks.CHECKS if c.group == "critical" and counts.get(c.key))
 
 
 # (monotonic timestamp, total). Counting looks at every album and every file on disk,
@@ -50,7 +50,7 @@ def _attention_badge(total: int, *, oob: bool = False) -> str:
     # Shown on Library → Health and not in the navigation: a badge there means that
     # something is waiting for you.
     poll = 'hx-get="/nav/attention-count" hx-trigger="every 120s" hx-swap="outerHTML"'
-    badge = f' class="tab__count tab__count--attention" aria-label="{total} to look at"' if total else ""
+    badge = f' class="tab__count tab__count--attention" aria-label="{total} critical"' if total else ""
     swap = ' hx-swap-oob="true"' if oob else ""
     return f'<span id="nav-attention-badge"{badge} {poll}{swap}>{total or ""}</span>'
 
@@ -71,26 +71,21 @@ async def nav_attention_count(
 
 
 async def _health_ctx(session: AsyncSession) -> dict:
-    """The page's findings: every check with its count, and what to do first."""
+    """The page's findings: every check with its count, and what is running."""
     global _attention_cache
-    from service.api.routes.library import _list_trash
 
     counts = await _library_attention_counts(session)
     total = _attention_total(counts)
-    trash = await asyncio.to_thread(
-        lambda: _list_trash(settings.music_dir / ".trash") + _list_trash(settings.staging_dir / ".trash"))
     _attention_cache = (time.monotonic(), total)
     queue_ok, worker_ok = await queue.queue_health()
     found = [{"check": c, "count": counts[c.key]} for c in checks.CHECKS if c.key in counts]
     return {
         "found": found,
-        "attention_total": total,
-        "first": next((f for f in found if f["count"] and f["check"].group == "attention"), None),
+        "critical": total,
+        "optional": sum(1 for f in found if f["count"] and f["check"].group == "optional"),
         "queue_ok": queue_ok,
         "worker_ok": worker_ok,
-        "running": await maintenance.running(),
-        "trash_count": len(trash),
-        "trash_mb": round(sum(item["size_mb"] for item in trash)),
+        "running": [t for t in await maintenance.running() if t["task"].where.startswith("/library")],
     }
 
 
@@ -99,29 +94,61 @@ async def library_health_page(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    ctx = await _health_ctx(session)
-    helpers = {key for f in ctx["found"] for key in f["check"].tasks}
     return templates.TemplateResponse(
         request, "library_health.html",
-        {
-            "active": "library",
-            "library_view": "health",
-            **ctx,
-            "tasks": {key: await maintenance.view(key) for key in (*_MAINTENANCE, *helpers)},
-            "maintenance": _MAINTENANCE,
-        },
-    )
+        {"active": "library", "library_view": "health", **await _health_ctx(session)}, headers=NOT_STORED)
 
 
 @router.get("/library/health/counts", response_class=HTMLResponse)
 async def library_health_counts(
     request: Request,
+    check: str = "",
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """The numbers and the summary again, each put in its place, after something was fixed."""
+    """The numbers again, each put in its place, after something was fixed. A check's own
+    page asks for that check only."""
     ctx = await _health_ctx(session)
-    html = templates.get_template("partials/health_counts.html").render(ctx)
-    return HTMLResponse(html + _attention_badge(ctx["attention_total"], oob=True))
+    if check:
+        ctx["found"] = [f for f in ctx["found"] if f["check"].key == check]
+    html = templates.get_template("partials/health_counts.html").render({**ctx, "one": bool(check)})
+    return HTMLResponse(html + ("" if check else _attention_badge(ctx["critical"], oob=True)))
+
+
+@router.get("/library/maintenance", response_class=HTMLResponse)
+async def library_maintenance_page(request: Request) -> HTMLResponse:
+    """What can be done to the library as a whole. What belongs to a check is on its page."""
+    return templates.TemplateResponse(request, "library_maintenance.html", {
+        "active": "library",
+        "rescan": await maintenance.view("rescan"),
+        "loudness": await _loudness_status(),
+        "trash": await asyncio.to_thread(_trash_summary),
+    }, headers=NOT_STORED)
+
+
+@router.get("/library/maintenance/loudness", response_class=HTMLResponse)
+async def library_loudness_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "library_loudness.html", {
+        "active": "library", "tasks": [await maintenance.view(key) for key in _LOUDNESS]}, headers=NOT_STORED)
+
+
+async def _loudness_status() -> str:
+    """The latest of the two ways to measure, for the row that leads to them."""
+    tasks = [await maintenance.view(key) for key in _LOUDNESS]
+    if any(t["active"] for t in tasks):
+        return "Measuring…"
+    records = [r for r in map(maintenance.read, _LOUDNESS) if r.get("finished_at")]
+    if not records:
+        return "New downloads are measured automatically"
+    last = max(records, key=lambda r: r["finished_at"])
+    what = "Last run failed" if last.get("state") == "failed" else "Last measured"
+    return f"{what} {maintenance.ago(last['finished_at'])}"
+
+
+def _trash_summary() -> str:
+    from service.api.routes.library import trash_items, trash_size
+
+    items = [item for group in trash_items() for item in group]
+    return trash_size(items)
 
 
 # ── Maintenance ──────────────────────────────────────────────────────────────
@@ -180,7 +207,7 @@ async def start_maintenance_task(
         started = await maintenance.enqueue(key)
     except Exception as exc:
         logger.warning("maintenance task %s not queued: %s", key, exc)
-        return await _task_row(request, key, message="Could not reach the job queue. See System status.", level="error")
+        return await _task_row(request, key, message="Could not reach the job queue. See Settings, Server.", level="error")
     if key == "ytdlp" and started:
         background.add_task(_update_own_ytdlp)
     response = await _task_row(
@@ -225,7 +252,7 @@ async def _listed(session: AsyncSession, *conditions: object, order: object) -> 
     return _track_rows(rows), total
 
 
-@router.get("/library/health/dupes", response_class=HTMLResponse)
+@router.get("/library/health/dupes/list", response_class=HTMLResponse)
 async def library_health_dupes(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -307,7 +334,7 @@ async def dupes_keep_best(
     return HTMLResponse("")  # remove the group card on success
 
 
-@router.get("/library/health/splits", response_class=HTMLResponse)
+@router.get("/library/health/splits/list", response_class=HTMLResponse)
 async def library_health_splits(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -317,7 +344,7 @@ async def library_health_splits(
         request, "partials/health_splits.html", {"groups": await checks.split_albums(session)})
 
 
-@router.get("/library/health/no-mbid", response_class=HTMLResponse)
+@router.get("/library/health/no-mbid/list", response_class=HTMLResponse)
 async def library_health_no_mbid(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -328,7 +355,7 @@ async def library_health_no_mbid(
         request, "partials/health_no_mbid.html", {"tracks": tracks, "total": total})
 
 
-@router.get("/library/health/low-bitrate", response_class=HTMLResponse)
+@router.get("/library/health/low-bitrate/list", response_class=HTMLResponse)
 async def library_health_low_bitrate(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -339,7 +366,7 @@ async def library_health_low_bitrate(
         {"tracks": tracks, "total": total, "min_bitrate_kbps": settings.min_bitrate_kbps})
 
 
-@router.get("/library/health/low-quality", response_class=HTMLResponse)
+@router.get("/library/health/low-quality/list", response_class=HTMLResponse)
 async def library_health_low_quality(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -349,7 +376,7 @@ async def library_health_low_quality(
         request, "partials/health_low_quality.html", {"tracks": tracks, "total": total})
 
 
-@router.get("/library/health/missing-files", response_class=HTMLResponse)
+@router.get("/library/health/missing-files/list", response_class=HTMLResponse)
 async def library_health_missing_files(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -361,7 +388,7 @@ async def library_health_missing_files(
         {"tracks": _track_rows(missing[:_LIST_MAX]), "total": len(missing)})
 
 
-@router.get("/library/health/no-cover", response_class=HTMLResponse)
+@router.get("/library/health/no-cover/list", response_class=HTMLResponse)
 async def library_health_no_cover(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -371,7 +398,7 @@ async def library_health_no_cover(
         request, "partials/health_no_cover.html", {"albums": albums[:_LIST_MAX], "total": len(albums)})
 
 
-@router.get("/library/health/no-lyrics", response_class=HTMLResponse)
+@router.get("/library/health/no-lyrics/list", response_class=HTMLResponse)
 async def library_health_no_lyrics(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -382,7 +409,7 @@ async def library_health_no_lyrics(
         {"tracks": _track_rows(tracks[:_LIST_MAX]), "total": len(tracks)})
 
 
-@router.get("/library/health/artist-credits", response_class=HTMLResponse)
+@router.get("/library/health/artist-credits/list", response_class=HTMLResponse)
 async def library_health_artist_credits(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -522,3 +549,17 @@ async def reset_lyrics_misses(request: Request) -> HTMLResponse:
         return _error_badge(f"Reset failed: {exc}")
     return HTMLResponse("", headers={
         "X-Feedback-Message": f"{cleared} track{'' if cleared == 1 else 's'} will be looked up again."})
+
+
+# Last: the addresses above are not checks.
+@router.get("/library/health/{key}", response_class=HTMLResponse)
+async def library_health_check(request: Request, key: str) -> HTMLResponse:
+    """One check: why it matters, what helps, and the list of what it found."""
+    if key not in checks.CHECKS_BY_KEY:
+        raise HTTPException(404)
+    check = checks.CHECKS_BY_KEY[key]
+    return templates.TemplateResponse(request, "library_check.html", {
+        "active": "library", "check": check,
+        "tasks": [await maintenance.view(task) for task in check.tasks],
+        "min_bitrate_kbps": settings.min_bitrate_kbps,
+    }, headers=NOT_STORED)

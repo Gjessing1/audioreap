@@ -30,39 +30,36 @@ _QUIET_S = 60.0
 class Task:
     key: str
     title: str
-    about: str
     button: str
+    where: str                          # the one page it is started from
+    idle: str = ""                      # said until it has run once
+    about: str = ""                     # for the page it is on, never the row
     job: str = ""                       # the worker's function; empty = done by the web app
     kwargs: dict[str, Any] = field(default_factory=dict)
     confirm: str = ""
 
 
+_LYRICS = "/library/health/no-lyrics"
+_LOUDNESS = "/library/maintenance/loudness"
 TASKS: dict[str, Task] = {t.key: t for t in (
-    Task("covers", "Fetch missing covers",
-         "Looks for album covers in the Cover Art Archive and saves them as cover.jpg. The music files are not changed.",
-         "Fetch covers", "fetch_missing_covers"),
-    Task("lyrics", "Fetch missing lyrics",
-         "Looks for lyrics on LRCLIB and saves them as .lrc files beside the music. About one track a second.",
-         "Fetch lyrics", "fetch_missing_lyrics"),
-    Task("lyrics-synced", "Look for synced lyrics",
-         "Tracks that only have plain text get lyrics that follow the music, where LRCLIB has them by now.",
-         "Look", "fetch_missing_lyrics", {"upgrade_plain": True}),
-    Task("lyrics-words", "Add word timing",
-         "Synced lyrics also get the time of each word. Timing and text you changed yourself are kept.",
-         "Add", "fetch_missing_lyrics", {"add_word_timing": True}),
-    Task("replaygain", "Even out the volume",
-         "Measures the loudness of tracks that have not been measured yet, so that players can level it. New downloads are measured by themselves.",
-         "Measure", "backfill_replaygain"),
-    Task("replaygain-full", "Measure everything again",
-         "Only needed after changing how loud the music should be. Takes much longer.",
-         "Measure all", "backfill_replaygain", {"full": True},
-         "Measure every track again, including those already done?"),
-    Task("ytdlp", "Update yt-dlp",
-         "The part that downloads. Update it when downloads suddenly start failing.",
-         "Update", "update_ytdlp"),
-    Task("rescan", "Rescan files",
-         "Only needed after adding, moving or removing files outside audioreap.",
-         "Rescan"),
+    Task("covers", "Find missing covers", "Find", "/library/health/no-cover",
+         "From the Cover Art Archive",
+         "Covers are saved as cover.jpg in the album’s folder. The music files are not changed.",
+         "fetch_missing_covers"),
+    Task("lyrics", "Find missing lyrics", "Find", _LYRICS, "From LRCLIB, about one track a second",
+         "Lyrics are saved in a separate file beside the music.", "fetch_missing_lyrics"),
+    Task("lyrics-synced", "Upgrade to synced lyrics", "Upgrade", _LYRICS, "For tracks with plain text only",
+         job="fetch_missing_lyrics", kwargs={"upgrade_plain": True}),
+    Task("lyrics-words", "Add word timing", "Add", _LYRICS, "For tracks with synced lyrics",
+         "Timing and text you changed yourself are kept.", "fetch_missing_lyrics", {"add_word_timing": True}),
+    Task("replaygain", "Measure new tracks", "Measure", _LOUDNESS, "Only tracks without a measurement",
+         job="backfill_replaygain"),
+    Task("replaygain-full", "Measure all tracks again", "Measure all", _LOUDNESS, "Can take hours",
+         job="backfill_replaygain", kwargs={"full": True},
+         confirm="Measure every track again? This can take hours, and changes the loudness tags in all files."),
+    Task("ytdlp", "Download engine", "Update", "/settings/server", job="update_ytdlp"),
+    Task("rescan", "Rescan files", "Rescan", "/library/maintenance",
+         "After changing files outside Audioreap"),
 )}
 
 
@@ -194,10 +191,32 @@ def ago(stamp: str | None) -> str:
     return "just now"
 
 
+def _engine_version() -> str:
+    from service.providers import ytdlp_update
+
+    try:
+        return f"Version {ytdlp_update.version()}"
+    except Exception:
+        return "Version unknown"
+
+
+def _status(task: Task, state: str, when: str, summary: str) -> str:
+    """The one line under the title while nothing is going on."""
+    if state == "failed":
+        return f"Failed {when}" + (f": {summary}" if summary else "")
+    if task.key == "ytdlp":  # the version is what matters, however it got there
+        return _engine_version() + (f" · checked {when}" if state == "done" else "")
+    if state == "done":
+        when = when[:1].upper() + when[1:]
+        return f"{when} · {summary}" if summary else when
+    return task.idle
+
+
 async def view(key: str) -> dict[str, Any]:
     """The task and its state, ready for a template."""
     record = await settled(key)
     state, done, total = record.get("state", ""), record.get("done") or 0, record.get("total") or 0
+    when, summary = ago(record.get("finished_at")), record.get("summary") or ""
     return {
         "task": TASKS[key],
         "state": state,
@@ -205,8 +224,9 @@ async def view(key: str) -> dict[str, Any]:
         "done": done,
         "total": total,
         "percent": min(100, round(done / total * 100)) if total else None,
-        "summary": record.get("summary") or "",
-        "when": ago(record.get("finished_at")),
+        "summary": summary,
+        "when": when,
+        "status": _status(TASKS[key], state, when, summary),
     }
 
 

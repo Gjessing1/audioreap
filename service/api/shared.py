@@ -363,3 +363,8 @@ async def _get_track_with_file(session: AsyncSession, internal_id: str) -> Track
     if row is None:
         raise HTTPException(404)
     return row
+
+
+# For a page of values that can be changed elsewhere: going Back asks for it again instead
+# of showing it as it was. ``data-fresh`` (static/app.js) is for a page kept alive anyway.
+NOT_STORED = {"Cache-Control": "no-store"}

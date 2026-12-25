@@ -16,6 +16,6 @@
   </span>
 </div>
 {% endmacro %}
-{% if not music_trash and not staging_trash %}<p class="search-note">Trash is empty.</p>{% endif %}
-{% if music_trash %}<h3 class="check__sub">From the library</h3>{% for item in music_trash %}{{ item_row(item, True) }}{% endfor %}{% endif %}
-{% if staging_trash %}<h3 class="check__sub">Downloads you rejected</h3>{% for item in staging_trash %}{{ item_row(item, False) }}{% endfor %}{% endif %}
+<p class="page-intro" role="status">{{ size if music_trash or staging_trash else 'Trash is empty.' }}</p>
+{% if music_trash %}<h2 class="pref-heading">From your library</h2><div class="check-list">{% for item in music_trash %}{{ item_row(item, True) }}{% endfor %}</div>{% endif %}
+{% if staging_trash %}<h2 class="pref-heading">Rejected downloads</h2><div class="check-list">{% for item in staging_trash %}{{ item_row(item, False) }}{% endfor %}</div>{% endif %}

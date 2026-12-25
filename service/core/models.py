@@ -230,6 +230,8 @@ class ResolvedTrackMetadata(BaseModel):
     source_duration_seconds: int | None = None
     # How long the recording should be, to show beside it. None when nothing said so.
     expected_duration_seconds: int | None = None
+    # Of the file that was downloaded; the source's own claim is source_duration_seconds.
+    file_duration_seconds: int | None = None
 
     # MusicBrainz / AcoustID identification
     mb_recording_id: str | None = None

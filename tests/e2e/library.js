@@ -131,53 +131,65 @@ const ok = (name, passed, got) => {
     await d.locator('.genre-chip:visible').click(); await d.waitForURL('**genre=Jazz'); ok('a genre opens its tracks', (await d.innerText('.chip--remove')) === 'Genre: Jazz');
   });
   part = 'health';
+  const found = () => d.locator('[data-check-head]').innerText();
   await step('health', async () => {
     await d.goto(U + '/library/health'); await settle(d); await shot(d, 'health-desktop');
-    ok('says what to do first', (await d.innerText('#health-summary')).includes('Start with missing files (2)'), await d.innerText('#health-summary'));
-    await d.click('#health-summary .btn'); await d.waitForSelector('#check-missing-files .fix-row');
+    const said = await d.innerText('#health-summary');
+    ok('says how much is critical', /^4 critical issues\s+\d optional improvements$/.test(said), said);
+    ok('no explanations on the overview', !(await d.innerText('main')).includes('Players show'));
     const before = Number(await d.innerText('#nav-attention-badge'));
+    await d.click('#check-missing-files'); await d.waitForURL('**/library/health/missing-files'); await d.waitForSelector('.fix-row'); await settle(d);
     await shot(d, 'health-missing');
-    await d.locator('#check-missing-files >> text=Remove from list').first().click(); await agree(d);
-    await d.waitForFunction((n) => Number(document.getElementById('nav-attention-badge').innerText) === n - 1, before);
-    ok('one removed, every number follows', (await d.innerText('#state-missing-files')) === '1 track' && (await d.innerText('#health-summary')).includes('missing files (1)'));
-    ok('the focus is on the next one', await d.evaluate(() => Boolean(document.activeElement.closest('#check-missing-files .fix-row'))));
-    await d.locator('#check-missing-files >> text=Remove from list').first().click(); await agree(d);
-    await d.waitForFunction(() => document.getElementById('state-missing-files').innerText.includes('All clear'));
-    ok('then something else comes first', !(await d.innerText('#health-summary')).includes('missing files'), await d.innerText('#health-summary'));
-    ok('and the focus stays on the check', await d.evaluate(() => Boolean(document.activeElement.closest('#check-missing-files summary'))), await d.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+    ok('a check is a page that explains itself', (await d.innerText('.page-intro')).includes('files are gone') && /2 tracks/.test(await found()), await found());
+    await d.locator('text=Remove from list').first().click(); await agree(d);
+    await d.waitForFunction(() => document.querySelector('[data-check-head]').innerText.includes('1 track'));
+    ok('the focus is on the next one', await d.evaluate(() => Boolean(document.activeElement.closest('.fix-row'))));
+    await d.locator('text=Remove from list').first().click(); await agree(d);
+    await d.waitForSelector('text=Every track has its file'); await d.waitForSelector('[data-check-head] .text-ok');
+    ok('and then on the heading', await d.evaluate(() => document.activeElement.matches('[data-check-head]')), await d.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+    await d.locator('#app-bar > a').first().click(); await d.waitForURL('**/library/health'); await settle(d);
+    ok('every number followed', Number(await d.innerText('#nav-attention-badge')) === before - 1 && (await d.innerText('#health-summary')).includes('3 critical issues'), [before, await d.innerText('#nav-attention-badge'), await d.innerText('#health-summary')]);
+    ok('what passed is folded away', await d.innerText('#passed-checks summary') === 'Passed checks (1)' && !(await d.locator('#check-missing-files').isVisible()));
   });
   await step('duplicates and splits', async () => {
-    await d.click('#check-splits summary'); await d.waitForSelector('#check-splits .fix-group'); await shot(d, 'health-splits');
-    await d.click('#check-splits >> role=button[name="Merge"]'); await agree(d);
-    await d.waitForFunction(() => document.getElementById('state-splits').innerText.includes('All clear'));
-    ok('merged, and the page is still Health', path(d) === '/library/health' && (await d.innerText('#check-splits .check__body')).includes('Every album is in one place'));
-    await d.click('#check-dupes summary'); await d.waitForSelector('#check-dupes .fix-group'); await shot(d, 'health-dupes');
-    await d.locator('#check-dupes .fix-row--sub >> text=Move to Trash').first().click(); await agree(d);
-    await d.waitForSelector('#check-dupes >> text=Nothing is stored twice');
-    ok('there is no button for the last copy', !(await d.locator('#check-dupes >> text=Move to Trash').count()));
+    await d.goto(U + '/library/health/splits'); await d.waitForSelector('.fix-group'); await shot(d, 'health-splits');
+    await d.click('role=button[name="Merge"]'); await agree(d);
+    await d.waitForSelector('text=Every album is in one place');
+    ok('merged, and the page is still the check', path(d) === '/library/health/splits');
+    await d.goto(U + '/library/health/dupes'); await d.waitForSelector('.fix-group'); await shot(d, 'health-dupes');
+    await d.locator('.fix-row--sub >> text=Move to Trash').first().click(); await agree(d);
+    await d.waitForSelector('text=Nothing is stored twice');
+    ok('there is no button for the last copy', !(await d.locator('.fix-row button').count()));
   });
   await step('fine as it is', async () => {
-    await d.click('#check-low-bitrate summary'); await d.click("#check-low-bitrate >> text=It's fine");
-    await d.waitForFunction(() => document.getElementById('state-low-bitrate').innerText.includes('All clear'));
+    await d.goto(U + '/library/health/low-bitrate'); await d.click("text=It's fine");
+    await d.waitForSelector('[data-check-head] .text-ok');
     ok('marked as fine is not counted', true);
   });
   await step('maintenance', async () => {
+    await d.goto(U + '/library'); await d.click('[aria-label=More]'); await d.click('text=Library maintenance'); await d.waitForURL('**/library/maintenance'); await shot(d, 'maintenance');
+    ok('says what is in Trash', /Trash\s+\d+ files? · \d+ MB/.test(await d.innerText('main')), await d.innerText('main'));
+    ok('nothing says "Not run yet"', !(await d.innerText('main')).includes('Not run'));
+    await d.click('a:has-text("Loudness")'); await d.waitForURL('**/loudness'); await shot(d, 'loudness');
     const row = d.locator('#task-replaygain');
     await row.locator('button').click();
-    await d.waitForSelector('#task-replaygain [role=progressbar]', { timeout: 8000 }); await shot(d, 'health-running');
-    ok('shows how far it is', /Running: \d+ of 40/.test(await row.innerText()), await row.innerText());
+    await d.waitForSelector('#task-replaygain [role=progressbar]', { timeout: 8000 }); await shot(d, 'loudness-running');
+    ok('shows how far it is', /\d+ of 40/.test(await row.innerText()), await row.innerText());
     await d.waitForFunction(() => document.getElementById('task-replaygain').innerText.includes('12 found'), null, { timeout: 12000 });
-    ok('and how it went', (await row.innerText()).includes('Last run just now: 12 found, 28 not available') && await row.locator('button').isVisible());
-    await d.click('#check-trash summary'); await d.waitForSelector('#check-trash .fix-row'); await shot(d, 'health-trash');
-    await d.goto(U + '/library/health#check-no-mbid'); await d.waitForSelector('#check-no-mbid[open] .fix-row');
-    ok('the address opens a check', true); await shot(d, 'health-no-mbid');
+    ok('and how it went', (await row.innerText()).includes('Just now · 12 found, 28 not available') && await row.locator('button').isVisible(), await row.innerText());
+    await d.goBack(); await d.waitForURL('**/library/maintenance');
+    await d.click('a:has-text("Trash")'); await d.waitForSelector('.fix-row'); await shot(d, 'trash');
+    const files = await d.locator('.fix-row').count();
+    await d.locator('.fix-row button:has-text("Delete permanently")').last().click(); await d.waitForSelector('#confirm-dialog[open]'); await d.fill('#confirm-dialog-require', 'DELETE'); await agree(d);
+    await d.waitForFunction((n) => document.querySelectorAll('.fix-row').length === n - 1, files);
+    ok('one deleted, the size follows', (await d.innerText('.page-intro')).startsWith(files === 1 ? 'Trash is empty' : String(files - 1)), await d.innerText('.page-intro'));
   });
 
   part = 'phone';
   for (const scheme of ['light', 'dark']) {
     const m = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: scheme });
     await step('phone ' + scheme, async () => {
-      for (const [name, url] of Object.entries({ overview: '/library', tracks: '/library/browse?genre=Folk&q=neil', albums: '/library/albums', artists: '/library/artists', genres: '/library/genres', health: '/library/health', album: '/library/albums/al2', artist: '/library/artists/a2' })) {
+      for (const [name, url] of Object.entries({ overview: '/library', tracks: '/library/browse?genre=Folk&q=neil', albums: '/library/albums', artists: '/library/artists', genres: '/library/genres', health: '/library/health', check: '/library/health/artist-credits', maintenance: '/library/maintenance', loudness: '/library/maintenance/loudness', trash: '/library/trash', album: '/library/albums/al2', artist: '/library/artists/a2' })) {
         await m.goto(U + url); await settle(m); await shot(m, `phone-${scheme}-${name}`);
         ok(`${name} fits (${scheme})`, await sideways(m) <= 0, await sideways(m));
       }
@@ -188,8 +200,8 @@ const ok = (name, passed, got) => {
       const small = await m.evaluate(() => [...document.querySelectorAll('#content :is(button, a.btn, select, summary), main :is(button, a.btn, select, summary)')]
         .filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 40 && !el.matches('.link-btn')).map((el) => el.outerHTML.slice(0, 90)));
       ok('everything can be hit with a thumb', !small.length, small);
-      await m.click('#check-artist-credits summary'); await m.waitForSelector('#check-artist-credits .fix-row'); await shot(m, `phone-${scheme}-health-open`);
-      ok('an open check fits', await sideways(m) <= 0, await sideways(m));
+      await m.click('#check-artist-credits'); await m.waitForSelector('.fix-row'); await shot(m, `phone-${scheme}-check-open`);
+      ok('a check with its list fits', await sideways(m) <= 0, await sideways(m));
     });
   }
   await browser.close();

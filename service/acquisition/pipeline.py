@@ -1081,6 +1081,7 @@ async def _stage_for_review(
         source_channel=src.channel,
         source_duration_seconds=src.duration_seconds,
         expected_duration_seconds=state.expected_duration,
+        file_duration_seconds=state.file_duration,
         mb_recording_id=state.mb_recording_id,
         mb_release_id=state.mb_release_id,
         mb_release_group_id=state.mb_release_group_id,

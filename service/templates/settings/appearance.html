@@ -1,0 +1,12 @@
+{% from "partials/pref_macros.html" import choice_dialog %}
+<h3 class="pref-heading">On this device</h3>
+<div class="pref-group">
+  <button type="button" class="pref" id="set-theme" data-sheet-open="pick-theme" aria-haspopup="dialog">
+    <span class="pref__text"><span class="pref__title">Theme</span></span>
+    <span class="pref__value" data-theme-value>System default</span>
+  </button>
+  {{ choice_dialog('pick-theme', 'Theme', [
+      {'value': 'auto', 'label': 'System default', 'detail': ''},
+      {'value': 'light', 'label': 'Light', 'detail': ''},
+      {'value': 'dark', 'label': 'Dark', 'detail': ''}], 'auto', 'data-theme-form') }}
+</div>

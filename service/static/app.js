@@ -147,11 +147,13 @@ function syncScrubber() {
   const known = Number.isFinite(audio.duration) && audio.duration > 0;
   const now = _clock(audio.currentTime || 0);
   const range = el ? el.querySelector("input") : playerProgress;
-  if (!range.matches(":active")) range.value = known ? (audio.currentTime / audio.duration) * range.max : 0;
+  const held = range.matches(":active");
+  if (!held) range.value = known ? (audio.currentTime / audio.duration) * range.max : 0;
+  _fillSlider(range);
   range.setAttribute("aria-valuetext", known ? now + " of " + _clock(audio.duration) : now);
   const failed = playerState === "error";
   if (el) {
-    el.querySelector("[data-scrubber-now]").textContent = failed ? "Can’t play this" : now;
+    if (failed || !held) el.querySelector("[data-scrubber-now]").textContent = failed ? "Can’t play this" : now;
     return;
   }
   const said = failed ? "Can’t play this. Press play to try again."
@@ -160,6 +162,21 @@ function syncScrubber() {
   if (playerSub.textContent !== said) playerSub.textContent = said;
   playerBar.dataset.state = playerState;
 }
+
+/* How much of the track is behind the handle, for a slider that is drawn in app.css. */
+function _fillSlider(range) {
+  range.style.setProperty("--fill", (range.value / range.max) * 100 + "%");
+}
+
+/* While the handle is held, the time follows it instead of the music. */
+document.addEventListener("input", (event) => {
+  const el = event.target.closest("[data-scrubber]");
+  if (!el) return;
+  _fillSlider(event.target);
+  const playing = el.dataset.scrubber === currentId && Number.isFinite(audio.duration);
+  const length = playing ? audio.duration : Number(el.dataset.length);
+  if (length) el.querySelector("[data-scrubber-now]").textContent = _clock(length * event.target.value / event.target.max);
+});
 
 /* Moving the handle of a track that isn't playing starts it there. */
 document.addEventListener("change", (event) => {
@@ -283,7 +300,7 @@ document.addEventListener('click', function (event) {
   }
   const closer = event.target.closest('[data-sheet-close]');
   if (closer) audioreapCloseSheet(closer.closest('dialog'));
-  else if (event.target.matches('dialog.sheet')) audioreapCloseSheet(event.target);   // the backdrop
+  else if (event.target.matches('dialog.sheet, dialog.pick')) audioreapCloseSheet(event.target);   // the backdrop
 });
 
 /* Every way out of a sheet asks it first, as Escape does by itself: one with unsaved
@@ -592,7 +609,8 @@ window.closeJumpPalette = function () {
 /* ── HTMX global error handler ───────────────────────────────────────────── */
 /* Shared async feedback and recovery. Every HTMX mutation gets a stable-width,
  * action-specific busy button, then a success/warning or persistent retryable
- * error. GET searches and polling remain quiet. */
+ * error. GET searches and polling remain quiet, and so does what shows its own result
+ * (data-feedback-quiet): only a failure is said about that. */
 (function () {
   const statusRegion = document.getElementById('feedback-status');
   const errorRegion = document.getElementById('feedback-errors');
@@ -670,7 +688,7 @@ window.closeJumpPalette = function () {
     toast.appendChild(close);
 
     // An open sheet covers the page, messages included, so they are shown in it instead.
-    const sheets = document.querySelectorAll('dialog.sheet[open]');
+    const sheets = document.querySelectorAll('dialog:is(.sheet, .pick)[open]');
     const host = sheets[sheets.length - 1] || document.body;
     if (stack.parentElement !== host) host.appendChild(stack);
     (state === 'error' ? errorRegion : statusRegion).appendChild(toast);
@@ -801,6 +819,7 @@ window.closeJumpPalette = function () {
       }, record.toast);
       return;
     }
+    if (record.quiet && level === 'success') return;
     const responseMessage = level === 'warning' ? responseError(xhr) : successCopy(record, xhr);
     const nextUrl = valueFrom(record.elements, 'feedbackNextUrl') ||
       (record.working === 'Queuing…' ? '/jobs' : '');
@@ -834,6 +853,7 @@ window.closeJumpPalette = function () {
       originalHtml: button ? button.innerHTML : '',
       originalValue: button ? button.value : '',
       originalMinWidth: button ? button.style.minWidth : '',
+      quiet: elements.some(function (el) { return el && el.hasAttribute && el.hasAttribute('data-feedback-quiet'); }),
       finished: false
     };
     if (source) source.setAttribute('aria-busy', 'true');
@@ -845,7 +865,7 @@ window.closeJumpPalette = function () {
       if (button.matches('input')) button.value = working;
       else button.innerHTML = '<span class="feedback-busy-label"><span class="spinner" aria-hidden="true"></span>' + working + '</span>';
     }
-    record.toast = renderStatus({ state: 'working', message: working });
+    if (!record.quiet) record.toast = renderStatus({ state: 'working', message: working });
     requests.set(detail.xhr, record);
   });
   document.body.addEventListener('htmx:afterRequest', function (event) {
@@ -969,110 +989,12 @@ if ("serviceWorker" in navigator) {
   });
 })();
 
-/* ── Settings: unsaved-change tracking ───────────────────────────────────── */
-/* The page marks every row that drifts from its shipped default (data-default)
- * and every row edited since the last save, counts the unsaved ones in the save
- * bar, and guards against navigating away with them pending. Without JS the
- * form still posts normally — this layer only adds the live state. */
-(function () {
-  const form = document.getElementById('settings-form');
-  if (!form) return;
-
-  const bar = document.getElementById('settings-savebar');
-  const countLabel = document.getElementById('settings-change-count');
-  const discard = document.getElementById('settings-discard');
-  const fields = Array.from(form.querySelectorAll('[data-setting]'));
-  const baseline = new Map();
-
-  function valueOf(el) {
-    if (el.type === 'checkbox') return String(el.checked);
-    if (el.type === 'number') return el.value === '' ? '' : String(Number(el.value));
-    return String(el.value);
-  }
-
-  function defaultOf(el) {
-    const raw = el.dataset.default || '';
-    return el.type === 'number' ? String(Number(raw)) : raw;
-  }
-
-  function setValue(el, value) {
-    if (el.type === 'checkbox') el.checked = value === 'true';
-    else el.value = value;
-  }
-
-  function snapshot() {
-    fields.forEach(function (el) { baseline.set(el, valueOf(el)); });
-  }
-
-  function sync() {
-    let dirty = 0;
-    fields.forEach(function (el) {
-      const value = valueOf(el);
-      const row = el.closest('[data-set-row]');
-      const changed = value !== baseline.get(el);
-      if (changed) dirty++;
-      if (row) {
-        row.classList.toggle('set-row--dirty', changed);
-        row.classList.toggle('set-row--custom', value !== defaultOf(el));
-      }
-      form.querySelectorAll('[data-set-quick="' + el.dataset.setting + '"]').forEach(function (chip) {
-        chip.classList.toggle('set-chip--on', String(Number(chip.dataset.value)) === value);
-        chip.setAttribute('aria-pressed', String(chip.classList.contains('set-chip--on')));
-      });
-    });
-    if (bar) bar.toggleAttribute('data-clean', dirty === 0);
-    if (countLabel) {
-      countLabel.textContent = dirty === 0
-        ? 'No unsaved changes'
-        : dirty + (dirty === 1 ? ' unsaved change' : ' unsaved changes');
-    }
-    return dirty;
-  }
-
-  let pending = 0;
-  function refresh() { pending = sync(); }
-
-  form.addEventListener('input', refresh);
-  form.addEventListener('change', refresh);
-
-  form.addEventListener('click', function (event) {
-    const target = event.target.closest ? event.target.closest('[data-set-restore], [data-set-quick]') : null;
-    if (!target) return;
-    const key = target.dataset.setRestore || target.dataset.setQuick;
-    const field = fields.find(function (el) { return el.dataset.setting === key; });
-    if (!field) return;
-    setValue(field, target.dataset.setRestore ? defaultOf(field) : target.dataset.value);
-    field.focus({ preventScroll: true });
-    refresh();
-  });
-
-  if (discard) {
-    discard.addEventListener('click', function () {
-      fields.forEach(function (el) { setValue(el, baseline.get(el)); });
-      refresh();
-    });
-  }
-
-  /* The response only swaps the summary strip, so the fields keep what the user
-     typed — re-baseline against them instead of re-reading the server. */
-  form.addEventListener('htmx:afterRequest', function (event) {
-    const detail = event.detail || {};
-    if (detail.successful && !detail.failed) { snapshot(); refresh(); }
-  });
-
-  window.addEventListener('beforeunload', function (event) {
-    if (!pending) return;
-    event.preventDefault();
-    event.returnValue = '';
-  });
-
-  document.addEventListener('keydown', function (event) {
-    if (!(event.metaKey || event.ctrlKey) || event.key !== 's') return;
-    if (!pending) return;
-    event.preventDefault();
-    form.requestSubmit();
-  });
-
-  snapshot();
-  refresh();
-})();
+/* ── Back to a page of numbers or values ──────────────────────────────────────
+ * What such a page says can have been changed since, often by the page we come back from.
+ * The server has them not stored, so Back asks for them again; a browser that kept the
+ * whole page alive regardless is asked to here. */
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && document.querySelector('[data-fresh]')) location.reload();
+});
+// And the parts such a page fetches: on the way Back the browser would answer from its cache.
+document.addEventListener('htmx:configRequest', (event) => { event.detail.headers['Cache-Control'] = 'no-cache'; });

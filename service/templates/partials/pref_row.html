@@ -1,0 +1,26 @@
+{# One of the server's settings: a switch that saves at once, or a value that opens its dialog. #}
+{% from "partials/pref_macros.html" import switch, choice_dialog %}
+{% set p = r.pref %}
+{% set post = '/settings/values/' ~ p.key %}
+{% if p.is_switch %}
+<label class="pref" id="pref-{{ p.key }}">
+  <span class="pref__text"><span class="pref__title" id="title-{{ p.key }}">{{ p.title }}</span>
+    {% if p.summary %}<span class="pref__sub" id="sub-{{ p.key }}">{{ p.summary }}</span>{% endif %}</span>
+  {{ switch('set-' ~ p.key, 'title-' ~ p.key, 'sub-' ~ p.key if p.summary else '', r.value,
+            'data-feedback-quiet hx-post="' ~ post ~ '" hx-trigger="change" hx-swap="none"') }}
+</label>
+{% else %}
+{% set long = p.options[0].detail %}
+<div class="pref-wrap" id="pref-{{ p.key }}">
+  <button type="button" class="pref" id="set-{{ p.key }}" data-sheet-open="pick-{{ p.key }}" aria-haspopup="dialog">
+    <span class="pref__text"><span class="pref__title">{{ p.title }}</span>
+      {% if r.waiting %}<span class="pref__sub text-warn">Restart the server to use the new value</span>
+      {% elif long %}<span class="pref__sub">{{ r.shown }}</span>{% endif %}</span>
+    {% if not long %}<span class="pref__value">{{ r.shown }}</span>{% endif %}
+  </button>
+  {{ choice_dialog('pick-' ~ p.key, p.title, p.options, r.value,
+                   'data-feedback-quiet hx-post="' ~ post ~ '" hx-target="#pref-' ~ p.key ~ '" hx-swap="outerHTML"',
+                   note=p.note, default=r.default, limits=p.limits, custom=r.value if r.custom else none,
+                   unit='' if p.unit == 'downloads' else p.unit) }}
+</div>
+{% endif %}

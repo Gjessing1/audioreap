@@ -12,6 +12,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     p.on('pageerror', e => ok('no page error', false, e.message)); p.posts = [];
     p.on('request', r => { if (r.method() !== 'GET') p.posts.push(r.method() + ' ' + new URL(r.url()).pathname + ' ' + (r.postData() || '')); }); return p; };
   const step = async (n, f) => { try { await f(); } catch (e) { ok(n + ' (threw)', false, e.message.split('\n').slice(0,12).join(' | ')); } };
+  const shot = async (page, name) => { if (process.env.SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); } };
   const W = 700;
   const m = await mk({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const cur = () => m.locator('.review-detail').getAttribute('data-job-id');
@@ -77,7 +78,12 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
   await step('comparison', async () => {
     await m.click('#open-demo-long-8'); await m.waitForSelector('#review-demo-long-8');
     const table = (await m.textContent('.compare')).replace(/\s+/g, ' ');
-    ok('names both recordings', /Requested ?Downloaded/.test(table) && /4:58 3:12 1:46 shorter/.test(table) && /Looks like: live/.test(table), table);
+    ok('names both recordings', /Requested ?Downloaded/.test(table) && /4:58 3:12/.test(table) && /Looks like: live/.test(table), table);
+    const status = (await m.textContent('.review-status')).replace(/\s+/g, ' ');
+    ok('a wrong length is said once', /Wrong length 1:46 shorter than expected/.test(status) && !/shorter/.test(table) && !/3:12/.test(status), status);
+    ok('the player has the same length', (await m.textContent('.scrubber__time')).replace(/\s+/g, ' ').trim() === '0:00 / 3:12', await m.textContent('.scrubber__time'));
+    ok('keeping it on the album is one line', (await m.locator('.review-check').boundingBox()).height <= 44);
+    await shot(m, 'review-length');
     ok('a fingerprint match is one line', await (async () => { await m.click('[data-review-close]'); await m.click('#open-demo-long-2'); await m.waitForSelector('#review-demo-long-2'); return (await m.locator('.review-status').boundingBox()).height; })() < 30);
     await m.click('[data-review-close]'); await m.waitForTimeout(200);
   });
@@ -164,8 +170,6 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     await d.click('[data-review-discard]'); ok('undo edits', !/Single/.test(await d.textContent('.review-album')) && await d.isChecked('[data-keep-album]'));
     await d.goto(U + '/jobs?job=demo-missing'); await d.waitForSelector('text=Re-download'); ok('missing file offers a new download', !(await d.locator('text=Save to library').count()));
     await d.goto(U + '/jobs?job=nope'); await d.waitForTimeout(400); ok('unknown job is just the list', await d.locator('#job-list [data-review-row]').count() > 0);
-    await d.goto(U + '/admin/config'); await d.check('input[name=ar-theme][value=dark]'); ok('theme from Settings', await d.getAttribute('html', 'data-theme') === 'dark');
-    await d.reload(); ok('theme remembered', await d.isChecked('input[name=ar-theme][value=dark]'));
   });
   console.log(bad ? bad + ' FAILED' : 'all passed'); await b.close(); process.exit(bad ? 1 : 0);
 })();

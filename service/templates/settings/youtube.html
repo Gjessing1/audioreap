@@ -1,0 +1,24 @@
+{# Never shows what was saved, only that there is something. #}
+{% from "partials/pref_macros.html" import more %}
+<div class="pref-group">
+  <div class="pref">
+    <span class="pref__text"><span class="pref__title">{{ 'Signed in' if signed_in else 'Not signed in' }}</span>
+      <span class="pref__sub">{{ 'Used for age-restricted videos' if signed_in else 'Age-restricted videos are replaced by another source, which can be a worse match' }}</span></span>
+    {% if removable %}
+    <button type="button" class="btn btn-sm btn-tonal" hx-post="/settings/advanced/youtube/remove" hx-target="#settings-body"
+            hx-confirm="Remove the YouTube sign-in?" data-confirm-message="Age-restricted videos can’t be downloaded without it."
+            data-confirm-action-label="Remove" data-confirm-variant="danger">Remove</button>
+    {% endif %}
+  </div>
+</div>
+<h3 class="pref-heading">{{ 'Replace the sign-in' if signed_in else 'Add a sign-in' }}</h3>
+<form class="pref-form" hx-post="/settings/advanced/youtube" hx-target="#settings-body" hx-encoding="multipart/form-data">
+  <label class="field"><span class="field__label">File exported from your browser (cookies.txt)</span>
+    <input class="file-input" type="file" name="file" accept=".txt,text/plain"></label>
+  <label class="field"><span class="field__label">Or paste its contents</span>
+    <textarea class="rv-input rv-input--mono" name="cookies" rows="4" autocomplete="off" spellcheck="false"></textarea></label>
+  <button type="submit" class="btn">Save</button>
+</form>
+{{ more(['Open youtube.com in a browser where you are signed in, and export the cookies with an extension such as “Get cookies.txt”.',
+         'The file gives access to that Google account, so consider using a separate one. It is stored on your server and never shown again.',
+         'Location on the server: ' ~ path], 'How to get the file') }}

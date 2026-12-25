@@ -1,0 +1,28 @@
+{# One check from Library health: what it means, what helps, and what it found. #}
+{% extends "base.html" %}
+{% set back_url = '/library/health' %}
+{% block title %}{{ check.title }} — Library health — audioreap{% endblock %}
+{% block heading %}{{ check.title }}{% endblock %}
+{% block content %}
+<div class="page-narrow" data-fresh data-health="{{ check.key }}">
+{# On its own: what is in it would inherit its hx-swap. #}
+<span hidden hx-get="/library/health/counts?check={{ check.key }}" hx-trigger="load, healthChanged from:body delay:400ms" hx-swap="none"></span>
+<p class="page-intro">{{ check.about }}</p>
+{% if check.key == 'low-bitrate' %}<p class="page-intro">Your minimum is {{ min_bitrate_kbps }} kbps. <a href="/settings/library#set-min_bitrate_kbps">Change it</a></p>{% endif %}
+{% if tasks %}
+<div class="pref-group">{% for t in tasks %}{% include "partials/maintenance_task.html" %}{% endfor %}</div>
+{% set told = tasks|map(attribute='task.about')|select|list %}
+{% if check.key == 'no-lyrics' %}
+<p class="page-intro">Tracks LRCLIB had nothing for are skipped.
+  <button type="button" class="link-btn" hx-post="/library/health/reset-lyrics-misses" hx-swap="none">Include them next time</button></p>
+{% endif %}
+{% if told %}<details class="pref-more"><summary>Learn more</summary>{% for about in told %}<p>{{ about }}</p>{% endfor %}</details>{% endif %}
+{% elif check.key == 'no-mbid' %}{% include "partials/identify_form.html" %}{% endif %}
+<h2 class="pref-heading pref-heading--count" tabindex="-1" data-check-head>Found <span id="state-{{ check.key }}"></span></h2>
+<div class="check-list" data-check-list hx-get="/library/health/{{ check.key }}/list" hx-trigger="load, reload">
+  <p class="search-note" role="status"><span class="spinner"></span> Loading…</p>
+</div>
+{% if check.suppressed %}<p class="page-intro"><a href="/library/browse?f={{ check.suppressed }}">Tracks you marked as fine</a></p>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}

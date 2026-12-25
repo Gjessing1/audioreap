@@ -128,8 +128,11 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-# Path for runtime config overrides (written by /admin/config UI)
-_OVERRIDES_FILE = settings.data_dir / "config_overrides.json"
+
+def overrides_file() -> Path:
+    """What the Settings pages save, for both the web app and the worker."""
+    return settings.data_dir / "config_overrides.json"
+
 
 # Keys that the config UI may override (must match Settings field names).
 # staging_quality_threshold is deliberately absent: the universal review gate
@@ -167,21 +170,16 @@ def compilation_artist_mode() -> str:
 def config_defaults() -> dict:
     """The value each editable key ships with, straight off the model fields.
 
-    Settings renders a "differs from default" marker and a one-click restore from
-    this, so it stays correct automatically when a default is ever retuned.
+    What a reset goes back to, so it stays right when a default is ever retuned.
     """
     return {key: Settings.model_fields[key].default for key in CONFIG_EDITABLE_KEYS}
 
 
 def read_config_overrides() -> dict:
-    """Overrides currently persisted by the Settings UI ({} when none/unreadable).
-
-    Unlike the live ``settings`` object this shows what the *UI* set, which is
-    what "stored in config_overrides.json" in Settings reports.
-    """
+    """Overrides currently persisted by the Settings UI ({} when none/unreadable)."""
     import json
     try:
-        stored = json.loads(_OVERRIDES_FILE.read_text())
+        stored = json.loads(overrides_file().read_text())
     except (OSError, ValueError):
         return {}
     if not isinstance(stored, dict):
@@ -196,10 +194,10 @@ def load_config_overrides() -> None:
     editing the .env file; a process restart is still required.
     """
     import json
-    if not _OVERRIDES_FILE.exists():
+    if not overrides_file().exists():
         return
     try:
-        overrides = json.loads(_OVERRIDES_FILE.read_text())
+        overrides = json.loads(overrides_file().read_text())
         for key, value in overrides.items():
             if key in CONFIG_EDITABLE_KEYS and hasattr(settings, key):
                 field_type = type(getattr(settings, key))
@@ -211,13 +209,19 @@ def load_config_overrides() -> None:
         pass
 
 
-def save_config_overrides(overrides: dict) -> None:
-    """Persist runtime overrides to /data/config_overrides.json and apply them."""
+def save_config_overrides(changes: dict) -> None:
+    """Add changes to /data/config_overrides.json and apply them.
+
+    Replaced in one step: the worker reads the file every minute, and half a file would
+    have it go on with old values. Nothing here waits, so two settings saved at the same
+    moment both end up in it.
+    """
     import json
-    _OVERRIDES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    clean: dict = {}
-    for key in CONFIG_EDITABLE_KEYS:
-        if key in overrides:
-            clean[key] = overrides[key]
-    _OVERRIDES_FILE.write_text(json.dumps(clean, indent=2))
+    stored = read_config_overrides()
+    stored.update({key: value for key, value in changes.items() if key in CONFIG_EDITABLE_KEYS})
+    path = overrides_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(stored, indent=2))
+    tmp.replace(path)
     load_config_overrides()

@@ -1,7 +1,7 @@
 {% if not tracks %}<p class="search-note">Every track names the same artist as its album.</p>{% else %}
-<p class="check__note">Only the artist of the track changes, never the album's. Guests ("feat.") and compilations are not counted.
+<p class="check__note">Guests ("feat.") and compilations are not counted.
   <button type="button" class="link-btn" hx-post="/library/health/artist-credits/fix-all" hx-target="closest [data-check-list]"
-          hx-confirm="Set the artist to the album's artist on all {{ tracks|length }} tracks?">Fix all {{ tracks|length }}</button></p>
+          hx-confirm="Set the artist to the album's artist on all {{ tracks|length }} tracks?">Fix all</button></p>
 {% for t in tracks %}
 {% set safe_id = t.id | replace(':', '_') %}
 <div class="fix-row" id="health-credit-{{ safe_id }}">

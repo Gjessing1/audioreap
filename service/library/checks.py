@@ -1,7 +1,7 @@
 """What could be wrong with the library, or better: the checks behind Library → Health.
 
-A check counts, and has a list of what it counted. ``attention`` is something you would
-want to fix; ``improve`` is something that could be better and never will be for all of
+A check counts, and has a page with what it counted. ``critical`` is something you would
+want to fix; ``optional`` is something that could be better and never will be for all of
 it. Only the first is ever shown as a number outside the Health page.
 """
 from __future__ import annotations
@@ -21,12 +21,11 @@ from service.db.schema import Album, Artist, Track, TrackFile
 
 @dataclass(frozen=True)
 class Check:
-    key: str            # also the address of its list: /library/health/<key>
-    group: str          # attention | improve
+    key: str            # also its address: /library/health/<key>
+    group: str          # critical | optional
     title: str
     unit: str           # what is counted, one of them
-    impact: str         # why it matters, in one sentence
-    advice: str = ""    # said when this is the first thing to do
+    about: str          # why it matters and what to do, on its own page only
     tasks: tuple[str, ...] = ()     # maintenance tasks that help
     suppressed: str = ""            # the Tracks filter with what was marked OK
 
@@ -36,32 +35,30 @@ class Check:
 
 # In the order they should be dealt with.
 CHECKS: tuple[Check, ...] = (
-    Check("missing-files", "attention", "Missing files", "track",
-          "The library lists these tracks, but the files are gone, so they can't be played.",
-          "Get them again, or remove them from the list."),
-    Check("splits", "attention", "Split albums", "album",
-          "One album stored in several folders shows up as several albums.",
-          "Merge the folders. You decide for each album."),
-    Check("dupes", "attention", "Duplicate tracks", "track",
-          "The same recording is stored more than once.",
-          "Choose which copy to keep. The others go to Trash."),
-    Check("artist-credits", "attention", "Artists that split an album", "track",
-          "The track names another artist than its album, so players list that artist separately.",
-          "Set them to the album's artist, or leave the ones that are right."),
-    # Not attention: an ordinary 128 kbps download measures a little under it, and often
+    Check("missing-files", "critical", "Missing files", "track",
+          "These tracks are in your library, but their files are gone. "
+          "Download them again, or remove them from the list."),
+    Check("splits", "critical", "Split albums", "album",
+          "Players show these albums more than once, because their tracks are in several folders. "
+          "Merge the folders of each album."),
+    Check("dupes", "critical", "Duplicate tracks", "track",
+          "The same recording is stored more than once. Choose which copy to keep. The others go to Trash."),
+    Check("artist-credits", "critical", "Mismatched artists", "track",
+          "The track’s artist differs from the album’s, so players list it as a separate artist. "
+          "Use the album’s artist, or leave the ones that are right."),
+    # Not critical: an ordinary 128 kbps download measures a little under it, and often
     # there is nothing better to find.
-    Check("low-bitrate", "improve", "Low bitrate", "track",
-          "Below the bitrate you set as the minimum, so there may be a better-sounding source.",
-          suppressed="low_bitrate_suppressed"),
-    Check("no-mbid", "improve", "Not identified", "track",
-          "Without a MusicBrainz ID a track can't be matched to its album or recognised as a duplicate."),
-    Check("no-cover", "improve", "Albums without a cover", "album",
-          "Shown as an empty square in every player.", tasks=("covers",)),
-    Check("low-quality", "improve", "Incomplete details", "track",
+    Check("low-bitrate", "optional", "Low bitrate", "track",
+          "There may be a source with better sound.", suppressed="low_bitrate_suppressed"),
+    Check("no-mbid", "optional", "Unidentified tracks", "track",
+          "Tracks without a MusicBrainz ID can’t be matched to their album or recognised as duplicates."),
+    Check("no-cover", "optional", "Missing covers", "album",
+          "Open an album to choose a cover yourself.", tasks=("covers",)),
+    Check("low-quality", "optional", "Incomplete details", "track",
           "Several details are missing, such as the year, the track number or the album.",
           suppressed="quality_suppressed"),
-    Check("no-lyrics", "improve", "Tracks without lyrics", "track",
-          "Instrumentals will always be here.", tasks=("lyrics", "lyrics-synced", "lyrics-words")),
+    Check("no-lyrics", "optional", "Missing lyrics", "track",
+          "Instrumentals stay on this list.", tasks=("lyrics", "lyrics-synced", "lyrics-words")),
 )
 CHECKS_BY_KEY = {c.key: c for c in CHECKS}
 

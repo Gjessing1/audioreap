@@ -2,7 +2,7 @@
  *
  * The lists are searched and filtered by their form (htmx) and the address follows.
  * What is here is the rest: a tab that remembers its search, selecting several, and
- * going on to the next thing after something on the Health page is fixed.
+ * going on to the next thing after something in a list of problems is fixed.
  */
 (function () {
   'use strict';
@@ -132,40 +132,28 @@
     if (document.querySelector('[data-reload-page]')) location.reload();
   });
 
-  /* ── Opening what a link or the address points at ──────────────────────── */
-  function open(id, focus) {
-    const target = id && document.getElementById(id);
-    if (!target) return;
-    for (let el = target; el; el = el.parentElement) if (el.tagName === 'DETAILS') el.open = true;
-    target.scrollIntoView({ block: 'start' });
-    const summary = target.querySelector('summary, button');
-    if (focus && summary) summary.focus({ preventScroll: true });
-  }
+  /* ── Opening the folded part a button points at (the editor's cover, Edit album) ───── */
   document.addEventListener('click', (event) => {
     const opener = event.target.closest('[data-open]');
-    if (!opener) return;
+    const target = opener && document.getElementById(opener.dataset.open);
+    if (!target) return;
     event.preventDefault();
     const menu = opener.closest('details.menu');
     if (menu) menu.open = false;
-    open(opener.dataset.open, true);
+    for (let el = target; el; el = el.parentElement) if (el.tagName === 'DETAILS') el.open = true;
+    target.scrollIntoView({ block: 'start' });
+    const control = target.querySelector('summary, button');
+    if (control) control.focus({ preventScroll: true });
   });
-  function openHash() {
-    if (/^#(check|task)-[\w-]+$/.test(location.hash)) open(location.hash.slice(1));
-  }
-  // Only once htmx listens: opening a check is what loads its list.
-  document.addEventListener('DOMContentLoaded', () => setTimeout(openHash));
-  window.addEventListener('hashchange', openHash);
 
-  /* ── Health: one fixed, on to the next ─────────────────────────────────── */
+  /* ── A check, or Trash: one fixed, on to the next ──────────────────────── */
   const health = document.querySelector('[data-health]');
   if (!health) return;
   let after = null;   // where the focus goes when what had it disappears
 
   health.addEventListener('htmx:beforeRequest', (event) => {
     const row = event.target.closest('.fix-row');
-    const check = event.target.closest('.check');
-    if (!row || !check) return;
-    after = { next: row.nextElementSibling || row.previousElementSibling, summary: check.querySelector('summary') };
+    if (row) after = { next: row.nextElementSibling || row.previousElementSibling };
   });
   health.addEventListener('htmx:afterRequest', (event) => {
     const { elt, successful, xhr, requestConfig } = event.detail;
@@ -179,7 +167,7 @@
   function moveOn() {
     if (!after || document.activeElement !== document.body) return;
     const next = after.next && after.next.isConnected && after.next.querySelector('.fix-row__actions :is(a, button)');
-    (next || after.summary).focus({ preventScroll: true });
+    (next || health.querySelector('[data-check-head]')).focus({ preventScroll: true });
     after = null;
   }
   document.body.addEventListener('htmx:afterSettle', moveOn);

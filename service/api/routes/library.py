@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from service.acquisition.queue import arq_pool
-from service.api.shared import _BROWSE_PAGE, _do_scans, _error_badge, templates
+from service.api.shared import _BROWSE_PAGE, NOT_STORED, _do_scans, _error_badge, templates
 from service.config import settings
 from service.db.schema import AcquisitionJobRow, Album, Artist, PlaylistImport, Track, TrackFile
 from service.db.session import get_session
@@ -702,14 +702,35 @@ def _list_trash(trash_dir: Path) -> list[dict]:
     return items
 
 
+def trash_items() -> tuple[list[dict], list[dict]]:
+    """(from the library, rejected downloads)"""
+    return _list_trash(settings.music_dir / ".trash"), _list_trash(settings.staging_dir / ".trash")
+
+
+def trash_size(items: list[dict]) -> str:
+    if not items:
+        return "Empty"
+    size = sum(item["size_mb"] for item in items)
+    shown = f"{size / 1024:.1f} GB" if size >= 1024 else f"{size:.0f} MB" if size >= 1 else "less than 1 MB"
+    return f"{len(items)} file{'' if len(items) == 1 else 's'} · {shown}"
+
+
+async def _trash_ctx() -> dict[str, Any]:
+    music_trash, staging_trash = await asyncio.to_thread(trash_items)
+    return {"active": "library", "music_trash": music_trash, "staging_trash": staging_trash,
+            "size": trash_size(music_trash + staging_trash)}
+
+
 @router.get("/library/trash", response_class=HTMLResponse)
 async def library_trash(request: Request) -> HTMLResponse:
-    music_trash = _list_trash(settings.music_dir / ".trash")
-    staging_trash = _list_trash(settings.staging_dir / ".trash")
-    return templates.TemplateResponse(
-        request, "partials/trash_list.html",
-        {"music_trash": music_trash, "staging_trash": staging_trash},
-    )
+    """The files that were removed or replaced."""
+    return templates.TemplateResponse(request, "library_trash.html", await _trash_ctx(), headers=NOT_STORED)
+
+
+@router.get("/library/trash/list", response_class=HTMLResponse)
+async def library_trash_list(request: Request) -> HTMLResponse:
+    """The list again, after something in it was dealt with."""
+    return templates.TemplateResponse(request, "partials/trash_list.html", await _trash_ctx())
 
 
 @router.post("/library/trash/{ts}/{filename}/restore", response_class=HTMLResponse)

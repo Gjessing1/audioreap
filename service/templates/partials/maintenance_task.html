@@ -1,19 +1,17 @@
-{# One maintenance task: what it does, how it went last time, and how far it is now. #}
-<div class="task" id="task-{{ t.task.key }}"{% if t.active %} hx-get="/library/health/tasks/{{ t.task.key }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
-  <div class="check__text">
-    <span class="check__title">{{ t.task.title }}</span>
-    <span class="check__why">{{ t.task.about }}</span>
-    <span class="task__state{% if t.state == 'failed' %} text-warn{% endif %}" role="status">
-      {%- if t.state == 'queued' %}<span class="spinner"></span> Waiting for its turn
-      {%- elif t.state == 'running' %}<span class="spinner"></span> Running{% if t.total %}: {{ t.done }} of {{ t.total }}{% endif %}
-      {%- elif t.state == 'failed' %}Failed {{ t.when }}{% if t.summary %}: {{ t.summary }}{% endif %}
-      {%- elif t.state == 'done' %}Last run {{ t.when }}{% if t.summary %}: {{ t.summary }}{% endif %}
-      {%- else %}Not run yet{% endif -%}
+{# One maintenance task: its name, one line about how it is going, and its button. #}
+<div class="pref task" id="task-{{ t.task.key }}"{% if t.active %} hx-get="/library/health/tasks/{{ t.task.key }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  <span class="pref__text">
+    <span class="pref__title">{{ t.task.title }}</span>
+    <span class="pref__sub{% if t.state == 'failed' %} text-warn{% endif %}" role="status">
+      {%- if t.state == 'queued' %}Waiting for its turn
+      {%- elif t.state == 'running' %}{% if t.total %}{{ t.done }} of {{ t.total }}{% else %}Running{% endif %}
+      {%- else %}{{ t.status }}{% endif -%}
     </span>
     {% if t.state == 'running' and t.percent is not none %}<span class="progress" role="progressbar" aria-label="{{ t.task.title }}" aria-valuenow="{{ t.percent }}" aria-valuemin="0" aria-valuemax="100"><span style="width:{{ t.percent }}%"></span></span>{% endif %}
-  </div>
-  {% if not t.active %}
+  </span>
+  {% if t.active %}<span class="spinner"></span>
+  {% else %}
   <button type="button" class="btn btn-sm btn-tonal" aria-label="{{ t.task.button }}: {{ t.task.title }}" hx-post="/library/health/tasks/{{ t.task.key }}" hx-target="closest .task" hx-swap="outerHTML"
-          data-feedback-working="{{ 'Scanning…' if t.task.key == 'rescan' else 'Starting…' }}"{% if t.task.confirm %} hx-confirm="{{ t.task.confirm }}"{% endif %}>{{ t.task.button }}</button>
+          data-feedback-working="{{ 'Scanning…' if t.task.key == 'rescan' else 'Starting…' }}"{% if t.task.confirm %} hx-confirm="{{ t.task.confirm }}" data-confirm-action-label="{{ t.task.button }}"{% endif %}>{{ t.task.button }}</button>
   {% endif %}
 </div>

@@ -116,10 +116,8 @@ async def basic_auth_middleware(request: Request, call_next: object) -> Response
         return await call_next_fn(request)
 
     path = request.url.path
-    # /healthz, not /health: the exemption was written for the unauthenticated
-    # JSON liveness probe, and /health is now the web UI's System-health page
-    # (disk, queue depth, service status) — which should sit behind auth with
-    # the rest of the UI. The container healthcheck sends no credentials.
+    # /healthz, not /health: the exemption is for the JSON liveness probe, since the
+    # container healthcheck sends no credentials. /health is part of the web UI.
     if (path == "/healthz"
             or path.startswith("/static/")
             or path.endswith(".webmanifest")
@@ -180,12 +178,11 @@ app.mount(API_PREFIX, api_app)
 
 
 # ── Liveness probe ────────────────────────────────────────────────────────
-# Deliberately /healthz, not /health: the web UI's System-health page owns
-# /health (service/api/routes/admin.py), and webui_router is included above,
-# so anything registered here as /health is shadowed and never reached. That
-# shadowing is what silently put the admin page — a full template render that
-# round-trips Navidrome, Redis and the DB — behind the container healthcheck,
-# once every 10s. Keep this endpoint free of I/O so it stays cheap to poll.
+# Deliberately /healthz, not /health: the web UI owns /health (it leads to
+# Settings → Server), and webui_router is included above, so anything registered
+# here as /health is shadowed and never reached. That once put a whole page, which
+# asks Navidrome, Redis and the database, behind the container healthcheck every
+# 10s. Keep this endpoint free of I/O so it stays cheap to poll.
 
 @app.get("/healthz")
 async def healthz() -> dict[str, object]:

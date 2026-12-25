@@ -1024,7 +1024,7 @@ async def backfill_replaygain(ctx: dict[str, object], full: bool = False) -> Non
     Singles folder holds multiple unrelated releases per artist and must never
     be gain-grouped together. Uses rsgain's --skip-existing so a re-run only
     costs time on files that still lack tags — safe to trigger repeatedly (e.g.
-    from the Library Health page) as new tracks get added.
+    from Library maintenance, Loudness) as new tracks get added.
 
     full=True forces skip_existing=False, so every file is retagged even if it
     already carries ReplayGain info — needed after changing the target loudness

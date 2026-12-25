@@ -1,4 +1,4 @@
-const CACHE = "audioreap-shell-v11";
+const CACHE = "audioreap-shell-v12";
 const SHELL = [
   "/",
   "/static/app.css",
@@ -8,6 +8,7 @@ const SHELL = [
   "/static/discography.js",
   "/static/library.js",
   "/static/editor.js",
+  "/static/settings.js",
   "/static/fonts/dm-sans-latin.woff2",
   "/static/fonts/dm-sans-latin-ext.woff2",
   "/static/native.js",

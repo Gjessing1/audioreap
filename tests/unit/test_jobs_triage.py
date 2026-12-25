@@ -401,3 +401,27 @@ async def test_an_album_is_one_section_with_its_flagged_tracks_first(tmp_path: P
     assert (album["title"], album["artist"]) == ("Discovery", "Daft Punk")
     assert [item["job"].id for item in album["jobs"]] == ["t3", "t1", "t2"]
     assert album["clean_ids"] == ["t1", "t2"]
+
+
+def test_a_wrong_length_is_said_as_the_difference_and_other_warnings_stay() -> None:
+    from service.api.routes.jobs import _match_status
+
+    wrong = "Duration mismatch: expected 4:58, got 3:12 — may be a different version"
+    alone = _match_status("flagged", wrong, {}, staged=True, length_note="1:46 shorter")
+    assert alone["label"] == "Wrong length"
+    assert alone["lines"] == ["1:46 shorter than expected. It may be another version."]
+    both = _match_status("flagged", f"{wrong} | Title mismatch", {}, staged=True, length_note="1:46 shorter")
+    assert both["label"] == "Check this track" and both["lines"][1:] == ["Title mismatch"]
+    # Without the lengths there is nothing better than what the pipeline said.
+    assert _match_status("flagged", wrong, {}, staged=True)["lines"] == [wrong]
+
+
+def test_one_length_for_the_warning_the_comparison_and_the_player(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from service.api.routes.jobs import _downloaded_seconds
+
+    gone = SimpleNamespace(staging_path=str(tmp_path / "gone.ogg"))
+    assert _downloaded_seconds(gone, {"file_duration_seconds": 192, "source_duration_seconds": 298}) == 192
+    assert _downloaded_seconds(gone, {"source_duration_seconds": 298}) == 298
+    assert _downloaded_seconds(gone, {}) is None

@@ -1,72 +1,39 @@
+{# What was checked and how much was found. Why it matters, and what to do, is on each page. #}
 {% extends "base.html" %}
-{% from "partials/health_macros.html" import summary, check_state, trash_state %}
+{% from "partials/health_macros.html" import summary, check_state %}
+{% from "partials/pref_macros.html" import link_row %}
 {% from "partials/media.html" import icon %}
 {% block title %}Library health — audioreap{% endblock %}
 {% block heading %}Library{% endblock %}
 {% macro check_row(f) %}
-{% set c = f.check %}
-<details class="check" id="check-{{ c.key }}">
-  <summary>
-    <span class="check__text"><span class="check__title">{{ c.title }}</span><span class="check__why">{{ c.impact }}</span></span>
-    {{ check_state(f) }}
-    <span class="row-arrow">{{ icon('more') }}</span>
-  </summary>
-  <div class="check__body">
-    {% for key in c.tasks %}{% with t = tasks[key] %}{% include "partials/maintenance_task.html" %}{% endwith %}{% endfor %}
-    {% if c.key == 'no-lyrics' %}
-    <p class="check__note">Tracks LRCLIB had nothing for are not asked about again.
-      <button type="button" class="link-btn" hx-post="/library/health/reset-lyrics-misses" hx-swap="none">Ask again next time</button></p>
-    {% elif c.key == 'no-mbid' %}{% include "partials/identify_form.html" %}{% endif %}
-    <div data-check-list hx-get="/library/health/{{ c.key }}" hx-trigger="toggle from:closest details once, reload">
-      <p class="search-note" role="status"><span class="spinner"></span> Loading…</p>
-    </div>
-    {% if c.suppressed %}<p class="check__note"><a href="/library/browse?f={{ c.suppressed }}">Tracks you marked as fine</a></p>{% endif %}
-  </div>
-</details>
+<a class="pref" id="check-{{ f.check.key }}" href="/library/health/{{ f.check.key }}">
+  <span class="pref__text"><span class="pref__title">{{ f.check.title }}</span></span>
+  {{ check_state(f) }}
+  <span class="row-arrow">{{ icon('more') }}</span>
+</a>
 {% endmacro %}
 {% block content %}
 {% include "partials/library_nav.html" %}
-<div data-health data-ptr-reload>
-{# On its own: what is in it would inherit its hx-swap. #}
-<span hidden hx-get="/library/health/counts" hx-trigger="healthChanged from:body delay:400ms" hx-swap="none"></span>
-{{ summary(attention_total, first, queue_ok, worker_ok, running) }}
-
-{% set wrong = found|selectattr('count')|selectattr('check.group', 'equalto', 'attention')|list %}
-{% set better = found|selectattr('count')|selectattr('check.group', 'equalto', 'improve')|list %}
-{% set clear = found|rejectattr('count')|list %}
+<div data-ptr-reload data-fresh></div>
+{{ summary(critical, optional, queue_ok, worker_ok, running) }}
+{% set wrong = found|selectattr('count')|selectattr('check.group', 'equalto', 'critical')|list %}
+{% set better = found|selectattr('count')|selectattr('check.group', 'equalto', 'optional')|list %}
+{% set passed = found|rejectattr('count')|list %}
 {% if wrong %}
-<h2 class="section-title section-title--spaced">Needs attention</h2>
-<div class="checks">{% for f in wrong %}{{ check_row(f) }}{% endfor %}</div>
+<h2 class="pref-heading">Critical issues</h2>
+<div class="pref-group">{% for f in wrong %}{{ check_row(f) }}{% endfor %}</div>
 {% endif %}
 {% if better %}
-<h2 class="section-title section-title--spaced">Could be better</h2>
-<div class="checks">{% for f in better %}{{ check_row(f) }}{% endfor %}</div>
+<h2 class="pref-heading">Optional improvements</h2>
+<div class="pref-group">{% for f in better %}{{ check_row(f) }}{% endfor %}</div>
 {% endif %}
-{% if clear %}
-<details class="fold" id="all-clear">
-  <summary>All clear: {{ clear|length }} check{{ '' if clear|length == 1 else 's' }}</summary>
-  <div class="checks">{% for f in clear %}{{ check_row(f) }}{% endfor %}</div>
+{% if passed %}
+<details class="fold" id="passed-checks">
+  <summary>Passed checks ({{ passed|length }})</summary>
+  <div class="pref-group">{% for f in passed %}{{ check_row(f) }}{% endfor %}</div>
 </details>
 {% endif %}
-
-<h2 class="section-title section-title--spaced">Maintenance</h2>
-<div class="checks">
-  {% for key in maintenance %}{% with t = tasks[key] %}{% include "partials/maintenance_task.html" %}{% endwith %}{% endfor %}
-  <details class="check" id="check-trash">
-    <summary>
-      <span class="check__text"><span class="check__title">Trash</span><span class="check__why">Files you removed or replaced. They take up space until they are deleted here.</span></span>
-      {{ trash_state(trash_count, trash_mb) }}
-      <span class="row-arrow">{{ icon('more') }}</span>
-    </summary>
-    <div class="check__body"><div data-check-list hx-get="/library/trash" hx-trigger="toggle from:closest details once, reload">
-      <p class="search-note" role="status"><span class="spinner"></span> Loading…</p>
-    </div></div>
-  </details>
-  <a class="check check--link" href="/health">
-    <span class="check__text"><span class="check__title">System status</span><span class="check__why">Navidrome, the job queue, the worker and disk space.</span></span>
-    <span class="row-arrow">{{ icon('more') }}</span>
-  </a>
-</div>
-</div>
+<h2 class="pref-heading">Tools</h2>
+<div class="pref-group">{{ link_row('Library maintenance', '/library/maintenance') }}</div>
 {% endblock %}
-{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-settings"></script>{% endblock %}

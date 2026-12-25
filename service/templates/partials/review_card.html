@@ -67,15 +67,16 @@
     <section class="review-status review-status--{{ match.tone }}" aria-label="Match">
       <p class="review-status__label">{{ tone_icon(match.tone) }}<span>{{ match.label }}{% if match.percent %} · {{ match.percent }}%{% endif %}</span></p>
       {# A confirmed match needs no explaining. #}
-      {% if match.tone != 'verified' %}<p>{{ match.detail }}</p>{% endif %}
+      {% if match.tone != 'verified' %}{% for line in match.lines %}<p>{{ line }}</p>{% endfor %}{% endif %}
       {% if album_consistency_warning %}<p>{{ album_consistency_warning }}</p>{% endif %}
-      {% if staging_exists and match.tone == 'flagged' and album_batch_label and album_name and not is_enrichment %}
-      <label class="review-status__choice">
-        <input type="checkbox" checked data-keep-album="{{ album_name }}">
-        <span>Keep it on the album {{ album_name }}</span>
-      </label>
-      {% endif %}
     </section>
+
+    {% if staging_exists and match.tone == 'flagged' and album_batch_label and album_name and not is_enrichment %}
+    <label class="review-check">
+      <input type="checkbox" checked data-keep-album="{{ album_name }}">
+      <span>Keep on album</span><span class="review-check__value">{{ album_name }}</span>
+    </label>
+    {% endif %}
 
     {% if changes|default([]) %}
     <section class="review-section">
@@ -103,6 +104,7 @@
             <td>
               {{ line.got or 'Unknown' }}
               {% if line.state == 'same' %}<span class="compare__same">{{ tone_icon('same') }}<span class="sr-only">Matches</span></span>
+              {% elif line.state == 'differs' and not line.note %}<span class="compare__differs">{{ tone_icon('differs') }}<span class="sr-only">Differs</span></span>
               {% elif line.note %}<span class="compare__note">{% if line.state == 'differs' %}{{ tone_icon('differs') }}{% endif %}{{ line.note }}</span>{% endif %}
             </td>
           </tr>
@@ -112,7 +114,7 @@
       {% endif %}
       {% if staging_exists %}
       {# Plays through the page's one player, which steps aside for this. #}
-      <div class="scrubber" data-scrubber="staged:{{ job_id }}">
+      <div class="scrubber" data-scrubber="staged:{{ job_id }}" data-length="{{ seconds|default(0) }}">
         <button type="button" class="play-btn" data-id="staged:{{ job_id }}" data-title="{{ meta.title or 'Track' }}"
                 onclick="playJobStaged('{{ job_id }}', this.dataset.title)" aria-label="Listen to the downloaded file">▶</button>
         <input type="range" min="0" max="1000" value="0" step="1" aria-label="Position in the track" aria-valuetext="0:00">

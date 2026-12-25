@@ -6,7 +6,7 @@ from arq.connections import RedisSettings
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from service.config import settings
+from service.config import load_config_overrides, settings
 from service.db.schema import AcquisitionJobRow
 
 logger = logging.getLogger(__name__)
@@ -164,12 +164,11 @@ async def startup(ctx: dict[str, object]) -> None:
     import yt_dlp
 
     import service.providers.ytdlp  # noqa: F401 — registers YtdlpProvider
-    from service.config import load_config_overrides
     from service.providers import all_providers
 
-    # UI-saved settings (/admin/config → /data/config_overrides.json). The API
+    # Saved settings (/settings → /data/config_overrides.json). The API
     # process loads these at startup; without this the worker would run on env
-    # defaults forever and Runtime Config changes would never reach downloads.
+    # defaults forever and changed settings would never reach downloads.
     load_config_overrides()
 
     logger.info("yt-dlp version: %s", yt_dlp.version.__version__)
@@ -222,9 +221,7 @@ async def worker_heartbeat(ctx: dict[str, object]) -> None:
     """
     import redis.asyncio as aioredis
 
-    from service.config import load_config_overrides
-
-    # Re-apply UI config overrides every minute so Runtime Config changes reach
+    # Re-apply UI config overrides every minute so changed settings reach
     # the worker without a restart (worker_concurrency is the one exception —
     # arq reads max_jobs once at startup).
     try:
@@ -236,6 +233,8 @@ async def worker_heartbeat(ctx: dict[str, object]) -> None:
     try:
         rc = aioredis.from_url(settings.redis_url)
         await rc.set("audioreap:worker:heartbeat", ts, ex=300)
+        # What is really in use, so Settings can say when a new value waits for a restart.
+        await rc.set("audioreap:worker:max_jobs", WorkerSettings.max_jobs, ex=300)
         await rc.aclose()
     except Exception as exc:
         logger.warning("heartbeat write failed: %s", exc)
@@ -321,6 +320,10 @@ async def auto_rescan(ctx: dict[str, object]) -> None:
 from arq.cron import cron  # noqa: E402
 
 from service.acquisition.jobs import acquire_album, acquire_album_from_mb, acquire_track, backfill_replaygain, compute_album_replaygain, enrich_track, fetch_missing_covers, fetch_missing_lyrics, fix_all_album_tags, gc_staging, update_ytdlp  # noqa: E402
+
+# Before the class below: arq takes max_jobs from it once, long before startup() runs, and
+# "Concurrent downloads" from Settings would otherwise never be used.
+load_config_overrides()
 
 
 class WorkerSettings:

@@ -1,0 +1,18 @@
+{% from "partials/media.html" import tone_icon %}
+{% macro state(key, good) %}
+<span class="pref__sub{% if not good %} text-warn{% endif %}" id="state-{{ key }}" hx-swap-oob="true">{% if not good %}{{ tone_icon('flagged') }} {% endif %}{{ caller() }}</span>
+{% endmacro %}
+{% call state('navidrome', navidrome == 'ok') %}
+{%- if navidrome == 'ok' %}Connected
+{%- elif navidrome == 'refused' %}Sign-in refused. Check the user name and password in the server’s configuration.
+{%- else %}Can’t be reached. New music appears there once it is back.{% endif -%}
+{% endcall %}
+{% call state('downloads', queue_ok and worker_ok) %}
+{%- if not queue_ok %}The queue can’t be reached, so nothing is downloaded
+{%- elif not worker_ok %}Stopped, so nothing is downloaded
+{%- elif jobs %}Running · {{ jobs }} in progress
+{%- else %}Running{% endif -%}
+{% endcall %}
+{% call state('storage', total_gb and free_gb > 1) %}
+{%- if total_gb %}{{ '%.0f'|format(free_gb) if free_gb >= 10 else '%.1f'|format(free_gb) }} GB free of {{ '%.0f'|format(total_gb) }} GB{% else %}The music folder can’t be read{% endif -%}
+{% endcall %}

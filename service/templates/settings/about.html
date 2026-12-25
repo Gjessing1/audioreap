@@ -1,0 +1,30 @@
+{# What this device runs and what the server offers: static/settings.js knows both. #}
+{% from "partials/pref_macros.html" import fact_row %}
+{% from "partials/media.html" import icon %}
+<div id="about-app" hidden>
+  <h3 class="pref-heading">Android app</h3>
+  <div class="pref-group">
+    <div class="pref" id="set-app">
+      <span class="pref__text"><span class="pref__title" data-app="title">App version</span></span>
+      <span class="pref__value" data-app="installed"></span>
+    </div>
+    <div class="pref" data-app="available-row" hidden>
+      <span class="pref__text"><span class="pref__title">Available version</span></span>
+      <span class="pref__value" data-app="available"></span>
+    </div>
+    <div class="pref" data-app="action-row" hidden>
+      <span class="pref__text"><span class="pref__sub" data-app="status" role="status"></span>
+        <progress class="set-progress" data-app="progress" max="100" aria-label="Download" hidden></progress></span>
+      <button type="button" class="btn btn-sm" data-app="action" hidden></button>
+    </div>
+  </div>
+  <details class="pref-more" data-app="technical" hidden><summary>Technical details</summary><p data-app="package"></p></details>
+</div>
+<h3 class="pref-heading">Server</h3>
+<div class="pref-group">
+  {{ fact_row('Server version', version, id='set-version') }}
+  <a class="pref" href="https://github.com/Gjessing1/audioreap" target="_blank" rel="noopener">
+    <span class="pref__text"><span class="pref__title">Source code</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span>
+  </a>
+</div>

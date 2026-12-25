@@ -4,14 +4,14 @@
 <div class="rv-dest">
   <div class="rv-dest-notes">
     {% if is_single %}
-    <span class="rv-dest-note">Placed as a single (no album)</span>
+    <span class="rv-dest-note">Saved as a single</span>
     {% elif joins_existing %}
-    <span class="rv-dest-note rv-dest-note--ok">Will join existing album “{{ canonical_album }}”</span>
+    <span class="rv-dest-note rv-dest-note--ok">Joins “{{ canonical_album }}” in your library</span>
     {% else %}
-    <span class="rv-dest-note">Creates a new album</span>
+    <span class="rv-dest-note">New album in your library</span>
     {% endif %}
     {% if normalised_aa %}
-    <span class="rv-dest-note rv-dest-note--ok">Album artist normalised to “{{ normalised_aa }}”</span>
+    <span class="rv-dest-note rv-dest-note--ok">Album artist: {{ normalised_aa }}</span>
     {% endif %}
   </div>
   {% if visibility_on %}
@@ -30,7 +30,7 @@
       {%- elif visibility_reason == 'replacement' -%}
         a replacement stays where the original is
       {%- else -%}
-        the album is already in the {{ 'private' if is_private else 'shared' }} library — move the artist from its page to change this
+        like the rest of the album; change it on the artist’s page
       {%- endif -%}
     </span>
     {% else %}

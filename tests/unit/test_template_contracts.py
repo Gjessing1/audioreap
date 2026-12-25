@@ -410,7 +410,7 @@ def test_review_card_flagged_with_album_batch() -> None:
         album_batch_label="The Beatles — Abbey Road",
     ))
     assert "Check this track" in html
-    assert "Keep it on the album Abbey Road" in html
+    assert "Keep on album" in html and 'data-keep-album="Abbey Road"' in html
     assert 'data-keep-album="Abbey Road"' in html
 
 
@@ -695,7 +695,7 @@ def test_health_artist_credits_renders() -> None:
     })
     assert "Vitamin String Quartet" in html
     assert "Set to Ramin Djawadi" in html
-    assert "Fix all 1" in html
+    assert "Fix all" in html
 
 
 def test_health_artist_credits_empty() -> None:

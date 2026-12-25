@@ -56,6 +56,21 @@ async def queue_health() -> tuple[bool, bool]:
     return True, age < timedelta(minutes=2)
 
 
+async def running_concurrency() -> int | None:
+    """How many downloads the running worker takes at once; None when nobody says."""
+    import redis.asyncio as aioredis
+
+    try:
+        client = aioredis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
+        try:
+            return int(await client.get("audioreap:worker:max_jobs"))
+        finally:
+            await client.aclose()
+    except Exception as exc:
+        logger.debug("worker concurrency unknown: %s", exc)
+        return None
+
+
 async def enqueue_acquire_track(
     redis,
     job_id: str,

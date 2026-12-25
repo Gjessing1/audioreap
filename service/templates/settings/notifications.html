@@ -1,0 +1,16 @@
+{# Only the Android app can do this; static/settings.js fills in what this device says. #}
+{% from "partials/pref_macros.html" import switch, link_row, more %}
+<h3 class="pref-heading">On this device</h3>
+<div class="pref-group">
+  <label class="pref" id="pref-notifications">
+    <span class="pref__text"><span class="pref__title" id="title-notifications">Download notifications</span>
+      <span class="pref__sub" id="sub-notifications">Available in the Android app</span></span>
+    {{ switch('set-notifications', 'title-notifications', 'sub-notifications', attrs='disabled') }}
+  </label>
+</div>
+{{ more(['You get a message when downloads finish and are ready to review. An album is one message.',
+         'The phone checks every 5 minutes while the screen is on, and every 15 while it is off. Nothing runs in between, so it uses very little battery.'],
+        'How it works') }}
+<div id="notifications-app" hidden>
+  <div class="pref-group">{{ link_row('Get the Android app', '/settings/about#set-app') }}</div>
+</div>

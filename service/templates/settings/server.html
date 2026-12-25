@@ -1,0 +1,18 @@
+{% from "partials/pref_macros.html" import more %}
+{% macro state(key, title) %}
+<div class="pref" id="set-{{ key }}">
+  <span class="pref__text"><span class="pref__title">{{ title }}</span><span class="pref__sub" id="state-{{ key }}">Checking…</span></span>
+</div>
+{% endmacro %}
+<h3 class="pref-heading">Status</h3>
+<div class="pref-group" data-ptr-reload hx-get="/settings/server/status" hx-trigger="load, every 30s" hx-swap="none">
+  {{ state('navidrome', 'Navidrome') }}
+  {{ state('downloads', 'Download service') }}
+  {{ state('storage', 'Storage') }}
+</div>
+<h3 class="pref-heading">Maintenance</h3>
+<div class="pref-group">
+  {% with t = task %}{% include "partials/maintenance_task.html" %}{% endwith %}
+</div>
+{{ more(['Update it when downloads suddenly start failing.',
+         'Audioreap downloads with yt-dlp' ~ (', now version ' ~ engine_version if engine_version else '') ~ '. An update lasts until the next release of Audioreap is installed, which brings its own version.']) }}

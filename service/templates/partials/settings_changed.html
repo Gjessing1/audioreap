@@ -1,0 +1,11 @@
+{# Settings that differ from their default, each with its way back. #}
+<div class="pref-group" id="settings-changed">
+  {% for r in changed %}
+  <div class="pref">
+    <span class="pref__text"><span class="pref__title">{{ r.pref.title }}</span><span class="pref__sub">{{ r.shown }} · default is {{ r.pref.describe(r.default) }}</span></span>
+    <button type="button" class="btn btn-sm btn-tonal" aria-label="Reset {{ r.pref.title }}" hx-post="/settings/values/{{ r.pref.key }}/reset" hx-target="#settings-changed" hx-swap="outerHTML">Reset</button>
+  </div>
+  {% else %}
+  <p class="pref pref--note">Everything is at its default.</p>
+  {% endfor %}
+</div>

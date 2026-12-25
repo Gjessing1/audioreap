@@ -1,35 +1,26 @@
 {% from "partials/media.html" import tone_icon %}
-{# The answer to "what needs doing first?". #}
-{% macro summary(attention_total, first, queue_ok, worker_ok, running, oob=False) %}
+{% macro summary(critical, optional, queue_ok, worker_ok, running, oob=False) %}
 {% set broken = not queue_ok or not worker_ok %}
-<section class="health-summary health-summary--{{ 'danger' if broken else 'warn' if first else 'ok' }}" id="health-summary"{% if oob %} hx-swap-oob="true"{% endif %} aria-live="polite">
-  {{ tone_icon('flagged' if broken or first else 'verified') }}
+<section class="health-summary health-summary--{{ 'danger' if broken else 'warn' if critical else 'ok' }}" id="health-summary"{% if oob %} hx-swap-oob="true"{% endif %} aria-live="polite">
+  {{ tone_icon('flagged' if broken or critical else 'verified') }}
   <div class="health-summary__text">
     {% if broken %}
     <h2>Downloads are not running</h2>
-    <p>{{ 'The job queue does not answer' if not queue_ok else 'The worker is not taking jobs' }}, so nothing is downloaded or repaired.</p>
-    {% elif first %}
-    <h2>{{ attention_total }} thing{{ '' if attention_total == 1 else 's' }} need{{ 's' if attention_total == 1 else '' }} attention</h2>
-    <p>Start with {{ first.check.title|lower }} ({{ first.count }}). {{ first.check.advice }}</p>
+    <p>{{ 'The queue can’t be reached.' if not queue_ok else 'The download service has stopped.' }} <a href="/settings/server">Server status</a></p>
     {% else %}
-    <h2>Your library is healthy</h2>
-    <p>Nothing needs attention.</p>
+    <h2>{% if critical %}{{ critical }} critical issue{{ '' if critical == 1 else 's' }}{% else %}No critical issues{% endif %}</h2>
+    {% if optional %}<p>{{ optional }} optional improvement{{ '' if optional == 1 else 's' }}</p>{% endif %}
     {% endif %}
-    {% for t in running %}<p class="health-summary__running"><span class="spinner"></span> <a href="#task-{{ t.task.key }}" data-open="task-{{ t.task.key }}">{{ t.task.title }}</a> is {{ 'running' if t.state == 'running' else 'waiting its turn' }}</p>{% endfor %}
+    {% for t in running %}<p{% if loop.first %} hx-get="/library/health/counts" hx-trigger="every 15s" hx-swap="none"{% endif %}><span class="spinner"></span> <a href="{{ t.task.where }}">{{ t.task.title }}</a></p>{% endfor %}
   </div>
-  {% if broken %}<a class="btn btn-sm" href="/health">System status</a>
-  {% elif first %}<a class="btn btn-sm" href="#check-{{ first.check.key }}" data-open="check-{{ first.check.key }}">Start</a>{% endif %}
 </section>
 {% endmacro %}
 
+{# On the overview the count alone, on the check's own page what it counted. #}
 {% macro check_state(f, oob=False) %}
-<span class="check__state{% if f.count and f.check.group == 'attention' %} text-warn{% elif not f.count %} text-ok{% endif %}" id="state-{{ f.check.key }}"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {%- if f.count %}{{ f.check.count_label(f.count) }}{% else %}{{ tone_icon('verified') }} All clear{% endif -%}
+<span class="pref__value" id="state-{{ f.check.key }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if f.count %}{{ f.check.count_label(f.count) }}{% else %}<span class="text-ok">{{ tone_icon('verified') }}<span class="sr-only">Passed</span></span>{% endif -%}
 </span>
-{% endmacro %}
-
-{% macro trash_state(count, mb, oob=False) %}
-<span class="check__state" id="state-trash"{% if oob %} hx-swap-oob="true"{% endif %}>{% if count %}{{ count }} file{{ '' if count == 1 else 's' }}, {{ mb }} MB{% else %}Empty{% endif %}</span>
 {% endmacro %}
 
 {# Said above a list that stops before the end. #}
