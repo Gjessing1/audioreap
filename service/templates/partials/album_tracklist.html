@@ -1,110 +1,63 @@
-{# Unified album tracklist: one list using MB's canonical order as the backbone.
-   Each row carries a status icon and the single action that fits it —
-   play/edit when owned, Get when missing, Move when owned on another album.
-   Local tracks absent from the MB list are appended as "extra". When the album
-   is not linked to MB it degrades to a plain owned-track list (no status). #}
-
-{% macro status_icon(status) %}
-  {%- if status == 'here' -%}<span style="color:var(--success);font-weight:700">✓</span>
-  {%- elif status == 'elsewhere' -%}<span style="color:#e8a000;font-weight:700">⚠</span>
-  {%- elif status == 'missing' -%}<span style="color:var(--danger);font-weight:700">✕</span>
-  {%- elif status == 'extra' -%}<span style="color:#e8a000;font-weight:700">❓</span>
-  {%- endif -%}
-{% endmacro %}
-
-{# Local-only / instant mode: render owned tracks straight from the DB (no MB,
-   no blocking). Used for the immediate render and as the MB-unavailable
-   fallback. Builds plain rows here so callers only need to pass `album`. #}
+{# An album's tracks, in MusicBrainz' order when it is linked: each row says whether we
+   have it and offers the one thing that fits (play and edit, move here, or get). Tracks
+   MusicBrainz doesn't list come last. Without a link it is simply what we have. #}
+{% from "partials/media.html" import play_button, icon, tone_icon %}
 {% if local_only is defined and local_only %}
   {% set rows = local_album_rows(album) %}
   {% set linked = False %}
 {% endif %}
+{% set show_discs = rows | map(attribute='disc') | select | unique | list | length > 1 %}
 
-{# Disc headers only when the list actually spans more than one disc #}
-{% set _discs = rows | map(attribute='disc') | select | unique | list %}
-{% set show_discs = _discs | length > 1 %}
-
-{% if note %}
-<div style="font-size:12px;color:#e8a000;margin-bottom:8px">{{ note }}</div>
-{% endif %}
-
-{# ── Summary line ──────────────────────────────────────────────────────────── #}
+{% if note %}<p class="search-note text-warn">{{ note }}</p>{% endif %}
 {% if linked %}
-  {% if missing == 0 and elsewhere == 0 and extra == 0 %}
-  <div style="font-size:12px;color:var(--success);font-weight:600;margin-bottom:8px">✓ All {{ total }} tracks owned</div>
-  {% else %}
-  <div style="font-size:12px;font-weight:600;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:baseline">
-    <span style="color:{% if missing %}var(--danger){% else %}var(--success){% endif %}">{{ here }} / {{ total }} owned</span>
-    {% if elsewhere %}<span style="color:#e8a000;font-weight:500;font-size:12px">{{ elsewhere }} owned elsewhere</span>{% endif %}
-    {% if missing %}<span style="color:var(--danger);font-weight:500;font-size:12px">{{ missing }} missing</span>{% endif %}
-    {% if extra %}<span style="color:#e8a000;font-weight:500;font-size:12px">{{ extra }} not in MusicBrainz</span>{% endif %}
-  </div>
-  {% endif %}
+<p class="track-summary">
+  {% if missing == 0 and elsewhere == 0 and extra == 0 %}<span class="text-ok">{{ tone_icon('verified') }} All {{ total }} tracks</span>
+  {% else %}<span>{{ here }} of {{ total }} tracks</span>
+  {% if missing %}<span class="text-warn">{{ missing }} missing</span>{% endif %}
+  {% if elsewhere %}<span>{{ elsewhere }} on another album</span>{% endif %}
+  {% if extra %}<span>{{ extra }} not on MusicBrainz</span>{% endif %}{% endif %}
+</p>
 {% endif %}
 
-{# ── The list ──────────────────────────────────────────────────────────────── #}
 <div class="track-list" data-play-scope>
   {% for r in rows %}
   {% if show_discs and r.disc and (loop.previtem is undefined or loop.previtem.disc != r.disc) %}
-  <div style="font-size:12px;font-weight:600;color:var(--t3);margin:{% if loop.first %}0{% else %}8px{% endif %} 0 4px">Disc {{ r.disc }}</div>
+  <h3 class="track-list__disc">Disc {{ r.disc }}</h3>
   {% endif %}
   {% if r.status == 'extra' and (loop.previtem is undefined or loop.previtem.status != 'extra') %}
-  <div style="font-size:12px;font-weight:600;color:#e8a000;margin:8px 0 4px;padding-top:8px;border-top:1px dashed var(--b1)">Also in your library · not in MusicBrainz</div>
+  <h3 class="track-list__disc">Not on MusicBrainz' list</h3>
   {% endif %}
   {% set t = r.track %}
   {% set safe_id = (t.id | replace(':', '_')) if t else loop.index %}
-  <div class="track-row" {% if t %}id="altrack-{{ safe_id }}"{% endif %}
-       style="{% if r.status == 'missing' %}opacity:.72{% endif %}">
-    <span class="track-num">{{ r.number or '—' }}</span>
-    {% if linked %}<span style="width:14px;text-align:center;flex-shrink:0;font-size:12px">{{ status_icon(r.status) }}</span>{% endif %}
-
+  <div class="track-row{% if r.status == 'missing' %} track-row--missing{% endif %}"{% if t %} id="altrack-{{ safe_id }}"{% endif %}>
+    <span class="track-row__number">{{ r.number or '' }}</span>
+    <span class="track-row__text">
+      <span class="track-row__title">{{ r.title }}</span>
+      {% if r.status == 'missing' %}<span class="track-row__sub">Missing</span>
+      {% elif r.status == 'elsewhere' %}<span class="track-row__sub">On another album</span>
+      {% elif t and t.file and t.file.bitrate_kbps %}<span class="track-row__sub">{{ t.file.codec }} {{ t.file.bitrate_kbps }}k</span>{% endif %}
+    </span>
+    <span class="track-row__end">
     {% if r.status in ('here', 'extra', 'plain') and t %}
-      {# Owned — inline-editable name; play button sits on the right, in line with
-         the Get/Move action column. #}
-      <button class="track-name"
-              hx-get="/library/tracks/{{ t.id }}/edit-card?album_id={{ album.id }}"
-              hx-target="#altrack-{{ safe_id }}"
-              hx-swap="outerHTML"
-              style="display:block;background:none;border:none;padding:0;text-align:left;cursor:pointer;color:var(--t1);font-size:inherit;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</button>
-      <span class="track-dur" style="font-family:var(--font-mono);font-size:12px;flex-shrink:0">
-        {% if t.file and t.file.bitrate_kbps %}{{ t.file.bitrate_kbps }}k{% endif %}
-      </span>
-      {% if t.file %}
-      <button class="play-btn" data-id="{{ t.id }}" style="width:26px;height:26px;min-width:26px;min-height:26px;font-size:12px;flex-shrink:0"
-              onclick="playTrack('{{ t.id }}', '{{ t.title|e }}')">▶</button>
-      {% endif %}
-
-    {% elif r.status == 'elsewhere' %}
-      {# Owned on a different album — offer to move it here #}
-      <span style="flex:1;min-width:0;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</span>
-      {% if r.owner_track_id %}
-      <button class="btn btn-sm btn-ghost" style="font-size:12px;padding:2px 8px;flex-shrink:0"
-              hx-post="/library/tracks/{{ r.owner_track_id }}/move-to-album/{{ album.id }}"
-              hx-target="closest .track-row" hx-swap="innerHTML">Move here</button>
-      {% endif %}
-
+      {% if t.file %}{{ play_button(t.id, t.title) }}{% endif %}
+      <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card?album_id={{ album.id }}" hx-target="#altrack-{{ safe_id }}" hx-swap="outerHTML" aria-label="Edit {{ r.title }}">{{ icon('edit') }}</button>
+    {% elif r.status == 'elsewhere' and r.owner_track_id %}
+      <button type="button" class="btn btn-sm btn-tonal" aria-label="Move {{ r.title }} here" hx-post="/library/tracks/{{ r.owner_track_id }}/move-to-album/{{ album.id }}" hx-target="closest .track-row__end">Move here</button>
     {% elif r.status == 'missing' and r.recording_id %}
-      {# Absent — acquire it #}
-      <span style="flex:1;min-width:0;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</span>
-      <form style="flex-shrink:0"
-            hx-post="/discography/{{ artist_mbid }}/{{ release_ref }}/acquire-track"
-            hx-target="closest .track-row" hx-swap="innerHTML"
-            hx-disabled-elt="find button">
+      <form hx-post="/discography/{{ artist_mbid }}/{{ release_ref }}/acquire-track" hx-target="closest .track-row__end" hx-disabled-elt="find button">
         <input type="hidden" name="recording_id" value="{{ r.recording_id }}">
-        <input type="hidden" name="title" value="{{ r.title|e }}">
+        <input type="hidden" name="title" value="{{ r.title }}">
         <input type="hidden" name="artist" value="{{ album.artist.name if album.artist else '' }}">
-        <input type="hidden" name="album" value="{{ album.title|e }}">
+        <input type="hidden" name="album" value="{{ album.title }}">
         <input type="hidden" name="track_number" value="{{ r.number }}">
         {% if r.disc %}<input type="hidden" name="disc_number" value="{{ r.disc }}">{% endif %}
         {% if r.duration_seconds %}<input type="hidden" name="duration_seconds" value="{{ r.duration_seconds }}">{% endif %}
-        <button type="submit" class="btn btn-sm" style="font-size:12px;padding:2px 8px">Get</button>
+        <button type="submit" class="btn btn-sm" aria-label="Get {{ r.title }}">Get</button>
       </form>
-
-    {% else %}
-      <span style="flex:1;min-width:0;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</span>
     {% endif %}
+    </span>
   </div>
   {% else %}
-  <p class="muted" style="font-size:13px">No tracks.</p>
+  <p class="search-note">No tracks.</p>
   {% endfor %}
 </div>

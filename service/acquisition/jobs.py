@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from service.acquisition.pipeline import run_acquisition
 from service.core.models import TrackCandidate
 from service.db.schema import AcquisitionJobRow
+from service.library.maintenance import Run
 from service.providers.base import Provider
 
 logger = logging.getLogger(__name__)
@@ -935,73 +936,51 @@ async def fix_all_album_tags(ctx: dict[str, object]) -> None:
 
 
 async def fetch_missing_covers(ctx: dict[str, object]) -> None:
-    """arq job: fetch cover art from CAA for every album that has a MB release ID but no cover."""
-    from pathlib import Path
+    """arq job: save a cover.jpg for every album that has none, from the Cover Art Archive."""
+    from service.library import maintenance
 
+    with maintenance.recorded("covers") as run:
+        await _fetch_missing_covers(ctx, run)
+
+
+async def _fetch_missing_covers(ctx: dict[str, object], run: Run) -> None:
     from service.config import settings as _s
-    from service.db.schema import Album as _Album, Track as _Track, TrackFile as _TF
+    from service.library.checks import albums_without_cover
     from service.library.tagger import write_cover_jpg as _write_cover_jpg
     from service.metadata.artwork import fetch_artwork as _fetch_artwork
-    from sqlalchemy import select as _select, or_ as _or_
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
-
     async with session_factory() as session:
-        # Albums with any MB linkage but missing cover art
-        albums = (await session.execute(
-            _select(_Album)
-            .join(_Album.tracks)
-            .join(_Track.file)
-            .where(_TF.has_cover_art == 0)
-            .where(_or_(
-                _Album.musicbrainz_release_id.isnot(None),
-                _Album.mb_release_group_id.isnot(None),
-            ))
-            .distinct()
-        )).unique().scalars().all()
+        missing = await albums_without_cover(session)
+    linked = [(a, d) for a, d in missing if a.musicbrainz_release_id or a.mb_release_group_id]
+    run.total = len(linked)
+    run.save()
 
     fetched = 0
-    skipped = 0
-    for album in albums:
-        # Find first track file to locate the album directory
-        async with session_factory() as session:
-            tracks = (await session.execute(
-                _select(_Track)
-                .join(_Track.file)
-                .where(_Track.album_id == album.id)
-                .limit(1)
-            )).unique().scalars().all()
-        if not tracks or not tracks[0].file:
-            continue
-        album_dir = Path(tracks[0].file.path).parent
-        cover_dest = album_dir / "cover.jpg"
-        if cover_dest.exists():
-            skipped += 1
-            continue
-        # Resolve release MBID: prefer stored release ID, fall back to primary
-        # release from release group (cached by get_release_group_tracks)
+    for album, album_dir in linked:
+        # Prefer the stored release; a release group names its main one (cached).
         release_mbid = album.musicbrainz_release_id
-        if not release_mbid and album.mb_release_group_id:
-            try:
+        try:
+            if not release_mbid:
                 from service.metadata.musicbrainz import get_release_group_tracks as _get_rg
                 release_mbid = (await asyncio.to_thread(
                     _get_rg, album.mb_release_group_id, _s.cache_dir
                 )).release_id
-            except Exception:
-                pass
-        try:
-            art = await _fetch_artwork(
-                release_mbid=release_mbid,
-                cache_dir=_s.cache_dir,
-            )
+            art = await _fetch_artwork(release_mbid=release_mbid, cache_dir=_s.cache_dir)
             if art:
                 _write_cover_jpg(album_dir, art)
                 fetched += 1
         except Exception as exc:
             logger.debug("fetch_missing_covers: %s failed: %s", album.title, exc)
+        run.step()
 
-    logger.info("fetch_missing_covers: fetched=%d skipped=%d", fetched, skipped)
+    parts = [f"{fetched} cover{'' if fetched == 1 else 's'} saved"]
+    if len(linked) > fetched:
+        parts.append(f"{len(linked) - fetched} not found")
+    if len(missing) > len(linked):
+        parts.append(f"{len(missing) - len(linked)} not linked to MusicBrainz")
+    run.summary = ", ".join(parts)
+    logger.info("fetch_missing_covers: %s", run.summary)
 
 
 async def compute_album_replaygain(ctx: dict[str, object], album_id: str) -> None:
@@ -1052,6 +1031,13 @@ async def backfill_replaygain(ctx: dict[str, object], full: bool = False) -> Non
     (e.g. -18 -> -14 LUFS), since existing tags would otherwise be skipped and
     never recomputed against the new target.
     """
+    from service.library import maintenance
+
+    with maintenance.recorded("replaygain-full" if full else "replaygain") as run:
+        await _backfill_replaygain(ctx, run, full)
+
+
+async def _backfill_replaygain(ctx: dict[str, object], run: Run, full: bool) -> None:
     from sqlalchemy import select as _select
     from sqlalchemy.orm import joinedload as _jl
 
@@ -1060,14 +1046,25 @@ async def backfill_replaygain(ctx: dict[str, object], full: bool = False) -> Non
 
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
 
+    failed_files = 0
     albums_done = 0
     album_files = 0
     async with session_factory() as session:
         albums = (await session.execute(
             _select(_Album).options(_jl(_Album.tracks).joinedload(_Track.file))
         )).unique().scalars().all()
-    for album in albums:
-        paths = [Path(t.file.path) for t in album.tracks if t.file and Path(t.file.path).exists()]
+        singles = (await session.execute(
+            _select(_Track).options(_jl(_Track.file)).where(_Track.album_id.is_(None))
+        )).unique().scalars().all()
+    by_album = [
+        (album, [Path(t.file.path) for t in album.tracks if t.file and Path(t.file.path).exists()])
+        for album in albums
+    ]
+    single_paths = [Path(t.file.path) for t in singles if t.file and Path(t.file.path).exists()]
+    run.total = sum(len(paths) for _, paths in by_album) + len(single_paths)
+    run.save()
+
+    for album, paths in by_album:
         if not paths:
             continue
         ok = await asyncio.to_thread(run_rsgain, paths, album=True, skip_existing=not full)
@@ -1075,13 +1072,9 @@ async def backfill_replaygain(ctx: dict[str, object], full: bool = False) -> Non
             albums_done += 1
             album_files += len(paths)
         else:
+            failed_files += len(paths)
             logger.warning("backfill_replaygain: rsgain failed for album %s (%d files)", album.id, len(paths))
-
-    async with session_factory() as session:
-        singles = (await session.execute(
-            _select(_Track).options(_jl(_Track.file)).where(_Track.album_id.is_(None))
-        )).unique().scalars().all()
-    single_paths = [Path(t.file.path) for t in singles if t.file and Path(t.file.path).exists()]
+        run.step(len(paths))
 
     single_files = 0
     chunk_size = 50
@@ -1091,8 +1084,14 @@ async def backfill_replaygain(ctx: dict[str, object], full: bool = False) -> Non
         if ok:
             single_files += len(chunk)
         else:
+            failed_files += len(chunk)
             logger.warning("backfill_replaygain: rsgain failed for a singles chunk (%d files)", len(chunk))
+        run.step(len(chunk))
 
+    checked = album_files + single_files
+    run.summary = f"{checked} track{'' if checked == 1 else 's'} {'measured' if full else 'checked'}"
+    if failed_files:
+        run.summary += f", {failed_files} could not be measured"
     logger.info(
         "backfill_replaygain: tagged %d files across %d albums, %d single files",
         album_files, albums_done, single_files,
@@ -1121,6 +1120,16 @@ async def fetch_missing_lyrics(
       when each word is sung, and rewrites one only when LRCLIB has that for the
       same text. Hand-made timing shifts are kept (see ``fit_word_timing``).
     """
+    from service.library import maintenance
+
+    key = "lyrics-words" if add_word_timing else "lyrics-synced" if upgrade_plain else "lyrics"
+    with maintenance.recorded(key) as run:
+        await _fetch_missing_lyrics(ctx, run, upgrade_plain, add_word_timing)
+
+
+async def _fetch_missing_lyrics(
+    ctx: dict[str, object], run: Run, upgrade_plain: bool, add_word_timing: bool
+) -> None:
     from pathlib import Path
 
     from service.config import settings as _s
@@ -1146,10 +1155,13 @@ async def fetch_missing_lyrics(
             .options(_jl(_Track.artist), _jl(_Track.file))
         )).unique().scalars().all()
 
+    run.total = len(tracks)
+    run.save()
     fetched = 0
     skipped = 0
     missed = 0
     for track in tracks:
+        run.step()
         if not track.file:
             continue
         path = Path(track.file.path)
@@ -1207,16 +1219,30 @@ async def fetch_missing_lyrics(
         await asyncio.sleep(1.0)
 
     if add_word_timing:
+        run.summary = f"{fetched} got word timing, {missed} had none to get"
         logger.info(
             "fetch_missing_lyrics(words): upgraded=%d skipped=%d no-words=%d",
             fetched, skipped, missed,
         )
     elif upgrade_plain:
+        run.summary = f"{fetched} became synced, {missed} had none to get"
         logger.info(
             "fetch_missing_lyrics(upgrade): upgraded=%d skipped=%d no-synced=%d",
             fetched, skipped, missed,
         )
     else:
+        run.summary = f"{fetched} found, {missed} not found"
         logger.info(
             "fetch_missing_lyrics: fetched=%d skipped=%d no-match=%d", fetched, skipped, missed
         )
+
+
+async def update_ytdlp(ctx: dict[str, object]) -> None:
+    """arq job: update yt-dlp here, in the container that downloads."""
+    from service.library import maintenance
+    from service.providers import ytdlp_update
+
+    with maintenance.recorded("ytdlp") as run:
+        before, after = await asyncio.to_thread(ytdlp_update.update)
+        run.summary = f"{before} is the newest" if before == after else f"Updated from {before} to {after}"
+    logger.info("update_ytdlp: %s", run.summary)

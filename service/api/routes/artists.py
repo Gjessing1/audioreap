@@ -6,6 +6,7 @@ import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -33,6 +34,85 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+ARTIST_SORTS = {"name": "By name", "tracks": "Most tracks", "albums": "Most albums"}
+
+
+def _artists_url(q: str, sort: str) -> str:
+    params = {"q": q, "sort": "" if sort == "name" else sort}
+    query = urlencode({k: v for k, v in params.items() if v})
+    return "/library/artists" + (f"?{query}" if query else "")
+
+
+async def _artists_ctx(
+    request: Request, session: AsyncSession, *, q: str, sort: str, view: str, offset: int = 0,
+) -> dict:
+    """One page of Artists: everyone who has a file, with how many albums and tracks."""
+    q = q.strip()
+    sort = sort if sort in ARTIST_SORTS else "name"
+    tracks, albums = func.count(Track.id.distinct()), func.count(Track.album_id.distinct())
+    order = {
+        "tracks": (tracks.desc(), Artist.sort_name),
+        "albums": (albums.desc(), Artist.sort_name),
+    }.get(sort, (Artist.sort_name, Artist.name))
+    conditions = [Artist.name.icontains(word, autoescape=True) for word in q.split()[:8]]
+    rows = (await session.execute(
+        select(Artist, tracks, albums)
+        .join(Artist.tracks).join(Track.file).where(*conditions)
+        .group_by(Artist.id).order_by(*order, Artist.id)  # id tiebreak keeps pages disjoint
+        .offset(offset).limit(_LIST_PAGE)
+    )).all()
+    total = (await session.execute(
+        select(func.count(Artist.id.distinct())).join(Artist.tracks).join(Track.file).where(*conditions)
+    )).scalar_one()
+    shown = offset + len(rows)
+    return {
+        "artists": [{"artist": a, "track_count": t, "album_count": n} for a, t, n in rows],
+        "q": q, "sort": sort, "view": _layout_view(request, view, "artist_view"),
+        "offset": offset, "total": total, "shown": shown,
+        "active_filters": [{"label": f"“{q}”", "url": _artists_url("", sort)}] if q else [],
+        "clear_url": _artists_url("", sort),
+        "url": _artists_url(q, sort),
+        "more_url": "/library/artists/list?" + urlencode({"q": q, "sort": sort, "offset": shown})
+        if shown < total else "",
+    }
+
+
+def _remember_layout(response: HTMLResponse, view: str) -> HTMLResponse:
+    response.set_cookie("artist_view", view, max_age=365 * 24 * 3600, samesite="lax")
+    return response
+
+
+@router.get("/library/artists", response_class=HTMLResponse)
+async def library_artists_page(
+    request: Request,
+    q: str = "",
+    sort: str = "name",
+    view: str = "",
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    ctx = await _artists_ctx(request, session, q=q, sort=sort, view=view)
+    return _remember_layout(templates.TemplateResponse(request, "library_artists.html", {
+        "active": "library", "library_view": "artists", "sorts": ARTIST_SORTS, **ctx}), ctx["view"])
+
+
+# An address of its own: the browser may put back whatever it last got from an address,
+# and Back to the page must never show just the list.
+@router.get("/library/artists/list", response_class=HTMLResponse)
+async def library_artists_list(
+    request: Request,
+    q: str = "",
+    sort: str = "name",
+    view: str = "",
+    offset: int = Query(0, ge=0),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    ctx = await _artists_ctx(request, session, q=q, sort=sort, view=view, offset=offset)
+    response = templates.TemplateResponse(request, "partials/artist_results.html", ctx)
+    if not offset:
+        response.headers["HX-Replace-Url"] = ctx["url"]
+    return _remember_layout(response, ctx["view"])
+
+
 @router.get("/library/artists/merge-candidates", response_class=HTMLResponse)
 async def artist_merge_candidates(
     request: Request,
@@ -40,48 +120,22 @@ async def artist_merge_candidates(
     q: str = "",
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Return artist rows as merge-into-canonical candidates with action buttons."""
-    if not q.strip():
-        return HTMLResponse('<p class="muted" style="font-size:12px">Type to search…</p>')
-    pattern = f"%{q.strip()}%"
-    stmt = (
-        select(Artist)
-        .where(Artist.name.ilike(pattern))
-        .where(Artist.id != canonical)
-        .order_by(Artist.name)
-        .limit(20)
-    )
-    artists = (await session.execute(stmt)).scalars().all()
-    if not artists:
-        return HTMLResponse('<p class="muted" style="font-size:12px">No matching artists.</p>')
-
-    track_counts: dict[str, int] = {}
-    for a in artists:
-        cnt = (await session.execute(
-            select(func.count()).select_from(Track).where(Track.artist_id == a.id)
-        )).scalar_one()
-        track_counts[a.id] = cnt
-
-    lines = []
-    for a in artists:
-        cnt = track_counts[a.id]
-        lines.append(
-            f'<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--b1)">'
-            f'<div style="flex:1;min-width:0">'
-            f'<div style="font-size:13px;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{a.name}</div>'
-            f'<div style="font-size:11px;color:var(--t3)">{cnt} track{"s" if cnt != 1 else ""}'
-            + (f' · MB: {a.musicbrainz_artist_id[:8]}…' if a.musicbrainz_artist_id else '')
-            + '</div>'
-            f'</div>'
-            f'<button class="btn btn-sm btn-ghost" style="white-space:nowrap"'
-            f' hx-post="/library/artists/{canonical}/merge/{a.id}"'
-            f' hx-target="#merge-artist-result"'
-            f' hx-swap="innerHTML"'
-            f' hx-confirm="Merge \'{a.name}\' into this artist? All their tracks and albums will be reassigned. This cannot be undone.">'
-            f'Merge in ←</button>'
-            f'</div>'
-        )
-    return HTMLResponse('<div style="margin-top:4px">' + ''.join(lines) + '</div>')
+    """Artists that could be merged into ``canonical``."""
+    rows = (await session.execute(
+        select(Artist, func.count(Track.id))
+        .outerjoin(Artist.tracks)
+        .where(Artist.id != canonical, *[Artist.name.icontains(w, autoescape=True) for w in q.split()[:8]])
+        .group_by(Artist.id).order_by(Artist.name).limit(20)
+    )).all() if q.strip() else []
+    return templates.TemplateResponse(request, "partials/merge_candidates.html", {
+        "q": q.strip(),
+        "candidates": [{
+            "title": artist.name,
+            "sub": f"{n} track{'' if n == 1 else 's'}",
+            "url": f"/library/artists/{canonical}/merge/{artist.id}",
+            "confirm": f"Move all albums and tracks by {artist.name} to this artist? This can't be undone.",
+        } for artist, n in rows],
+    })
 
 
 async def _owned_album_groups(session: AsyncSession, artist_id: str) -> list[dict]:
@@ -455,7 +509,6 @@ async def artist_mb_search(
     if artist is None:
         raise HTTPException(404)
     search_name = q.strip() or artist.name
-    safe_id = artist_id.replace(":", "_")
     try:
         import musicbrainzngs as _mb
         _mb.set_useragent("audioreap", "1.0")
@@ -476,11 +529,10 @@ async def artist_mb_search(
         return _error_badge(f"MB search failed: {exc}")
 
     if not candidates:
-        return HTMLResponse('<p class="muted" style="font-size:12px">No results.</p>')
+        return HTMLResponse('<p class="search-note">Nothing found.</p>')
 
     return templates.TemplateResponse(
-        request, "partials/artist_mb_candidates.html",
-        {"candidates": candidates, "input_id": f"artist-mb-id-{safe_id}"},
+        request, "partials/artist_mb_candidates.html", {"candidates": candidates},
     )
 
 
@@ -559,13 +611,7 @@ async def save_artist_image(
     # Trigger Navidrome rescan so the new image is picked up
     await _do_scans()
 
-    cache_bust = int(datetime.now(UTC).timestamp())
-    return HTMLResponse(
-        f'<img src="/library/artists/{artist_id}/image?v={cache_bust}" '
-        f'style="width:80px;height:80px;object-fit:cover;border-radius:8px;display:block;margin-bottom:6px" '
-        f'alt="{artist.name}">'
-        f'<p style="font-size:12px;color:var(--success)">✓ Artist image saved — Navidrome rescan triggered.</p>'
-    )
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 @router.post("/library/artists/{artist_id}/image/upload", response_class=HTMLResponse)
@@ -600,66 +646,4 @@ async def upload_artist_image(
     # Trigger Navidrome rescan so the new image is picked up
     await _do_scans()
 
-    cache_bust = int(datetime.now(UTC).timestamp())
-    return HTMLResponse(
-        f'<img src="/library/artists/{artist_id}/image?v={cache_bust}" '
-        f'style="width:80px;height:80px;object-fit:cover;border-radius:8px;display:block;margin-bottom:6px" '
-        f'alt="{artist.name}">'
-        f'<p style="font-size:12px;color:var(--success)">✓ Artist image saved — Navidrome rescan triggered.</p>'
-    )
-
-
-@router.get("/library/artists", response_class=HTMLResponse)
-async def library_artists_page(
-    request: Request,
-    q: str = "",
-    sort: str = "name",
-    view: str = "",
-    offset: int = Query(0, ge=0),
-    embed: bool = Query(False),
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    from sqlalchemy import func as _func
-
-    _artist_sort_map = {
-        "name":   (Artist.sort_name, Artist.name),
-        "tracks": (_func.count(Track.id.distinct()).desc(),),
-        "albums": (_func.count(Album.id.distinct()).desc(), Artist.sort_name),
-    }
-    sort_cols = _artist_sort_map.get(sort) or _artist_sort_map["name"]
-
-    stmt = (
-        select(
-            Artist,
-            _func.count(Track.id.distinct()).label("track_count"),
-            _func.count(Album.id.distinct()).label("album_count"),
-        )
-        .outerjoin(Artist.tracks)
-        .outerjoin(Track.album)
-        .group_by(Artist.id)
-        .order_by(*sort_cols, Artist.id)  # id tiebreak keeps pages disjoint
-        .offset(offset)
-        .limit(_LIST_PAGE + 1)
-    )
-    if q.strip():
-        stmt = stmt.where(Artist.name.ilike(f"%{q.strip()}%"))
-    rows = (await session.execute(stmt)).all()
-    has_more = len(rows) > _LIST_PAGE
-    artists = [
-        {"artist": r.Artist, "track_count": r.track_count, "album_count": r.album_count}
-        for r in rows[:_LIST_PAGE]
-    ]
-    view = _layout_view(request, view, "artist_view")
-    ctx = {"active": "library", "artists": artists, "q": q, "sort": sort, "view": view,
-           "offset": offset, "has_more": has_more, "next_offset": offset + _LIST_PAGE}
-    # embed=1: full view content for in-place loading on the /library page.
-    if embed:
-        resp = templates.TemplateResponse(request, "partials/view_artists.html", ctx)
-    # HTMX partial reload (search form / view toggle): only the list block.
-    elif request.headers.get("HX-Request"):
-        tmpl = "partials/artist_grid.html" if view == "grid" else "partials/artist_list.html"
-        resp = templates.TemplateResponse(request, tmpl, ctx)
-    else:
-        resp = templates.TemplateResponse(request, "library_artists.html", ctx)
-    resp.set_cookie("artist_view", view, max_age=365 * 24 * 3600, samesite="lax")
-    return resp
+    return HTMLResponse("", headers={"HX-Refresh": "true"})

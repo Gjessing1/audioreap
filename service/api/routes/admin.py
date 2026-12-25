@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from service import __version__
+from service.acquisition.queue import queue_health
 from service.config import settings
 from service.db.schema import AcquisitionJobRow
 from service.db.session import get_session
@@ -54,22 +54,7 @@ async def health_page(
     except Exception as exc:
         logger.debug("Navidrome ping failed: %s", exc)
 
-    redis_ok = False
-    worker_ok = False
-    try:
-        import redis.asyncio as aioredis
-        from datetime import timedelta
-        rc = aioredis.from_url(settings.redis_url)
-        await rc.ping()
-        redis_ok = True
-        hb = await rc.get("audioreap:worker:heartbeat")
-        if hb:
-            from datetime import datetime as _dt
-            hb_time = _dt.fromisoformat(hb.decode())
-            worker_ok = (_dt.utcnow() - hb_time) < timedelta(minutes=2)
-        await rc.aclose()
-    except Exception as exc:
-        logger.debug("worker heartbeat probe failed: %s", exc)
+    redis_ok, worker_ok = await queue_health()
 
     active_jobs = (
         await session.execute(
@@ -97,23 +82,22 @@ async def health_page(
 
 @router.post("/admin/update-ytdlp", response_class=HTMLResponse)
 async def admin_update_ytdlp(request: Request) -> HTMLResponse:
-    """Run pip install -U yt-dlp inside the container and report the result."""
-    import subprocess
+    """Update yt-dlp here and in the worker, which is the one that downloads."""
+    from service.library import maintenance
+    from service.providers import ytdlp_update
+
     try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            ["pip", "install", "-U", "yt-dlp"],
-            capture_output=True, text=True, timeout=120,
-        )
-        if result.returncode == 0:
-            # Extract the new version line from pip output
-            for line in (result.stdout + result.stderr).splitlines():
-                if "yt-dlp" in line.lower() and ("successfully installed" in line.lower() or "already" in line.lower()):
-                    return HTMLResponse(f'<span class="badge-ok">yt-dlp updated: {line.strip()}</span>')
-            return HTMLResponse('<span class="badge-ok">yt-dlp updated ✓</span>')
-        return _error_badge(f"pip failed (exit {result.returncode}): {result.stderr[:200]}")
+        before, after = await asyncio.to_thread(ytdlp_update.update)
     except Exception as exc:
         return _error_badge(f"Update failed: {exc}")
+    try:
+        await maintenance.enqueue("ytdlp")
+    except Exception as exc:
+        return _error_badge(f"Updated here, but the worker that downloads could not be reached: {exc}")
+    here = f"{after} is the newest" if before == after else f"Updated from {before} to {after}"
+    return HTMLResponse(
+        f'<span class="badge-ok">{here}. The worker is updating too: '
+        '<a href="/library/health#task-ytdlp">see how it goes</a></span>')
 
 
 def _admin_config_ctx(*, saved: bool = False) -> dict:

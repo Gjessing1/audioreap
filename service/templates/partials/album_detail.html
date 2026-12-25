@@ -1,252 +1,101 @@
-{% set ntracks = album.tracks|length %}
+{# One album: what it is, its tracks, and everything that changes it. The tracks come from
+   the database at once; the comparison with MusicBrainz replaces them when it is there. #}
+{% from "partials/media.html" import track_cover, icon, menu %}
 {% set aid = album.id | replace(':', '_') %}
-{% set cover_track = namespace(value=None) %}
-{% for t in album.tracks %}{% if t.file and cover_track.value is none %}{% set cover_track.value = t %}{% endif %}{% endfor %}
-
-<div class="card card-review" id="album-{{ aid }}">
-
-  {# ── Breadcrumbs ──────────────────────────────────────────────────────── #}
-  <nav class="crumbs" style="padding:8px 12px 0">
-    <a href="/library">Library</a><span class="crumb-sep">›</span>
-    <a hx-get="/library/albums/list"
-       hx-target="#album-list"
-       hx-swap="innerHTML"
-       hx-push-url="/library/albums">Albums</a><span class="crumb-sep">›</span>
-    <a href="/library/artists/{{ album.artist.id }}">{{ album.artist.name }}</a><span class="crumb-sep">›</span>
-    <span class="crumb-cur">{{ album.title }}</span>
-  </nav>
-
-  {# ── Album header ──────────────────────────────────────────────────────── #}
-  <div class="rv-header">
-    <div class="rv-art rv-art--lg" style="cursor:pointer;position:relative"
-         onclick="togglePanel('album-art-panel-{{ aid }}')">
-      {% if cover_track.value %}
-      <img src="/library/tracks/{{ cover_track.value.id }}/cover-art?size=144"
-           onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"
-           style="width:100%;height:100%;object-fit:cover;border-radius:inherit" alt="">
-      <div style="display:none;width:100%;height:100%;align-items:center;justify-content:center;color:var(--t4);font-size:20px">♪</div>
-      {% else %}
-      <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--t4);font-size:20px">♪</div>
-      {% endif %}
-      <div class="rv-art-change" style="pointer-events:none">change</div>
+{% set linked = album.mb_release_group_id or album.musicbrainz_release_id %}
+{% set mb_url = 'https://musicbrainz.org/' ~ ('release/' ~ album.musicbrainz_release_id if album.musicbrainz_release_id else 'release-group/' ~ album.mb_release_group_id) %}
+<article class="album" id="album-{{ aid }}">
+  <header class="album-head">
+    <button type="button" class="cover cover--lg" data-sheet-open="cover-sheet-{{ aid }}" aria-label="Change cover">
+      {% if cover_track %}<img src="/library/tracks/{{ cover_track.id }}/cover-art?size=256" alt="" onerror="artFallback(this)">{% endif %}
+    </button>
+    <div class="album-head__text">
+      <h2 class="album-head__title">{{ album.title }}</h2>
+      <a href="/library/artists/{{ album.artist.id }}">{{ album.artist.name }}</a>
+      <p class="muted">{% if album.year %}{{ album.year }} · {% endif %}{{ owned_count }} track{{ '' if owned_count == 1 else 's' }}{% if minutes %} · {{ minutes }} min{% endif %}</p>
     </div>
-    <div class="rv-info">
-      <div class="rv-badges">
-        {% if album.musicbrainz_release_id or album.mb_release_group_id %}
-        <span class="badge badge-done">MB ✓</span>
-        {% if album.musicbrainz_release_id %}
-        <a href="https://musicbrainz.org/release/{{ album.musicbrainz_release_id }}"
-           target="_blank" class="badge badge-queued" style="text-decoration:none">↗ MB</a>
-        {% else %}
-        <a href="https://musicbrainz.org/release-group/{{ album.mb_release_group_id }}"
-           target="_blank" class="badge badge-queued" style="text-decoration:none">↗ MB</a>
-        {% endif %}
-        {% endif %}
-        <span class="badge badge-queued">{{ ntracks }} track{% if ntracks != 1 %}s{% endif %}</span>
-        {% if saved %}<span class="badge badge-done">Saved ✓</span>{% endif %}
-      </div>
-      <div style="font-size:13px;color:var(--t2);margin-top:4px">{{ album.artist.name }}</div>
-    </div>
-  </div>
+    {% call menu('More for this album') %}
+    {% if linked %}<a href="{{ mb_url }}" target="_blank" rel="noopener">See on MusicBrainz</a>{% endif %}
+    <button type="button" data-open="album-edit-{{ aid }}">Edit album</button>
+    <button type="button" class="text-danger" hx-delete="/library/albums/{{ album.id }}?leave=1" hx-swap="none"
+            hx-confirm="Move all {{ owned_count }} tracks of {{ album.title }} to Trash?" data-confirm-action-label="Move to Trash" data-feedback-working="Moving…">Move album to Trash</button>
+    {% endcall %}
+  </header>
 
-  {# ── Cover art panel ─────────────────────────────────────────────────────── #}
-  <div id="album-art-panel-{{ aid }}" class="hidden" style="padding:10px 4px;border-bottom:1px solid var(--b1)">
-    {# Quick actions #}
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
-      {% if album.musicbrainz_release_id or album.mb_release_group_id %}
-      <span class="fetch-art-btn">
-        <button class="btn btn-sm btn-ghost"
-                hx-post="/library/albums/{{ album.id }}/cover/fetch"
-                hx-target="closest .fetch-art-btn"
-                hx-swap="innerHTML" style="font-size:12px">
-          Fetch from MusicBrainz
-          <span class="htmx-indicator"><span class="spinner"></span></span>
-        </button>
-      </span>
-      {% endif %}
-      <form hx-post="/library/albums/{{ album.id }}/cover/upload"
-            hx-target="#album-art-upload-result-{{ aid }}"
-            hx-swap="innerHTML"
-            hx-encoding="multipart/form-data"
-            style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-        <label style="font-size:12px;color:var(--t3)">Upload (≥ 300×300):</label>
-        <input type="file" name="cover" accept="image/*"
-               style="font-size:12px;max-width:180px"
-               onchange="this.closest('form').dispatchEvent(new Event('submit'))">
-        <span id="album-art-upload-result-{{ aid }}"></span>
+  <section aria-label="Tracks">
+    <div id="album-tracks-{{ aid }}">{% with local_only=True %}{% include "partials/album_tracklist.html" %}{% endwith %}</div>
+    {% if linked %}
+    <p class="search-note" role="status" hx-get="/library/albums/{{ album.id }}/tracklist" hx-trigger="load" hx-target="#album-tracks-{{ aid }}"
+       hx-on::after-request="this.remove()"><span class="spinner"></span> Comparing with MusicBrainz…</p>
+    {% endif %}
+  </section>
+
+  <details class="fold" id="album-edit-{{ aid }}">
+    <summary>Edit album</summary>
+    <div class="fold__body">
+      <form class="edit-form" hx-post="/library/albums/{{ album.id }}/update-meta" hx-target="#album-{{ aid }}" hx-swap="outerHTML">
+        <div class="field-pair field-pair--year">
+          <label class="field"><span class="field__label">Title</span><input class="rv-input" name="title" value="{{ album.title }}" autocomplete="off" required></label>
+          <label class="field"><span class="field__label">Year</span><input class="rv-input" name="year" type="number" value="{{ album.year or '' }}" autocomplete="off"></label>
+        </div>
+        <p class="field__help">Saving writes title, artist and year to every file, which also joins an album that shows up in pieces.</p>
+        <button type="submit" class="btn">Save</button>
+      </form>
+      <form class="edit-form" hx-post="/library/albums/{{ album.id }}/set-genre" hx-target="#album-genre-result-{{ aid }}">
+        <label class="field"><span class="field__label">Genre of all tracks</span><input class="rv-input" name="genre" value="{{ genre }}" autocomplete="off"></label>
+        <button type="submit" class="btn btn-tonal">Set genre</button>
+        <div id="album-genre-result-{{ aid }}" role="status"></div>
       </form>
     </div>
-    {# Search #}
-    <div style="font-size:12px;color:var(--t3);margin-bottom:6px;font-weight:600;">Search for cover art</div>
-    <form hx-get="/art/search"
-          hx-target="#album-art-results-{{ aid }}"
-          hx-swap="innerHTML"
-          hx-indicator="#album-art-spin-{{ aid }}"
-          style="display:flex;gap:6px;margin-bottom:8px">
-      <input class="rv-input" name="q"
-             value="{{ album.artist.name }} {{ album.title }}"
-             placeholder="Artist Album…" style="flex:1;font-size:12px">
-      {% if album.musicbrainz_release_id %}
-      <input type="hidden" name="release_id" value="{{ album.musicbrainz_release_id }}">
-      {% elif album.mb_release_group_id %}
-      <input type="hidden" name="release_group_id" value="{{ album.mb_release_group_id }}">
-      {% endif %}
-      <input type="hidden" name="apply_url" value="/library/albums/{{ album.id }}/apply-art">
-      <input type="hidden" name="result_target" value="#album-art-apply-status-{{ aid }}">
-      <input type="hidden" name="page_key" value="album_{{ aid }}">
-      <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px">
-        Search <span id="album-art-spin-{{ aid }}" class="htmx-indicator"><span class="spinner"></span></span>
-      </button>
-    </form>
-    <div id="album-art-results-{{ aid }}"></div>
-    <div id="album-art-apply-status-{{ aid }}" style="font-size:12px;margin-top:4px"></div>
-  </div>
+  </details>
 
-  {# ── Edit album metadata ───────────────────────────────────────────────── #}
-  <form class="rv-form" style="padding-top:0;border-top:1px solid var(--b1)"
-        hx-post="/library/albums/{{ album.id }}/update-meta"
-        hx-target="#album-{{ aid }}"
-        hx-swap="outerHTML">
-    <div class="rv-grid" style="grid-template-columns:1fr 80px;gap:10px 12px">
-      <div class="rv-field" style="grid-column:1">
-        <label class="rv-label">Album title</label>
-        <input class="rv-input" name="title" value="{{ album.title }}" autocomplete="off">
-      </div>
-      <div class="rv-field">
-        <label class="rv-label">Year</label>
-        <input class="rv-input" name="year" type="number" value="{{ album.year or '' }}" autocomplete="off">
-      </div>
-    </div>
-    {# Genre for all tracks #}
-    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <form hx-post="/library/albums/{{ album.id }}/set-genre"
-            hx-target="#album-genre-result-{{ aid }}"
-            hx-swap="innerHTML"
-            style="display:flex;gap:6px;align-items:center;flex:1;min-width:0">
-        <label class="rv-label" style="white-space:nowrap;margin-bottom:0">Genre (all tracks)</label>
-        <input class="rv-input" name="genre" autocomplete="off" style="flex:1;min-width:80px"
-               placeholder="e.g. Rock" value="{{ album.tracks[0].genre if album.tracks and album.tracks[0].genre else '' }}">
-        <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px;white-space:nowrap">Set all</button>
-      </form>
-      <span id="album-genre-result-{{ aid }}" style="font-size:12px"></span>
-    </div>
-    <div class="rv-actions">
-      <button type="submit" class="btn rv-approve" style="height:36px;font-size:13px">Save album</button>
-      <button type="button" class="btn btn-sm btn-ghost"
-              hx-post="/library/albums/{{ album.id }}/update-meta"
-              hx-include="[name='title'], [name='year']"
-              hx-target="#album-{{ aid }}"
-              hx-swap="outerHTML"
-              title="Rewrite album, albumartist and year tags on all track files (fixes Navidrome album splits)"
-              style="font-size:12px">Fix file tags</button>
-      {% if album.mb_release_group_id or album.musicbrainz_release_id %}
-      <button type="button" class="btn btn-sm btn-ghost"
-              hx-post="/library/albums/{{ album.id }}/fix-discs"
-              hx-target="#fix-discs-result-{{ aid }}"
-              hx-swap="innerHTML"
-              hx-indicator="this"
-              hx-confirm="Re-number tracks per disc from the MusicBrainz tracklist? Files are renamed to the disc-aware layout."
-              title="Multi-disc repair: writes disc + per-disc track numbers from MusicBrainz (fixes duplicate track numbers when one album spans several discs)"
-              style="font-size:12px">Fix discs (MB)
-        <span class="htmx-indicator"><span class="spinner"></span></span></button>
-      {% endif %}
-      <button type="button" class="btn btn-sm btn-ghost"
-              hx-delete="/library/albums/{{ album.id }}"
-              hx-target="#album-{{ aid }}"
-              hx-swap="outerHTML swap:0.3s"
-              hx-confirm="Trash all tracks in this album?"
-              style="color:var(--danger)">Delete album</button>
-      <button type="button" class="btn btn-sm rv-reject"
-              hx-get="/library/albums/list"
-              hx-target="#album-list"
-              hx-swap="innerHTML"
-              hx-push-url="/library/albums">Close</button>
-    </div>
-    <div id="fix-discs-result-{{ aid }}" style="font-size:12px"></div>
-  </form>
-
-  {# ── Link MusicBrainz ─────────────────────────────────────────────────── #}
-  {% set is_linked = album.mb_release_group_id or album.musicbrainz_release_id %}
-  <div style="border-top:1px solid var(--b1);padding:10px 16px">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <span style="font-size:12px;color:var(--t4);font-weight:600;">MusicBrainz</span>
-      {% if is_linked %}
-      <span style="font-size:12px;color:var(--success)">✓ {{ album.title }}{% if album.year %} ({{ album.year }}){% endif %}</span>
-      {% if album.musicbrainz_release_id %}
-      <a href="https://musicbrainz.org/release/{{ album.musicbrainz_release_id }}"
-         target="_blank" style="font-size:12px">↗</a>
-      {% elif album.mb_release_group_id %}
-      <a href="https://musicbrainz.org/release-group/{{ album.mb_release_group_id }}"
-         target="_blank" style="font-size:12px">↗</a>
-      {% endif %}
-      {% else %}
-      <span style="font-size:12px;color:var(--t3)">Not linked</span>
-      {% endif %}
-      <button class="btn btn-sm btn-ghost"
-              onclick="document.getElementById('mb-link-panel-{{ aid }}').classList.toggle('hidden')"
-              style="font-size:12px;margin-left:auto">
-        {% if is_linked %}Re-link{% else %}Link ↗{% endif %}
-      </button>
-    </div>
-    <div id="mb-link-panel-{{ aid }}" class="hidden" style="margin-top:8px">
-      <form hx-get="/library/albums/{{ album.id }}/mb-link-search"
-            hx-target="#mb-link-results-{{ aid }}"
-            hx-swap="innerHTML"
-            hx-trigger="submit, input changed delay:600ms from:#mb-link-q-{{ aid }}"
-            style="display:flex;gap:6px;margin-bottom:8px">
-        <input id="mb-link-q-{{ aid }}" name="q" type="search" class="rv-input"
-               value="{{ album.artist.name }} {{ album.title }}"
-               placeholder="Artist Album…" style="flex:1;font-size:12px"
-               autofocus>
-        <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px">Search</button>
+  <details class="fold">
+    <summary>MusicBrainz: {{ 'linked' if linked else 'not linked' }}</summary>
+    <div class="fold__body">
+      <form class="search-line" hx-get="/library/albums/{{ album.id }}/mb-link-search" hx-target="#mb-link-results-{{ aid }}">
+        <input name="q" type="search" class="rv-input" value="{{ album.artist.name }} {{ album.title }}" aria-label="Search MusicBrainz for this album" autocomplete="off">
+        <button type="submit" class="btn btn-tonal">Search</button>
       </form>
       <div id="mb-link-results-{{ aid }}"></div>
-    </div>
-  </div>
-
-  {# ── Track list (unified: owned + MB-canonical status + missing in one list) #}
-  <div style="border-top:1px solid var(--b1);padding:14px 16px">
-    <div class="section-title" style="margin:0 0 10px;display:flex;align-items:center;gap:8px">
-      Tracks
-      {% if album.mb_release_group_id or album.musicbrainz_release_id %}
-      <span id="album-mb-spin-{{ aid }}" class="muted" style="font-size:12px;font-weight:400;text-transform:none;letter-spacing:0">
-        <span class="spinner" style="width:9px;height:9px"></span> checking MusicBrainz…
-      </span>
+      {% if linked %}
+      <p class="field__help">Track numbers wrong because the album has several discs?
+        <button type="button" class="link-btn" hx-post="/library/albums/{{ album.id }}/fix-discs" hx-target="#fix-discs-result-{{ aid }}"
+                hx-confirm="Number the tracks per disc, as MusicBrainz lists them? The files are renamed." data-confirm-action-label="Number per disc">Number them per disc</button></p>
+      <div id="fix-discs-result-{{ aid }}" role="status"></div>
       {% endif %}
     </div>
-    {# Owned tracks render instantly from the DB — no wait on MusicBrainz, and
-       they still show if MB is down. The MB reconciliation (status / missing /
-       canonical order) loads in the background and replaces this list. #}
-    <div id="album-tracks-{{ aid }}">
-      {% with local_only=True %}{% include "partials/album_tracklist.html" %}{% endwith %}
-    </div>
-    {% if album.mb_release_group_id or album.musicbrainz_release_id %}
-    <div hx-get="/library/albums/{{ album.id }}/tracklist"
-         hx-trigger="load"
-         hx-target="#album-tracks-{{ aid }}"
-         hx-swap="innerHTML"
-         hx-on::after-request="var s=document.getElementById('album-mb-spin-{{ aid }}'); if(s) s.remove()"
-         style="display:none"></div>
-    {% endif %}
+  </details>
 
-    {# Merge with another album #}
-    <div style="margin-top:12px">
-      <button class="btn btn-sm btn-ghost"
-              onclick="document.getElementById('merge-panel-{{ aid }}').classList.toggle('hidden')"
-              style="font-size:12px">Merge another album into this one</button>
-      <div id="merge-panel-{{ aid }}" class="hidden" style="margin-top:8px">
-        <form hx-get="/library/albums/merge-candidates?canonical={{ album.id }}"
-              hx-trigger="input changed delay:400ms from:#merge-q-{{ aid }}"
-              hx-target="#merge-results-{{ aid }}"
-              hx-include="#merge-q-{{ aid }}">
-          <input id="merge-q-{{ aid }}" name="q" type="search" class="rv-input"
-                 placeholder="Find album to merge into this one…" style="margin-bottom:8px">
-        </form>
-        <div id="merge-results-{{ aid }}" class="muted" style="font-size:12px">
-          Type to search…
-        </div>
-      </div>
+  <details class="fold">
+    <summary>Merge another album into this one</summary>
+    <div class="fold__body">
+      <input name="q" type="search" class="rv-input" placeholder="Find an album" aria-label="Find an album to merge into this one" autocomplete="off"
+             hx-get="/library/albums/merge-candidates?canonical={{ album.id }}" hx-trigger="input changed delay:400ms" hx-target="#merge-results-{{ aid }}">
+      <div id="merge-results-{{ aid }}" role="status"></div>
     </div>
-  </div>
+  </details>
 
-</div>
+  <dialog class="sheet" id="cover-sheet-{{ aid }}" aria-labelledby="cover-title-{{ aid }}">
+    <div class="sheet__bar"><h2 id="cover-title-{{ aid }}">Cover</h2>
+      <button type="button" class="icon-btn" data-sheet-close aria-label="Close">{{ icon('close') }}</button></div>
+    <div class="sheet__body">
+      {% if linked %}
+      <button type="button" class="btn btn-tonal" hx-post="/library/albums/{{ album.id }}/cover/fetch" hx-target="#cover-status-{{ aid }}">Get it from MusicBrainz</button>
+      {% endif %}
+      <form hx-post="/library/albums/{{ album.id }}/cover/upload" hx-target="#cover-status-{{ aid }}" hx-encoding="multipart/form-data" hx-trigger="change">
+        <label class="field"><span class="field__label">Your own picture, at least 300×300</span><input type="file" name="cover" accept="image/*"></label>
+      </form>
+      <form class="search-line" hx-get="/art/search" hx-target="#cover-results-{{ aid }}">
+        <input class="rv-input" type="search" name="q" value="{{ album.artist.name }} {{ album.title }}" aria-label="Search for a cover" autocomplete="off">
+        {% if album.musicbrainz_release_id %}<input type="hidden" name="release_id" value="{{ album.musicbrainz_release_id }}">
+        {% elif album.mb_release_group_id %}<input type="hidden" name="release_group_id" value="{{ album.mb_release_group_id }}">{% endif %}
+        <input type="hidden" name="apply_url" value="/library/albums/{{ album.id }}/apply-art">
+        <input type="hidden" name="result_target" value="#cover-status-{{ aid }}">
+        <input type="hidden" name="page_key" value="album_{{ aid }}">
+        <button type="submit" class="btn btn-tonal">Search</button>
+      </form>
+      <div id="cover-status-{{ aid }}" role="status"></div>
+      <div id="cover-results-{{ aid }}"></div>
+    </div>
+  </dialog>
+</article>

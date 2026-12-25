@@ -1,223 +1,67 @@
 {% extends "base.html" %}
+{% from "partials/media.html" import track_cover, play_button, icon %}
 {% block title %}{{ artist.name }} — audioreap{% endblock %}
-
 {% set back_url = "/library/artists" %}
 {% block heading %}{{ artist.name }}{% endblock %}
 {% block content %}
 <div data-ptr-reload></div>
-
-{# ── Artist header with image ─────────────────────────────────────────── #}
-<div style="display:flex;gap:16px;align-items:flex-start;margin-bottom:20px">
-  <div id="artist-img-wrap" style="flex-shrink:0">
-    <img src="/library/artists/{{ artist.id }}/image?size=256"
-         style="width:80px;height:80px;object-fit:cover;border-radius:10px;display:block"
-         onerror="this.style.display='none';document.getElementById('artist-img-placeholder').style.display='flex'"
-         alt="{{ artist.name }}">
-    <div id="artist-img-placeholder"
-         style="display:none;width:80px;height:80px;border-radius:10px;background:var(--b1);align-items:center;justify-content:center;font-size:28px;color:var(--t4)">♪</div>
-  </div>
-  <div style="flex:1;min-width:0">
-    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:2px">
-      {% if artist.sort_name and artist.sort_name != artist.name %}
-      <span style="font-size:13px;color:var(--t3)">{{ artist.sort_name }}</span>
-      {% endif %}
-      {% if artist.musicbrainz_artist_id %}
-      <a href="https://musicbrainz.org/artist/{{ artist.musicbrainz_artist_id }}"
-         target="_blank" class="badge badge-queued" style="text-decoration:none;font-size:12px">↗ MB</a>
-      {% endif %}
-    </div>
-    <div style="font-size:13px;color:var(--t3);margin-bottom:8px">
-      {{ total_tracks }} track{% if total_tracks != 1 %}s{% endif %} owned
-      · <a href="/library/browse?q={{ artist.name|urlencode }}" style="color:var(--accent)">Browse tracks</a>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn btn-sm btn-ghost" style="font-size:12px"
-              onclick="togglePanel('artist-edit-panel','artist-img-panel')">
-        Edit artist
-      </button>
-      <button class="btn btn-sm btn-ghost" style="font-size:12px"
-              onclick="togglePanel('artist-img-panel','artist-edit-panel')">
-        Change image
-      </button>
+<header class="artist-head">
+  <button type="button" class="avatar avatar--lg" data-sheet-open="picture-sheet" aria-label="Change picture">{{ artist.name[:1]|upper }}<img src="/library/artists/{{ artist.id }}/image?size=256" alt="" onerror="artFallback(this)"></button>
+  <div class="artist-head__text">
+    <h2 class="artist-head__name">{{ artist.name }}</h2>
+    <p class="muted"><a href="/library/browse?q={{ artist.name|urlencode }}">{{ total_tracks }} track{{ '' if total_tracks == 1 else 's' }}</a>
+      {%- if artist.musicbrainz_artist_id %} · <a href="https://musicbrainz.org/artist/{{ artist.musicbrainz_artist_id }}" target="_blank" rel="noopener">MusicBrainz</a>{% endif %}</p>
+    <div class="artist-head__actions">
+      <button type="button" class="btn btn-sm btn-tonal" data-sheet-open="artist-sheet">Edit artist</button>
       {% if total_tracks == 0 %}
-      <form hx-post="/library/artists/{{ artist.id }}/delete"
-            hx-confirm="Delete empty artist '{{ artist.name }}'?"
-            style="display:contents">
-        <button type="submit" class="btn btn-sm" style="font-size:12px;background:var(--danger,#f87171);color:#fff;border-color:var(--danger,#f87171)">
-          Delete artist
-        </button>
-      </form>
+      <button type="button" class="btn btn-sm btn-danger" hx-post="/library/artists/{{ artist.id }}/delete" hx-confirm="Remove {{ artist.name }}? There is no music left by this artist.">Remove artist</button>
       {% endif %}
     </div>
-    {% if visibility_on and artist_location != 'none' %}
-    {# Shared vs private library — moves the artist's folders between the two
-       roots (service/library/visibility.py). New acquisitions follow. #}
-    <div class="artist-vis">
-      <span class="rv-vis-label">Visible to</span>
-      <span class="rv-vis-fixed">
-        {%- if artist_location == 'private' %}Only me
-        {%- elif artist_location == 'both' %}Split across both libraries
-        {%- else %}Everyone{% endif -%}
-      </span>
-      {% if artist_location != 'private' %}
-      <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px"
-              hx-post="/library/artists/{{ artist.id }}/visibility"
-              hx-vals='{"visibility": "private"}'
-              hx-target="#artist-vis-result"
-              hx-confirm="Move {{ artist.name }} to the private library? Other Navidrome users stop seeing them; new downloads by this artist land there too.">
-        {{ 'Move all to private' if artist_location == 'both' else 'Make private' }}
-      </button>
-      {% endif %}
-      {% if artist_location != 'shared' %}
-      <button type="button" class="btn btn-sm btn-ghost" style="font-size:12px"
-              hx-post="/library/artists/{{ artist.id }}/visibility"
-              hx-vals='{"visibility": "shared"}'
-              hx-target="#artist-vis-result"
-              hx-confirm="Move {{ artist.name }} to the shared library? Every Navidrome user will see them.">
-        {{ 'Move all to shared' if artist_location == 'both' else 'Make shared' }}
-      </button>
-      {% endif %}
-      <span id="artist-vis-result" style="font-size:12px"></span>
-    </div>
-    {% endif %}
   </div>
-</div>
+</header>
 
-{# ── Artist edit panel ──────────────────────────────────────────────────── #}
-<div id="artist-edit-panel" class="hidden"
-     style="background:var(--b1);border:1px solid var(--b2);border-radius:8px;padding:12px 16px;margin-bottom:16px">
-  <div style="font-size:12px;font-weight:600;color:var(--t3);margin-bottom:10px">
-    Edit artist
-  </div>
-  <form hx-post="/library/artists/{{ artist.id }}/update"
-        style="display:flex;flex-direction:column;gap:8px">
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <div style="flex:1;min-width:150px">
-        <label style="font-size:12px;color:var(--t3);display:block;margin-bottom:3px">Name</label>
-        <input class="rv-input" name="name" value="{{ artist.name }}" autocomplete="off" style="width:100%">
-      </div>
-      <div style="flex:1;min-width:150px">
-        <label style="font-size:12px;color:var(--t3);display:block;margin-bottom:3px">Sort name</label>
-        <input class="rv-input" name="sort_name" value="{{ artist.sort_name or '' }}" autocomplete="off" style="width:100%">
-      </div>
-    </div>
-    <div>
-      <label style="font-size:12px;color:var(--t3);display:block;margin-bottom:3px">MusicBrainz Artist ID</label>
-      <div style="display:flex;gap:6px;align-items:center">
-        <input class="rv-input" name="musicbrainz_artist_id" id="artist-mb-id-{{ artist.id|replace(':','_') }}"
-               value="{{ artist.musicbrainz_artist_id or '' }}"
-               placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" style="flex:1;font-size:12px">
-        <button type="button" class="btn btn-sm btn-ghost"
-                hx-get="/library/artists/{{ artist.id }}/mb-search"
-                hx-vals="js:{q: document.querySelector('[name=name]').value}"
-                hx-target="#artist-mb-results-{{ artist.id|replace(':','_') }}"
-                hx-swap="innerHTML"
-                title="Search MusicBrainz for this artist">
-          Lookup
-        </button>
-      </div>
-      <div id="artist-mb-results-{{ artist.id|replace(':','_') }}" style="margin-top:6px"></div>
-    </div>
-    <div style="display:flex;gap:8px">
-      <button type="submit" class="btn btn-sm">Save</button>
-      <button type="button" class="btn btn-sm btn-ghost"
-              onclick="document.getElementById('artist-edit-panel').classList.add('hidden')">Cancel</button>
-    </div>
-  </form>
-
-  {# Merge panel #}
-  <div style="margin-top:14px;border-top:1px solid var(--b2);padding-top:12px">
-    <button class="btn btn-sm btn-ghost"
-            onclick="document.getElementById('artist-merge-panel').classList.toggle('hidden')"
-            style="font-size:12px">Merge another artist into this one</button>
-    <div id="artist-merge-panel" class="hidden" style="margin-top:8px">
-      <form hx-get="/library/artists/merge-candidates?canonical={{ artist.id }}"
-            hx-trigger="input changed delay:400ms from:#artist-merge-q"
-            hx-target="#artist-merge-results"
-            hx-include="#artist-merge-q">
-        <input id="artist-merge-q" name="q" type="search" class="rv-input"
-               placeholder="Find artist to merge into this one…" style="margin-bottom:8px">
-      </form>
-      <div id="artist-merge-results" class="muted" style="font-size:12px">Type to search…</div>
-      <div id="merge-artist-result" style="margin-top:6px;font-size:12px"></div>
-    </div>
-  </div>
+{% if visibility_on and artist_location != 'none' %}
+{# Moves the artist's folders between the two libraries; new downloads follow. #}
+<div class="artist-vis">
+  <span>Visible to <strong>{{ {'private': 'only you', 'both': 'everyone in part, and you'}.get(artist_location, 'everyone') }}</strong></span>
+  {% if artist_location != 'private' %}
+  <button type="button" class="btn btn-sm btn-text" hx-post="/library/artists/{{ artist.id }}/visibility" hx-vals='{"visibility": "private"}' hx-target="#artist-vis-result"
+          hx-confirm="Move {{ artist.name }} to your private library? Other Navidrome users stop seeing them, and new downloads go there too." data-confirm-action-label="Move">{{ 'Move all to private' if artist_location == 'both' else 'Make private' }}</button>
+  {% endif %}
+  {% if artist_location != 'shared' %}
+  <button type="button" class="btn btn-sm btn-text" hx-post="/library/artists/{{ artist.id }}/visibility" hx-vals='{"visibility": "shared"}' hx-target="#artist-vis-result"
+          hx-confirm="Move {{ artist.name }} to the shared library? Every Navidrome user will see them." data-confirm-action-label="Move">{{ 'Move all to shared' if artist_location == 'both' else 'Share' }}</button>
+  {% endif %}
+  <span id="artist-vis-result" role="status"></span>
 </div>
-
-{# ── Artist image search panel ──────────────────────────────────────────── #}
-<div id="artist-img-panel" class="hidden"
-     style="background:var(--b1);border:1px solid var(--b2);border-radius:8px;padding:12px 16px;margin-bottom:16px">
-  {# Upload your own image — saved as artist.jpg, always wins over auto-fetched #}
-  <form hx-post="/library/artists/{{ artist.id }}/image/upload"
-        hx-target="#artist-img-wrap"
-        hx-swap="innerHTML"
-        hx-encoding="multipart/form-data"
-        style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-    <label style="font-size:12px;color:var(--t3)">Upload (≥ 300×300):</label>
-    <input type="file" name="image" accept="image/*"
-           style="font-size:12px;max-width:200px"
-           onchange="this.closest('form').dispatchEvent(new Event('submit'))">
-  </form>
-  <div style="font-size:12px;font-weight:600;color:var(--t3);margin-bottom:8px">
-    Search for artist image (Deezer) — click an image to select, then Save
-  </div>
-  {# Search row — GET request populates the results div #}
-  <div style="display:flex;gap:8px;margin-bottom:8px">
-    <input class="rv-input" id="artist-img-q" value="{{ artist.name }}" autocomplete="off" style="flex:1">
-    <button type="button" class="btn btn-sm btn-ghost"
-            hx-get="/library/artists/{{ artist.id }}/image-search"
-            hx-vals="js:{q: document.getElementById('artist-img-q').value}"
-            hx-target="#artist-img-results"
-            hx-swap="innerHTML">
-      Search
-    </button>
-    <button type="button" class="btn btn-sm btn-ghost"
-            onclick="document.getElementById('artist-img-panel').classList.add('hidden')">✕</button>
-  </div>
-  {# Results + save form (image_url injected by clicking a thumbnail) #}
-  <form hx-post="/library/artists/{{ artist.id }}/save-artist-image"
-        hx-target="#artist-img-wrap"
-        hx-swap="innerHTML">
-    <div id="artist-img-results"></div>
-  </form>
-</div>
+{% endif %}
 
 {% if albums_list %}
-<div class="section-title">Owned</div>
+<h2 class="section-title section-title--spaced">In your library</h2>
 {% for entry in albums_list %}
-<div class="card" data-play-scope style="flex-direction:column;align-items:stretch;gap:6px;padding:12px 14px">
-  {% if entry.album %}
-  <div style="font-weight:600;display:flex;align-items:center;gap:8px">
-    <a href="/library/albums/{{ entry.album.id }}/detail"
-       hx-get="/library/albums/{{ entry.album.id }}/detail"
-       hx-target="#album-list"
-       hx-swap="innerHTML"
-       style="color:inherit;text-decoration:none">{{ entry.album.title }}</a>
-    {% if entry.album.year %}<span style="font-size:12px;color:var(--t3)">{{ entry.album.year }}</span>{% endif %}
-    <span style="font-size:12px;color:var(--t3);margin-left:auto">{{ entry.tracks|length }} tracks</span>
+<details class="owned-album" data-play-scope{% if albums_list|length == 1 %} open{% endif %}>
+  <summary>
+    {{ track_cover(entry.tracks[0].id if entry.tracks else none, 'cover--md', 96) }}
+    <span class="list-row__text"><span class="list-row__title">{{ entry.album.title if entry.album else 'Singles' }}</span>
+      <span class="list-row__sub">{% if entry.album and entry.album.year %}{{ entry.album.year }} · {% endif %}{{ entry.tracks|length }} track{{ '' if entry.tracks|length == 1 else 's' }}</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span>
+  </summary>
+  {% if entry.album %}<a class="btn btn-sm btn-tonal owned-album__open" href="/library/albums/{{ entry.album.id }}">Open album</a>{% endif %}
+  <div class="track-list">
+    {% for t in entry.tracks %}
+    {% set safe_tid = t.id | replace(':', '_') %}
+    <div class="track-row" id="browse-{{ safe_tid }}">
+      <span class="track-row__number">{{ t.track_number or '' }}</span>
+      <span class="track-row__text"><span class="track-row__title">{{ t.title }}</span>
+        {% if t.file and t.file.bitrate_kbps %}<span class="track-row__sub">{{ t.file.codec }} {{ t.file.bitrate_kbps }}k</span>{% endif %}</span>
+      <span class="track-row__end">
+        {% if t.file %}{{ play_button(t.id, t.title) }}{% endif %}
+        <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#browse-{{ safe_tid }}" hx-swap="outerHTML" aria-label="Edit {{ t.title }}">{{ icon('edit') }}</button>
+      </span>
+    </div>
+    {% endfor %}
   </div>
-  {% else %}
-  <div style="font-weight:600;color:var(--t3)">Singles</div>
-  {% endif %}
-  {% for t in entry.tracks %}
-  {% set safe_tid = t.id | replace(':', '_') %}
-  <div id="browse-{{ safe_tid }}"
-       style="border-top:1px solid var(--b1);display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px">
-    <span style="width:22px;text-align:right;color:var(--t3);flex-shrink:0;font-size:12px">{{ t.track_number or '' }}</span>
-    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.title }}</span>
-    {% if t.file %}
-    <span style="color:var(--t3);font-size:12px;white-space:nowrap">{{ t.file.codec }}{% if t.file.bitrate_kbps %} {{ t.file.bitrate_kbps }}k{% endif %}</span>
-    <button class="play-btn" data-id="{{ t.id }}"
-            onclick="playTrack('{{ t.id }}','{{ t.title|e }}')" title="Play">▶</button>
-    {% endif %}
-    <button class="btn btn-sm btn-ghost"
-            hx-get="/library/tracks/{{ t.id }}/edit-card"
-            hx-target="#browse-{{ safe_tid }}"
-            hx-swap="outerHTML"
-            style="font-size:12px;padding:2px 6px;flex-shrink:0">Edit</button>
-  </div>
-  {% endfor %}
-</div>
+</details>
 {% endfor %}
 {% endif %}
 
@@ -232,9 +76,47 @@
 <p class="search-note">This artist is not linked to MusicBrainz yet. <a href="/acquire?q={{ artist.name|urlencode }}">Search for {{ artist.name }}</a></p>
 {% endif %}
 
-<div id="album-list" style="display:none"></div>
-{% endblock %}
+<dialog class="sheet" id="artist-sheet" aria-labelledby="artist-sheet-title">
+  <div class="sheet__bar"><h2 id="artist-sheet-title">Edit artist</h2>
+    <button type="button" class="icon-btn" data-sheet-close aria-label="Close">{{ icon('close') }}</button></div>
+  <div class="sheet__body">
+    <form class="edit-form" hx-post="/library/artists/{{ artist.id }}/update">
+      <label class="field"><span class="field__label">Name</span><input class="rv-input" id="artist-name" name="name" value="{{ artist.name }}" autocomplete="off" required></label>
+      <label class="field"><span class="field__label">Sorted as</span><input class="rv-input" name="sort_name" value="{{ artist.sort_name or '' }}" autocomplete="off"></label>
+      <div class="field"><label class="field__label" for="artist-mbid">MusicBrainz ID</label>
+        <div class="search-line"><input class="rv-input" id="artist-mbid" name="musicbrainz_artist_id" value="{{ artist.musicbrainz_artist_id or '' }}" autocomplete="off">
+          <button type="button" class="btn btn-tonal" hx-get="/library/artists/{{ artist.id }}/mb-search" hx-vals="js:{q: document.getElementById('artist-name').value}" hx-target="#artist-mb-results">Look up</button></div>
+        <div id="artist-mb-results"></div></div>
+      <button type="submit" class="btn">Save</button>
+    </form>
+    <details class="fold">
+      <summary>Merge another artist into this one</summary>
+      <div class="fold__body">
+        <input name="q" type="search" class="rv-input" placeholder="Find an artist" aria-label="Find an artist to merge into this one" autocomplete="off"
+               hx-get="/library/artists/merge-candidates?canonical={{ artist.id }}" hx-trigger="input changed delay:400ms" hx-target="#artist-merge-results">
+        <div id="artist-merge-results" role="status"></div>
+      </div>
+    </details>
+  </div>
+</dialog>
 
+<dialog class="sheet" id="picture-sheet" aria-labelledby="picture-sheet-title">
+  <div class="sheet__bar"><h2 id="picture-sheet-title">Picture</h2>
+    <button type="button" class="icon-btn" data-sheet-close aria-label="Close">{{ icon('close') }}</button></div>
+  <div class="sheet__body">
+    <form hx-post="/library/artists/{{ artist.id }}/image/upload" hx-target="#picture-status" hx-encoding="multipart/form-data" hx-trigger="change">
+      <label class="field"><span class="field__label">Your own picture, at least 300×300</span><input type="file" name="image" accept="image/*"></label>
+    </form>
+    <div id="picture-status" role="status"></div>
+    <form class="search-line" hx-get="/library/artists/{{ artist.id }}/image-search" hx-target="#artist-img-results">
+      <input class="rv-input" type="search" name="q" value="{{ artist.name }}" aria-label="Search for a picture" autocomplete="off">
+      <button type="submit" class="btn btn-tonal">Search</button>
+    </form>
+    <form hx-post="/library/artists/{{ artist.id }}/save-artist-image" hx-target="#picture-status"><div id="artist-img-results"></div></form>
+  </div>
+</dialog>
+{% endblock %}
 {% block scripts %}
+<script src="/static/library.js?v=20261225-library"></script>
 <script src="/static/discography.js?v=20261225-music"></script>
 {% endblock %}

@@ -1,0 +1,73 @@
+{# What every list in the library has: a count, what narrows it down, and an empty state
+   that says how to get out of it. #}
+{% from "partials/media.html" import icon %}
+
+{% macro list_head(total, shown, unit, active_filters, clear_url) %}
+<div class="list-head">
+  <p class="list-head__count" role="status">
+    {%- if shown < total %}Showing <span id="shown-count">{{ shown }}</span> of {{ total }} {{ unit }}s{% else %}{{ total }} {{ unit }}{{ '' if total == 1 else 's' }}{% endif -%}
+  </p>
+  {% if active_filters %}
+  <div class="list-head__filters">
+    {% for f in active_filters %}<a class="chip chip--on chip--remove" href="{{ f.url }}" aria-label="Remove {{ f.label }}">{{ f.label }}{{ icon('close') }}</a>{% endfor %}
+    <a class="btn btn-sm btn-text" href="{{ clear_url }}" data-clear-all>Clear all</a>
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{# `more` sits in the list itself and is replaced by the next page. #}
+{% macro more_button(url, shown, total, tag='div') %}
+{% if url %}
+<{{ tag }} class="list-more" data-more>
+  <button type="button" class="btn btn-ghost" hx-get="{{ url }}" hx-target="closest [data-more]" hx-swap="outerHTML">Show more</button>
+</{{ tag }}>
+{% endif %}
+{% endmacro %}
+
+{% macro empty(unit, active_filters, clear_url) %}
+<div class="empty-state">
+  {% if active_filters %}
+  <p><strong>No {{ unit }}s match</strong></p>
+  <a class="btn btn-tonal" href="{{ clear_url }}">Clear all</a>
+  {% else %}
+  <p><strong>No {{ unit }}s yet</strong></p>
+  <p>Find something to download, or rescan if the files are already there.</p>
+  <div class="empty-state__actions">
+    <a class="btn" href="/acquire">Find music</a>
+    <button type="button" class="btn btn-tonal" hx-post="/library/rescan" hx-swap="none" data-feedback-working="Scanning…" data-reload-page>Rescan files</button>
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro layout_toggle(view) %}
+<div class="segmented segmented--icons" role="radiogroup" aria-label="Layout">
+  {% for value, label in [('grid', 'Grid'), ('list', 'List')] %}
+  <label title="{{ label }}"><input type="radio" name="view" value="{{ value }}" aria-label="{{ label }}"{% if view == value %} checked{% endif %}><span>{{ icon(value) }}</span></label>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# Selecting several, and changing them together. #}
+{% macro bulk_edit(post_url, unit) %}
+<div class="bulk-bar" data-select-bar hidden>
+  <button type="button" class="icon-btn" data-select-stop aria-label="Stop selecting">{{ icon('close') }}</button>
+  <span data-select-count role="status">0 selected</span>
+  <button type="button" class="btn btn-sm btn-text" data-select-all>All shown</button>
+  <button type="button" class="btn btn-sm" data-sheet-open="bulk-sheet" data-select-edit disabled>Edit</button>
+</div>
+<dialog class="sheet" id="bulk-sheet" aria-labelledby="bulk-title">
+  <div class="sheet__bar"><h2 id="bulk-title">Edit {{ unit }}s</h2>
+    <button type="button" class="icon-btn" data-sheet-close aria-label="Close">{{ icon('close') }}</button></div>
+  <form class="sheet__body" hx-post="{{ post_url }}" hx-target="#bulk-result" hx-include=".lib-check:checked">
+    <p class="field__help">Changes <span data-select-count>0 selected</span>, in the files too. An empty field is left as it is.</p>
+    <div class="field-pair">
+      <label class="field"><span class="field__label">Genre</span><input class="rv-input" type="text" name="genre" autocomplete="off" list="genre-names"></label>
+      <label class="field"><span class="field__label">Year</span><input class="rv-input" type="text" name="year" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off"></label>
+    </div>
+    <div id="bulk-result" role="status"></div>
+    <button type="submit" class="btn btn-lg">Save</button>
+  </form>
+</dialog>
+{% endmacro %}

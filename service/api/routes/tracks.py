@@ -135,7 +135,7 @@ async def move_track_to_album(
     )
 
     if dst == src:
-        return HTMLResponse('<span style="color:var(--success);font-size:12px">Already in place</span>')
+        return HTMLResponse('<span class="text-ok">Already here</span>')
 
     if dst.exists():
         return _error_badge(f"Collision: {dst.name} already exists in target", level="fail")
@@ -167,7 +167,7 @@ async def move_track_to_album(
 
     await _do_scans()
 
-    return HTMLResponse(f'<span style="color:var(--success);font-size:12px">✓ Moved to {target_album.title}</span>')
+    return HTMLResponse('<span class="text-ok">Moved here</span>')
 
 
 @router.get("/{internal_id}/cover-art")

@@ -5,12 +5,13 @@ Run from the repository root:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
 import tempfile
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from service.acquisition import queue
-from service.api.routes import acquire, discography, jobs, pictures
+from service.api.routes import acquire, albums, artists, discography, health, jobs, library, pictures, tracks
 from service.api.shared import _acquisition_receipt
 from service.api.webui import router
 from service.config import settings
@@ -35,6 +36,7 @@ from service.db.schema import (
     TrackFile,
 )
 from service.db.session import get_session
+from service.library import maintenance
 from service.metadata import artwork, musicbrainz, suggest
 from service.navidrome import client as navidrome
 from service.providers import ytdlp
@@ -155,7 +157,7 @@ musicbrainz.search_artists_by_tag = lambda *args: [musicbrainz.MBArtist(
 musicbrainz.search_albums = album_search
 discography.get_artist_release_groups = release_groups
 discography.get_related_artists = suggest.get_related_artists = related
-discography.get_similar_artists = suggest.get_similar_artists = lambda name, cache_dir=None: SIMILAR
+discography.get_similar_artists = suggest.get_similar_artists = lambda name, cache_dir=None: SIMILAR if name == "Daft Punk" else []
 pictures.artist_portrait = picture
 pictures.release_group_cover = group_cover
 ytdlp.yt_search_ranked = lambda *args, **kwargs: [dict(
@@ -206,6 +208,80 @@ async def no_scan(*args, **kwargs):
 jobs._approval_redis = no_redis
 jobs.arq_pool = queue.arq_pool = no_queue
 navidrome.trigger_scan = no_scan
+albums._do_scans = artists._do_scans = library._do_scans = tracks._do_scans = no_scan
+
+
+async def healthy():
+    return True, True
+
+
+async def pretend_maintenance(key):
+    """Runs for a few seconds without doing anything, as the worker would."""
+    async def work():
+        with maintenance.recorded(key) as run:
+            run.total = 40
+            for done in range(1, 41):
+                await asyncio.sleep(.1)
+                run.done = done
+                run.save()
+            run.summary = "12 found, 28 not available"
+    maintenance._save(key, {"state": "queued"})
+    _tasks.append(asyncio.create_task(work()))
+    return True
+
+
+_tasks: list = []
+queue.queue_health = healthy
+maintenance.enqueue = pretend_maintenance
+health._ATTENTION_TTL_S = 0
+
+
+async def portrait(name, size):
+    return None if name.startswith("Artist") else await _colour(f"artist-{name}")
+
+
+artists.artist_portrait = portrait
+artists._auto_artist_image = lambda name: portrait(name, 0)
+
+
+async def _library(session, now):
+    """A small collection with one of everything Health looks for."""
+    genres = ["Folk", "Rock", "Electronic", "Jazz", "Soul", "Classical", "Ambient"]
+    collection = [
+        ("Neil Young", "Harvest", 1972, ["Out on the Weekend", "Harvest", "A Man Needs a Maid", "Heart of Gold", "Old Man"]),
+        ("neil young", "Harvest", 1972, ["Alabama", "Words (Between the Lines of Age)"]),
+        ("Björk", "Homogenic", 1997, ["Hunter", "Jóga", "Unravel", "Bachelorette"]),
+        ("Nina Simone", "Pastel Blues", 1965, ["Sinnerman", "Strange Fruit", "Ain’t No Use"]),
+        ("Fleetwood Mac", "Rumours", 1977, ["Don't Stop", "Dreams", "Go Your Own Way", "The Chain"]),
+        ("Sigur Rós", "Ágætis byrjun", 1999, ["Svefn-g-englar", "Starálfur"]),
+        ("Kaizers Orchestra", None, None, ["Kontroll på kontinentet", "Hjerteknuser"]),
+        *[(f"Artist {n:03}", f"Album {n:03}", 1960 + n % 60, [f"Song {n}"]) for n in range(120)],
+    ]
+    for n, (name, title, year, songs) in enumerate(collection):
+        artist = Artist(id=f"a{n}", name=name, sort_name=name, created_at=now, updated_at=now)
+        album = title and Album(id=f"al{n}", title=title, artist=artist, year=year, track_count=5 if n == 2 else None,
+                                created_at=now, updated_at=now)
+        folder = settings.music_dir / f"{n}"
+        folder.mkdir()
+        if n not in (4, 5):
+            shutil.copyfile(await _colour(n % 6), folder / "cover.jpg")
+        for i, song in enumerate(songs):
+            missing = song in ("Bachelorette", "Hjerteknuser")
+            path = folder / f"{i}.wav"
+            if not missing:
+                shutil.copyfile(ROOT / "tests/fixtures/audio/tone_1s.wav", path)
+            when = now - timedelta(days=n * 3)
+            track = Track(id=f"t{n}-{i}", title=song, artist=artist, album=album or None, track_number=i + 1,
+                          duration_seconds=200 + i * 13, genre=genres[n % 7] if n % 9 else None,
+                          musicbrainz_recording_id=None if n == 6 else "same" if song in ("Dreams", "Sinnerman") else f"rec-{n}-{i}",
+                          artist_credit="Guest Singer" if song == "Unravel" else None,
+                          tag_quality_score=.3 if n == 6 else 1.0, created_at=when, updated_at=when)
+            session.add(TrackFile(track=track, path=str(path), codec="opus", container="ogg", created_at=when,
+                                  bitrate_kbps=64 if song == "Strange Fruit" else 160,
+                                  has_cover_art=int(n not in (4, 5))))
+    trash = settings.music_dir / ".trash" / "20261224T101500"
+    trash.mkdir(parents=True)
+    (trash / "Old copy.ogg").write_bytes(b"0" * 3_000_000)
 jobs._mb_recording_search = lambda *args, **kwargs: []
 
 
@@ -223,6 +299,7 @@ async def lifespan(app):
     settings.music_dir.mkdir(parents=True)
     now = datetime.now(UTC).replace(tzinfo=None)
     async with sessions() as session:
+        await _library(session, now)
         artist = Artist(id="artist-library", name="Daft Punk", musicbrainz_artist_id="artist-0", created_at=now, updated_at=now)
         album = Album(id="album-library", title="TRON: Legacy — Original Motion Picture Soundtrack (Deluxe Edition)",
                       artist=artist, year=2010, mb_release_group_id=_id(6), created_at=now, updated_at=now)

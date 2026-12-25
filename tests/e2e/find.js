@@ -48,7 +48,7 @@ const ok = (name, passed, got) => {
     await d.waitForSelector('#search-artists .acquire-artist');
     ok('a pause searches once', d.searches.join('|') === 'daft pu', d.searches);
     ok('typing alone is not remembered', (await d.evaluate(() => localStorage.getItem('ar-recent-searches'))) === null);
-    await d.keyboard.type('nk'); await d.keyboard.press('Enter'); await d.waitForTimeout(900);
+    await d.keyboard.type('nk'); await d.keyboard.press('Enter'); await d.waitForTimeout(900); await d.waitForURL('**q=daft+punk').catch(() => {});
     ok('Enter searches at once and only once', d.searches.join('|') === 'daft pu|daft punk', d.searches);
     ok('address follows', d.url().endsWith('/acquire?q=daft+punk'), d.url());
     ok('recent searches give way to results', !(await d.locator('#recent-searches').isVisible()));
@@ -135,7 +135,7 @@ const ok = (name, passed, got) => {
     ok('Discover says why', /Because you have Daft Punk/.test(await d.textContent('#acq-panel-discover')));
   });
   await step('library and back', async () => {
-    await d.goto(U + '/library'); await d.locator('[hx-push-url="/library/albums"]').first().click();
+    await d.goto(U + '/library'); await d.locator('.library-nav >> text=Albums').click();
     await d.waitForURL('**/library/albums'); const back = d.waitForEvent('load'); await d.goBack().catch(() => {}); await back;
     ok('Back in the library returns to it', d.url().endsWith('/library'), d.url());
     ok('Back in the library leaves dialogs working', await d.evaluate(() => { requestConfirmation({ title: 'Still here' }); return document.getElementById('confirm-dialog').open; }));

@@ -1,57 +1,26 @@
+{% from "partials/media.html" import track_cover, play_button, icon %}
 {% set safe_id = t.id | replace(':', '_') %}
-<div class="browse-row" id="browse-{{ safe_id }}">
-  {# Cover art — only request if we know the track has embedded art #}
-  <div class="browse-art" style="cursor:pointer"
-       title="Click to edit track"
-       hx-get="/library/tracks/{{ t.id }}/edit-card"
-       hx-target="#browse-{{ safe_id }}"
-       hx-swap="outerHTML">
-    {% if t.file and t.file.has_cover_art %}
-    <img src="/library/tracks/{{ t.id }}/cover-art?size=96"
-         onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"
-         class="browse-art-img" loading="eager" alt="">
-    {% endif %}
-    <div class="browse-art-placeholder" style="display:{% if t.file and t.file.has_cover_art %}none{% else %}flex{% endif %}">♪</div>
-  </div>
-
-  {# Main info (tappable on mobile) #}
-  <div class="browse-info"
-       hx-get="/library/tracks/{{ t.id }}/edit-card"
-       hx-target="#browse-{{ safe_id }}"
-       hx-swap="outerHTML">
+<div class="browse-row" id="browse-{{ safe_id }}" data-selectable>
+  <input type="checkbox" class="lib-check" name="track_id" value="{{ t.id }}" aria-label="Select {{ t.title }}">
+  {{ track_cover(t.id if t.file else none, 'cover--md', 96) }}
+  {# The whole text opens the editor for a finger or a mouse; the pencil is there for a keyboard. #}
+  <div class="browse-info" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML">
     <div class="browse-title">{{ t.title }}</div>
     <div class="browse-meta">
-      <a href="/library/artists/{{ t.artist_id }}" style="color:inherit;text-decoration:none" onclick="event.stopPropagation()">{{ t.artist.name }}</a>
-      {% if t.album %}<span class="muted">· {{ t.album.title }}{% if t.album.year %} ({{ t.album.year }}){% endif %}</span>{% endif %}
+      <a href="/library/artists/{{ t.artist_id }}" onclick="event.stopPropagation()">{{ t.artist.name }}</a>
+      {% if t.album %}<span aria-hidden="true">·</span> <a href="/library/albums/{{ t.album_id }}" onclick="event.stopPropagation()">{{ t.album.title }}</a>{% endif %}
     </div>
-    <div class="browse-meta browse-meta-2">
-      {% if t.file %}<span class="browse-codec">{{ t.file.codec }}{% if t.file.bitrate_kbps %} {{ t.file.bitrate_kbps }}k{% endif %}</span>{% endif %}
-      {% if t.genre %}<a href="/library/browse?f=genre&genre={{ t.genre|urlencode }}" class="badge badge-queued" style="font-size:12px;padding:2px 5px;text-decoration:none" title="Filter by genre: {{ t.genre }}">{{ t.genre }}</a>{% endif %}
-      {% if t.tag_quality_score is not none %}
-      <span class="browse-quality {% if t.tag_quality_score >= 0.7 %}quality-good{% elif t.tag_quality_score >= 0.4 %}quality-mid{% else %}quality-low{% endif %}"
-            title="Metadata quality: {{ "%.0f"|format(t.tag_quality_score * 100) }}%">
-        {% if t.tag_quality_score >= 0.7 %}Verified{% elif t.tag_quality_score >= 0.4 %}Probable{% else %}Needs Review{% endif %}
-      </span>
+    <div class="browse-meta browse-meta--small">
+      {% if t.file %}<span>{{ t.file.codec }}{% if t.file.bitrate_kbps %} {{ t.file.bitrate_kbps }}k{% endif %}</span>{% endif %}
+      {% if t.genre %}<span>{{ t.genre }}</span>{% endif %}
+      {% if t.tag_quality_score is not none and t.tag_quality_score < 0.7 %}
+      <span class="{{ 'text-warn' if t.tag_quality_score >= 0.4 else 'text-danger' }}" title="{{ '%.0f'|format(t.tag_quality_score * 100) }}% of the details are filled in">{{ 'Details missing' if t.tag_quality_score >= 0.4 else 'Most details missing' }}</span>
       {% endif %}
-      {% if t.musicbrainz_recording_id %}<span class="badge badge-done" style="font-size:12px;padding:2px 5px">MB</span>{% endif %}
+      {% if not t.musicbrainz_recording_id %}<span>Not identified</span>{% endif %}
     </div>
   </div>
-
-  {# Actions — kept intentionally minimal (▶ · Edit · ☐). Occasional-use controls
-     (quality-OK, bitrate-OK, cover art) live inside the Edit card. #}
   <div class="browse-actions">
-    {% if t.file %}
-    <button class="play-btn" data-id="{{ t.id }}"
-            onclick="playTrack('{{ t.id }}','{{ t.title|e }}')"
-            title="Play">▶</button>
-    {% endif %}
-    <button class="btn btn-sm btn-ghost"
-            hx-get="/library/tracks/{{ t.id }}/edit-card"
-            hx-target="#browse-{{ safe_id }}"
-            hx-swap="outerHTML">Edit</button>
-    <input type="checkbox" class="browse-check" name="track_id" value="{{ t.id }}"
-           title="Select for bulk edit"
-           onchange="updateBulkBar()"
-           style="width:16px;height:16px;accent-color:var(--primary);cursor:pointer;flex-shrink:0">
+    {% if t.file %}{{ play_button(t.id, t.title) }}{% endif %}
+    <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML" aria-label="Edit {{ t.title }}">{{ icon('edit') }}</button>
   </div>
 </div>

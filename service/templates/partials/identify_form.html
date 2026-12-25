@@ -1,0 +1,8 @@
+{# All of them, or only one artist's or album's. What is found is reviewed in Jobs. #}
+<form class="identify" hx-post="/library/enrich" hx-target="#identify-result" data-feedback-working="Queuing…">
+  <label class="field"><span class="field__label">Artist</span><input class="rv-input" type="text" name="artist" placeholder="Any artist" autocomplete="off"></label>
+  <label class="field"><span class="field__label">Album</span><input class="rv-input" type="text" name="album" placeholder="Any album" autocomplete="off"></label>
+  <button type="submit" class="btn btn-tonal">Identify</button>
+</form>
+<p class="check__note">Listens to the file and searches MusicBrainz. What it finds is waiting for you in Jobs before anything changes.</p>
+<div id="identify-result" role="status"></div>

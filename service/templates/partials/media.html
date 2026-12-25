@@ -47,3 +47,23 @@
   <div class="menu__items">{{ caller() }}</div>
 </details>
 {% endmacro %}
+
+{# A song we have, or an album through its first song: the picture beside the file, or in it. #}
+{% macro track_cover(track_id, cls='', size=256) %}
+<span class="cover {{ cls }}" aria-hidden="true">{% if track_id %}<img src="/library/tracks/{{ track_id }}/cover-art?size={{ size }}" loading="lazy" alt="" onerror="artFallback(this)">{% endif %}</span>
+{% endmacro %}
+
+{# The title travels as data: in the code itself, an apostrophe would end it. #}
+{% macro play_button(track_id, title, cls='') %}
+<button type="button" class="play-btn {{ cls }}" data-id="{{ track_id }}" data-title="{{ title }}" onclick="playTrack(this.dataset.id, this.dataset.title)" aria-label="Play {{ title }}">▶</button>
+{% endmacro %}
+
+{% macro icon(name) %}
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="
+{%- if name == 'close' %}m6 6 12 12M18 6 6 18
+{%- elif name == 'edit' %}M4.5 19.5h4L19 9a2.1 2.1 0 0 0 0-3l-1-1a2.1 2.1 0 0 0-3 0L4.5 15.5v4Z
+{%- elif name == 'list' %}M4 6.5h16M4 12h16M4 17.5h16
+{%- elif name == 'grid' %}M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z
+{%- elif name == 'more' %}m9 6 6 6-6 6
+{%- endif %}"/></svg>
+{% endmacro %}

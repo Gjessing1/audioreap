@@ -419,6 +419,7 @@ def test_browse_row() -> None:
         id = "test:track:1"
         title = "Test Track"
         artist_id = "artist:1"
+        album_id = "album:1"
         duration_seconds = 180
         track_number = 1
         musicbrainz_recording_id = None
@@ -443,7 +444,8 @@ def test_browse_row() -> None:
     html = _render("partials/browse_row.html",
                    {"t": _Track(), "settings": _Obj({"min_bitrate_kbps": 128})})
     assert "Test Track" in html
-    assert "Verified" in html  # quality_score 0.75 >= 0.7
+    assert 'href="/library/albums/album:1"' in html
+    assert "etails missing" not in html  # quality_score 0.75 >= 0.7
 
 
 def test_browse_row_no_file() -> None:
@@ -469,7 +471,17 @@ def test_browse_row_no_file() -> None:
     html = _render("partials/browse_row.html",
                    {"t": _Track(), "settings": _Obj({"min_bitrate_kbps": 128})})
     assert "No File Track" in html
-    assert "Needs Review" in html  # quality_score 0.3 < 0.4
+    assert "Most details missing" in html  # quality_score 0.3 < 0.4
+    assert "playTrack" not in html
+
+
+def test_a_title_with_quotes_reaches_the_player_whole() -> None:
+    """It travels as data: in the code of the button, the apostrophe would end it."""
+    html = env.from_string(
+        '{% from "partials/media.html" import play_button %}{{ play_button("t", title) }}'
+    ).render(title="Don't Stop \"Now\"")
+    assert 'data-title="Don&#39;t Stop &#34;Now&#34;"' in html
+    assert 'onclick="playTrack(this.dataset.id, this.dataset.title)"' in html
 
 
 def test_job_card_confidence_border() -> None:
@@ -498,66 +510,6 @@ def test_dest_preview() -> None:
     assert "OK Computer" in html
 
 
-def test_view_browse_embeddable() -> None:
-    html = _render("partials/view_browse.html",
-                   {"q": "", "f": "low_quality", "sort": "artist", "genre": "", "genre_list": ["Rock"]})
-    assert 'id="browse-results"' in html
-    assert "filter-tab--active" in html  # low_quality tab marked active
-
-
-def test_view_albums_embeddable() -> None:
-    html = _render("partials/view_albums.html", {"q": "", "sort": "artist"})
-    assert 'id="album-list"' in html
-
-
-def test_view_artists_embeddable() -> None:
-    html = _render("partials/view_artists.html", {"artists": [], "q": "", "sort": "name"})
-    assert 'id="artist-list"' in html
-
-
-def test_artist_grid_renders() -> None:
-    html = _render("partials/artist_grid.html", {
-        "artists": [{
-            "artist": _Obj({"id": "artist:1", "name": "Grid Artist"}),
-            "track_count": 5,
-            "album_count": 2,
-        }],
-        "q": "",
-    })
-    assert "Grid Artist" in html
-    assert "image?size=256" in html
-    assert "2 albums" in html
-
-
-def test_album_grid_renders() -> None:
-    html = _render("partials/album_grid.html", {
-        "albums": [_Obj({
-            "id": "album:1",
-            "title": "Grid Album",
-            "year": 2024,
-            "artist": {"name": "Grid Artist"},
-            "tracks": [{"id": "track:1", "file": {"path": "/music/x.ogg"}}],
-        })],
-        "album_quality": {"album:1": 0.5},
-        "singles_count": 3,
-        "singles_cover_id": None,
-        "q": "",
-        "sort": "artist",
-        "open_id": "",
-    })
-    assert "Grid Album" in html
-    assert "cover-art?size=256" in html
-    assert "Singles" in html
-    assert "50%" in html  # sub-0.7 quality badge shows
-
-
-def test_view_genres_embeddable() -> None:
-    html = _render("partials/view_genres.html",
-                   {"genres": [{"name": "Jazz", "count": 2}], "untagged_count": 0})
-    assert 'id="genre-search"' in html
-    assert "Jazz" in html
-
-
 def test_genre_list_filterable() -> None:
     html = _render("partials/genre_list.html", {
         "genres": [{"name": "Electronic", "count": 12}, {"name": "Jazz", "count": 3}],
@@ -565,8 +517,8 @@ def test_genre_list_filterable() -> None:
     })
     assert "Electronic" in html
     assert 'data-genre-name="electronic"' in html
-    assert "genre-card-item" in html
-    assert "genre-untagged-item" in html
+    assert 'href="/library/browse?genre=Electronic"' in html
+    assert 'href="/library/browse?f=no_genre"' in html
 
 
 def _edit_track(**over: Any) -> _Obj:
@@ -733,20 +685,12 @@ def test_health_artist_credits_renders() -> None:
             "albumartist": "Ramin Djawadi",
             "album": "Westworld Season 2",
         }],
-        "credits_populated": 100,
     })
     assert "Vitamin String Quartet" in html
     assert "Set to Ramin Djawadi" in html
     assert "Fix all 1" in html
 
 
-def test_health_artist_credits_empty_needs_scan() -> None:
-    html = _render("partials/health_artist_credits.html",
-                   {"tracks": [], "credits_populated": 0})
-    assert "full rescan" in html
-
-
-def test_health_artist_credits_empty_all_good() -> None:
-    html = _render("partials/health_artist_credits.html",
-                   {"tracks": [], "credits_populated": 42})
-    assert "No mismatched artist credits" in html
+def test_health_artist_credits_empty() -> None:
+    html = _render("partials/health_artist_credits.html", {"tracks": []})
+    assert "same artist as its album" in html

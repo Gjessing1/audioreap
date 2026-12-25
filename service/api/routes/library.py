@@ -5,7 +5,7 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -18,6 +18,7 @@ from service.api.shared import _BROWSE_PAGE, _do_scans, _error_badge, templates
 from service.config import settings
 from service.db.schema import AcquisitionJobRow, Album, Artist, PlaylistImport, Track, TrackFile
 from service.db.session import get_session
+from service.library import checks, maintenance
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,78 +51,21 @@ def _classify_search_url(query: str) -> tuple[str | None, str | None]:
 
 
 async def _library_stats_context(session: AsyncSession) -> dict:
-    """Compute stats and quality counts for the library overview."""
-    from service.metadata.quality import LOW_QUALITY_THRESHOLD
+    """How much there is, for the overview.
 
-    track_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.artist).join(Track.file)
-    )).scalar_one()
-    # Count albums/artists/genres by the tracks that actually exist (with a file),
-    # not by raw Album/Artist row counts. Empty rows left behind by edits that move
-    # the last track out of an album/artist would otherwise inflate these until a
-    # manual Rescan ran the scanner's cascade cleanup — the recurring "counts don't
-    # match reality" complaint. Counting through tracks-with-files keeps the overview
-    # correct immediately, regardless of which mutation path forgot to prune.
-    album_count = (await session.execute(
-        select(func.count(func.distinct(Track.album_id)))
-        .join(Track.file).where(Track.album_id.isnot(None))
-    )).scalar_one()
-    artist_count = (await session.execute(
-        select(func.count(func.distinct(Track.artist_id))).join(Track.file)
-    )).scalar_one()
-    genre_count = (await session.execute(
-        select(func.count(func.distinct(Track.genre)))
-        .join(Track.file).where(Track.genre.isnot(None))
-    )).scalar_one()
-    no_mbid_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.file).where(Track.musicbrainz_recording_id.is_(None))
-    )).scalar_one()
-    no_art_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.artist).join(Track.file).where(
-            (TrackFile.has_cover_art.is_(None)) | (TrackFile.has_cover_art == 0)
-        )
-    )).scalar_one()
-    _not_suppressed = (Track.quality_suppressed.is_(None)) | (Track.quality_suppressed == 0)
-    low_quality_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.file).where(
-            (Track.tag_quality_score.isnot(None))
-            & (Track.tag_quality_score < LOW_QUALITY_THRESHOLD)
-            & _not_suppressed
-        )
-    )).scalar_one()
-    _bitrate_not_suppressed = (Track.bitrate_suppressed.is_(None)) | (Track.bitrate_suppressed == 0)
-    low_bitrate_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.file).join(Track.artist).where(
-            TrackFile.bitrate_kbps.isnot(None),
-            TrackFile.bitrate_kbps < settings.min_bitrate_kbps,
-            _bitrate_not_suppressed,
-        )
-    )).scalar_one()
-    dupe_count = (await session.execute(
-        select(func.count()).select_from(
-            select(Track.musicbrainz_recording_id)
-            .join(Track.file)
-            .where(Track.musicbrainz_recording_id.is_not(None))
-            .group_by(Track.musicbrainz_recording_id)
-            .having(func.count(Track.id) > 1)
-            .subquery()
-        )
-    )).scalar_one()
-    quality_suppressed_count = (await session.execute(
-        select(func.count(Track.id)).where(Track.quality_suppressed == 1)
-    )).scalar_one()
-    bitrate_suppressed_count = (await session.execute(
-        select(func.count(Track.id)).where(Track.bitrate_suppressed == 1)
-    )).scalar_one()
-    return {
-        "stats": {"tracks": track_count, "albums": album_count, "artists": artist_count, "genres": genre_count},
-        "quality": {
-            "no_mbid": no_mbid_count, "no_art": no_art_count,
-            "low_quality": low_quality_count, "low_bitrate": low_bitrate_count, "dupes": dupe_count,
-            "quality_suppressed": quality_suppressed_count, "bitrate_suppressed": bitrate_suppressed_count,
-        },
-        "min_bitrate_kbps": settings.min_bitrate_kbps,
-    }
+    Counted through the tracks that have a file, not from the Album and Artist rows: an
+    edit that moves the last track out of an album leaves an empty row until the next
+    scan, and the numbers would be off until then.
+    """
+    tracks, albums, artists, genres = (await session.execute(
+        select(
+            func.count(Track.id),
+            func.count(func.distinct(Track.album_id)),
+            func.count(func.distinct(Track.artist_id)),
+            func.count(func.distinct(func.nullif(Track.genre, ""))),
+        ).join(Track.file)
+    )).one()
+    return {"stats": {"tracks": tracks, "albums": albums, "artists": artists, "genres": genres}}
 
 
 @router.get("/library", response_class=HTMLResponse)
@@ -131,8 +75,6 @@ async def library_page(
 ) -> HTMLResponse:
 
     stats_ctx = await _library_stats_context(session)
-    _not_suppressed = (Track.quality_suppressed.is_(None)) | (Track.quality_suppressed == 0)
-
     recent_rows = (
         await session.execute(
             select(Track)
@@ -175,19 +117,14 @@ async def library_page(
         )
     ).scalar_one()
 
-    artist_names = (await session.execute(select(Artist.name).order_by(Artist.name))).scalars().all()
-    album_names = (await session.execute(select(Album.title).order_by(Album.title))).scalars().all()
-
     return templates.TemplateResponse(
         request, "library.html",
         {
             "active": "library",
+            "library_view": "overview",
             **stats_ctx,
             "recent_rail": recent_rail,
-            "settings_music_dir": str(settings.music_dir),
             "needs_review_count": needs_review_count,
-            "artist_names": artist_names,
-            "album_names": album_names,
         },
     )
 
@@ -385,76 +322,83 @@ async def library_viz(
     )
 
 
-@router.get("/library/stats-fragment", response_class=HTMLResponse)
-async def library_stats_fragment(
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Return the stats tiles fragment for OOB update after rescan."""
-    stats_ctx = await _library_stats_context(session)
-    inner = templates.get_template("partials/library_stats.html").render(stats_ctx)
-    return HTMLResponse(f'<div id="library-stats" hx-swap-oob="true">{inner}</div>')
-
-
 @router.get("/library/stats-poll", response_class=HTMLResponse)
 async def library_stats_poll(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Return inner stats content for periodic polling (no OOB wrapper)."""
-    stats_ctx = await _library_stats_context(session)
-    return templates.TemplateResponse(request, "partials/library_stats.html", stats_ctx)
+    """The overview's numbers, for as long as it is open."""
+    return templates.TemplateResponse(
+        request, "partials/library_stats.html", await _library_stats_context(session))
+
+
+async def rescan_library(session: AsyncSession) -> str:
+    """Read all of /music again: add new files, forget the ones that are gone."""
+    from service.index.scanner import scan
+
+    with maintenance.recorded("rescan") as run:
+        try:
+            result = await scan(session, settings.music_dir, incremental=False)
+            await session.commit()
+        except Exception as exc:
+            logger.error("Library rescan failed: %s", exc)
+            raise
+        run.summary = f"{result.added} added, {result.updated} updated, {result.removed} removed"
+    await _do_scans()
+    return run.summary
 
 
 @router.post("/library/rescan", response_class=HTMLResponse)
-async def library_rescan(
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Full rescan of /music: adds new files, removes missing ones from DB."""
-    from service.index.scanner import scan
-
+async def library_rescan(session: AsyncSession = Depends(get_session)) -> HTMLResponse:
     try:
-        result = await scan(session, settings.music_dir, incremental=False)
-        await session.commit()
+        summary = await rescan_library(session)
     except Exception as exc:
-        logger.error("Library rescan failed: %s", exc)
         return _error_badge(f"Rescan failed: {exc}", level="fail")
+    return HTMLResponse("", headers={
+        "X-Feedback-Message": f"Rescan finished: {summary}", "HX-Trigger": "libraryChanged"})
 
-    await _do_scans()
 
-    # OOB-update the stats tiles so the user sees fresh counts without a page reload
-    stats_ctx = await _library_stats_context(session)
-    inner = templates.get_template("partials/library_stats.html").render(stats_ctx)
-    badge = (
-        f'<span class="badge badge-done">'
-        f'Rescan done — {result.added} added, {result.removed} removed, {result.updated} updated'
-        f'</span>'
-    )
-    oob = f'<div id="library-stats" hx-swap-oob="true">{inner}</div>'
-    return HTMLResponse(badge + oob)
+async def _genre_ctx(session: AsyncSession) -> dict:
+    rows = (await session.execute(
+        select(Track.genre, func.count(Track.id))
+        .join(Track.file)
+        .where(Track.genre.is_not(None), Track.genre != "")
+        .group_by(Track.genre)
+        .order_by(func.count(Track.id).desc(), Track.genre)
+    )).all()
+    untagged = (await session.execute(
+        select(func.count(Track.id)).join(Track.file).where(*_no_genre())
+    )).scalar_one()
+    return {"genres": [{"name": g, "count": n} for g, n in rows], "untagged_count": untagged}
 
 
 @router.get("/library/genres", response_class=HTMLResponse)
 async def library_genres_page(
     request: Request,
-    embed: bool = Query(False),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
+    return templates.TemplateResponse(request, "library_genres.html", {
+        "active": "library", "library_view": "genres", **await _genre_ctx(session)})
+
+
+async def _set_genre(session: AsyncSession, old: str, new: str | None) -> None:
+    """Rename a genre, or remove it, on every track that has it: database and files."""
+    from service.library.tagger import write_tags as _write_tags
+
     rows = (await session.execute(
-        select(Track.genre, func.count(Track.id).label("track_count"))
-        .join(Track.file)
-        .where(Track.genre.isnot(None))
-        .group_by(Track.genre)
-        .order_by(func.count(Track.id).desc(), Track.genre)
-    )).all()
-    untagged_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.file).where(Track.genre.is_(None))
-    )).scalar_one()
-    genres = [{"name": r.genre, "count": r.track_count} for r in rows]
-    ctx = {"active": "library", "genres": genres, "untagged_count": untagged_count}
-    tmpl = "partials/view_genres.html" if embed else "library_genres.html"
-    return templates.TemplateResponse(request, tmpl, ctx)
+        select(Track).options(joinedload(Track.file)).where(Track.genre == old)
+    )).unique().scalars().all()
+    for row in rows:
+        row.genre = new
+        if row.file:
+            fp = Path(row.file.path)
+            if fp.exists():
+                try:
+                    await asyncio.to_thread(_write_tags, fp, genre=new or "")
+                except Exception as exc:
+                    logger.warning("genre change: tag write failed for %s: %s", fp, exc)
+    await session.commit()
+    await _do_scans()
 
 
 @router.post("/library/genres/rename", response_class=HTMLResponse)
@@ -462,47 +406,13 @@ async def genre_rename(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Rename a genre across all tracks (DB + file tags)."""
-    from service.library.tagger import write_tags as _write_tags
-
     form = await request.form()
-    old_genre = (form.get("old_genre") or "").strip()
-    new_genre = (form.get("new_genre") or "").strip()
+    old_genre = str(form.get("old_genre") or "").strip()
     if not old_genre:
         return _error_badge("Missing genre name")
-
-    target_genre = new_genre if new_genre else None  # empty new = remove genre
-
-    rows = (await session.execute(
-        select(Track).options(joinedload(Track.file)).where(Track.genre == old_genre)
-    )).unique().scalars().all()
-    for row in rows:
-        row.genre = target_genre
-        if row.file:
-            fp = Path(row.file.path)
-            if fp.exists():
-                try:
-                    await asyncio.to_thread(_write_tags, fp, genre=target_genre or "")
-                except Exception as exc:
-                    logger.warning("genre_rename tag write failed for %s: %s", fp, exc)
-    await session.commit()
-    await _do_scans()
-
-    rows2 = (await session.execute(
-        select(Track.genre, func.count(Track.id).label("track_count"))
-        .join(Track.file)
-        .where(Track.genre.isnot(None))
-        .group_by(Track.genre)
-        .order_by(func.count(Track.id).desc(), Track.genre)
-    )).all()
-    untagged_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.file).where(Track.genre.is_(None))
-    )).scalar_one()
-    genres = [{"name": r.genre, "count": r.track_count} for r in rows2]
-    return templates.TemplateResponse(
-        request, "partials/genre_list.html",
-        {"genres": genres, "untagged_count": untagged_count},
-    )
+    # An empty new name removes the genre.
+    await _set_genre(session, old_genre, str(form.get("new_genre") or "").strip() or None)
+    return templates.TemplateResponse(request, "partials/genre_list.html", await _genre_ctx(session))
 
 
 @router.post("/library/genres/remove", response_class=HTMLResponse)
@@ -510,45 +420,98 @@ async def genre_remove(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Remove a genre from all tracks that have it."""
     form = await request.form()
-    genre = (form.get("genre") or "").strip()
+    genre = str(form.get("genre") or "").strip()
     if not genre:
         return _error_badge("Missing genre name")
-    # Delegate to rename with empty new_genre
-    # Reconstruct form-like data and call rename logic inline
-    from service.library.tagger import write_tags as _write_tags
+    await _set_genre(session, genre, None)
+    return templates.TemplateResponse(request, "partials/genre_list.html", await _genre_ctx(session))
 
+
+def _no_genre() -> tuple:
+    return (or_(Track.genre.is_(None), Track.genre == ""),)
+
+
+# What Tracks can be narrowed down to: the name it goes by on the page, and how.
+TRACK_FILTERS: dict[str, tuple[str, Any]] = {
+    "singles": ("Singles", lambda: (Track.album_id.is_(None),)),
+    "no_genre": ("No genre", _no_genre),
+    "no_mb": ("Not identified", lambda: (Track.musicbrainz_recording_id.is_(None),)),
+    "no_art": ("No cover in the file", lambda: (
+        or_(TrackFile.has_cover_art.is_(None), TrackFile.has_cover_art == 0),)),
+    "low_quality": ("Incomplete details", checks.low_quality),
+    "low_bitrate": ("Low bitrate", checks.low_bitrate),
+    "dupes": ("Duplicates", lambda: (
+        Track.musicbrainz_recording_id.in_(checks.duplicate_recordings().scalar_subquery()),)),
+    "quality_suppressed": ("Details marked OK", lambda: (Track.quality_suppressed == 1,)),
+    "low_bitrate_suppressed": ("Bitrate marked OK", lambda: (
+        TrackFile.bitrate_kbps < settings.min_bitrate_kbps, Track.bitrate_suppressed == 1)),
+}
+TRACK_SORTS = {
+    "artist": "By artist", "title": "By title", "album": "By album", "recent": "Newest first",
+    "quality": "Least complete first",
+}
+
+
+def _tracks_url(q: str = "", f: str = "", sort: str = "", genre: str = "") -> str:
+    """The address of one view of Tracks, with only what differs from the plain list."""
+    params = {"q": q, "f": f, "genre": genre, "sort": "" if sort == "artist" else sort}
+    query = urlencode({k: v for k, v in params.items() if v})
+    return "/library/browse" + (f"?{query}" if query else "")
+
+
+async def _tracks_ctx(
+    session: AsyncSession, *, q: str, f: str, sort: str, genre: str, offset: int = 0,
+) -> dict:
+    """One page of Tracks, how many there are, and what narrows them down."""
+    q, genre = q.strip(), genre.strip()
+    f = f if f in TRACK_FILTERS else ""
+    sort = sort if sort in TRACK_SORTS else "artist"
+
+    conditions = list(TRACK_FILTERS[f][1]()) if f else []
+    if genre:
+        conditions.append(Track.genre == genre)
+    # Every word has to be somewhere, so "neil young harvest" finds the song by him.
+    haystack = Track.title + " " + Artist.name + " " + func.coalesce(Album.title, "")
+    conditions += [haystack.icontains(word, autoescape=True) for word in q.split()[:8]]
+
+    def matching(stmt: Any) -> Any:
+        return stmt.join(Track.artist).outerjoin(Track.album).join(Track.file).where(*conditions)
+
+    order = {
+        "title": (Track.title,),
+        "quality": (Track.tag_quality_score.asc().nulls_last(),),
+        "recent": (TrackFile.created_at.desc(),),
+        "album": (Album.title.nulls_last(), Track.disc_number, Track.track_number),
+    }.get(sort, (Artist.name, Track.title))
     rows = (await session.execute(
-        select(Track).options(joinedload(Track.file)).where(Track.genre == genre)
+        matching(select(Track))
+        .options(joinedload(Track.artist), joinedload(Track.album), joinedload(Track.file))
+        .order_by(*order, Track.id)  # id tiebreak keeps pages disjoint
+        .offset(offset).limit(_BROWSE_PAGE)
     )).unique().scalars().all()
-    for row in rows:
-        row.genre = None
-        if row.file:
-            fp = Path(row.file.path)
-            if fp.exists():
-                try:
-                    await asyncio.to_thread(_write_tags, fp, genre="")
-                except Exception as exc:
-                    logger.warning("genre_remove tag write failed for %s: %s", fp, exc)
-    await session.commit()
-    await _do_scans()
+    total = (await session.execute(matching(select(func.count(Track.id))))).scalar_one()
 
-    rows2 = (await session.execute(
-        select(Track.genre, func.count(Track.id).label("track_count"))
-        .join(Track.file)
-        .where(Track.genre.isnot(None))
-        .group_by(Track.genre)
-        .order_by(func.count(Track.id).desc(), Track.genre)
-    )).all()
-    untagged_count = (await session.execute(
-        select(func.count(Track.id)).join(Track.file).where(Track.genre.is_(None))
-    )).scalar_one()
-    genres = [{"name": r.genre, "count": r.track_count} for r in rows2]
-    return templates.TemplateResponse(
-        request, "partials/genre_list.html",
-        {"genres": genres, "untagged_count": untagged_count},
-    )
+    here = {"q": q, "f": f, "sort": sort, "genre": genre}
+    active = []
+    if q:
+        active.append({"label": f"“{q}”", "url": _tracks_url(**{**here, "q": ""})})
+    if f:
+        active.append({"label": TRACK_FILTERS[f][0], "url": _tracks_url(**{**here, "f": ""})})
+    if genre:
+        active.append({"label": f"Genre: {genre}", "url": _tracks_url(**{**here, "genre": ""})})
+    shown = offset + len(rows)
+    return {
+        **here,
+        "tracks": rows,
+        "offset": offset,
+        "total": total,
+        "shown": shown,
+        "active_filters": active,
+        "clear_url": _tracks_url(sort=sort),
+        "url": _tracks_url(**here),
+        "more_url": "/library/browse/results?" + urlencode({**here, "offset": shown}) if shown < total else "",
+    }
 
 
 @router.get("/library/browse", response_class=HTMLResponse)
@@ -558,20 +521,19 @@ async def library_browse(
     f: str = "",
     sort: str = "artist",
     genre: str = "",
-    embed: bool = Query(False),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Unified library browser: search + quality review + metadata edit.
-
-    embed=1 returns just the view content for in-place loading into the /library
-    page; otherwise the full standalone page.
-    """
-    genre_list = (await session.execute(
-        select(Track.genre).where(Track.genre.isnot(None)).distinct().order_by(Track.genre)
+    """Library → Tracks: search, narrow down, sort, edit one or several."""
+    genres = (await session.execute(
+        select(Track.genre).where(Track.genre.is_not(None), Track.genre != "").distinct().order_by(Track.genre)
     )).scalars().all()
-    ctx = {"active": "library", "q": q, "f": f, "sort": sort, "genre": genre, "genre_list": genre_list}
-    tmpl = "partials/view_browse.html" if embed else "library_browse.html"
-    return templates.TemplateResponse(request, tmpl, ctx)
+    return templates.TemplateResponse(request, "library_browse.html", {
+        "active": "library", "library_view": "tracks",
+        **await _tracks_ctx(session, q=q, f=f, sort=sort, genre=genre),
+        "genre_list": genres,
+        "filters": {key: label for key, (label, _) in TRACK_FILTERS.items()},
+        "sorts": TRACK_SORTS,
+    })
 
 
 @router.get("/library/browse/results", response_class=HTMLResponse)
@@ -580,94 +542,16 @@ async def library_browse_results(
     q: str = "",
     f: str = "",
     sort: str = "artist",
-    offset: int = 0,
+    offset: int = Query(0, ge=0),
     genre: str = "",
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    from service.metadata.quality import LOW_QUALITY_THRESHOLD
-
-    order = {
-        "title":   Track.title,
-        "quality": Track.tag_quality_score.asc().nullslast(),  # type: ignore[union-attr]
-        "recent":  TrackFile.created_at.desc(),
-        "album":   (Album.title.nullslast(), Track.track_number),  # type: ignore[union-attr]
-    }.get(sort, (Artist.name, Track.title))
-
-    stmt = (
-        select(Track)
-        .join(Track.artist)
-        .outerjoin(Track.album)
-        .join(Track.file)
-        .options(joinedload(Track.artist), joinedload(Track.album), joinedload(Track.file))
-        .offset(offset)
-        .limit(_BROWSE_PAGE + 1)
-    )
-    if isinstance(order, tuple):
-        stmt = stmt.order_by(*order)
-    else:
-        stmt = stmt.order_by(order)
-    if q.strip():
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(
-            Track.title.ilike(pattern) | Artist.name.ilike(pattern) | Album.title.ilike(pattern)
-        )
-
-    # Filter tabs
-    if f == "no_mb":
-        stmt = stmt.where(Track.musicbrainz_recording_id.is_(None))
-    elif f == "no_art":
-        stmt = stmt.where(
-            (TrackFile.has_cover_art.is_(None)) | (TrackFile.has_cover_art == 0)
-        )
-    elif f == "low_quality":
-        stmt = stmt.where(
-            Track.tag_quality_score.isnot(None),
-            Track.tag_quality_score < LOW_QUALITY_THRESHOLD,
-            (Track.quality_suppressed.is_(None)) | (Track.quality_suppressed == 0),
-        )
-    elif f == "low_bitrate":
-        min_br = settings.min_bitrate_kbps
-        stmt = stmt.where(
-            TrackFile.bitrate_kbps.isnot(None),
-            TrackFile.bitrate_kbps < min_br,
-            (Track.bitrate_suppressed.is_(None)) | (Track.bitrate_suppressed == 0),
-        )
-    elif f == "low_bitrate_suppressed":
-        min_br = settings.min_bitrate_kbps
-        stmt = stmt.where(
-            TrackFile.bitrate_kbps.isnot(None),
-            TrackFile.bitrate_kbps < min_br,
-            Track.bitrate_suppressed == 1,
-        )
-    elif f == "quality_suppressed":
-        stmt = stmt.where(Track.quality_suppressed == 1)
-    elif f == "dupes":
-        dupe_rids_sub = (
-            select(Track.musicbrainz_recording_id)
-            .join(Track.file)
-            .where(Track.musicbrainz_recording_id.is_not(None))
-            .group_by(Track.musicbrainz_recording_id)
-            .having(func.count(Track.id) > 1)
-            .scalar_subquery()
-        )
-        stmt = stmt.where(Track.musicbrainz_recording_id.in_(dupe_rids_sub))
-    elif f == "singles":
-        stmt = stmt.where(Track.album_id.is_(None))
-    elif f == "no_genre":
-        stmt = stmt.where(Track.genre.is_(None))
-
-    # Genre is an orthogonal filter — stack it on top of any f tab.
-    if genre:
-        stmt = stmt.where(Track.genre == genre)
-
-    all_rows = (await session.execute(stmt)).unique().scalars().all()
-    has_more = len(all_rows) > _BROWSE_PAGE
-    rows = all_rows[:_BROWSE_PAGE]
-    return templates.TemplateResponse(
-        request, "partials/browse_results.html",
-        {"tracks": rows, "q": q, "f": f, "sort": sort,
-         "offset": offset, "has_more": has_more, "next_offset": offset + _BROWSE_PAGE},
-    )
+    ctx = await _tracks_ctx(session, q=q, f=f, sort=sort, genre=genre, offset=offset)
+    response = templates.TemplateResponse(request, "partials/browse_results.html", ctx)
+    if not offset:
+        # The address follows what is shown, without a step in the history per keystroke.
+        response.headers["HX-Replace-Url"] = ctx["url"]
+    return response
 
 
 @router.post("/library/browse/bulk-edit", response_class=HTMLResponse)
@@ -726,7 +610,7 @@ async def library_bulk_edit(
     msg = f"Updated {updated} track{'s' if updated != 1 else ''}"
     if failed:
         msg += f", {failed} failed"
-    return HTMLResponse(f'<span class="badge-ok">{msg} ✓</span>')
+    return HTMLResponse(f'<span class="badge-ok">{msg}</span>', headers={"X-Feedback-Message": msg})
 
 
 @router.get("/library/quality")

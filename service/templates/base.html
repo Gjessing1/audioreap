@@ -35,7 +35,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/static/app.css?v=20261225-music">
+  <link rel="stylesheet" href="/static/app.css?v=20261225-library">
   <title>{% block title %}audioreap{% endblock %}</title>
 </head>
 <body>
@@ -157,16 +157,16 @@
     <span id="player-title">—</span>
   </div>
   <div id="player-controls">
-    <button id="player-prev" class="player-btn player-skip hidden" title="Previous in list">⏮︎</button>
-    <button id="player-play" class="player-btn">▶</button>
-    <button id="player-next" class="player-btn player-skip hidden" title="Next in list">⏭︎</button>
-    <input id="player-progress" type="range" min="0" max="100" value="0" step="0.1">
+    <button id="player-prev" class="player-btn player-skip hidden" title="Previous in list" aria-label="Previous">⏮︎</button>
+    <button id="player-play" class="player-btn" aria-label="Play">▶</button>
+    <button id="player-next" class="player-btn player-skip hidden" title="Next in list" aria-label="Next">⏭︎</button>
+    <input id="player-progress" type="range" aria-label="Position in the track" min="0" max="100" value="0" step="0.1">
   </div>
 </div>
 <audio id="audio-el" preload="none"></audio>
 
 <script src="/static/htmx.min.js"></script>
-<script src="/static/app.js?v=20261225-music"></script>
+<script src="/static/app.js?v=20261225-library"></script>
 {# The Android shell's web half — inert in a browser. Loaded before the theme
    controller below, which announces its resolved theme to it. #}
 <script src="/static/app-updater.js?v=20261121-updater"></script>

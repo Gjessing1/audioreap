@@ -1,0 +1,4 @@
+{% from "partials/health_macros.html" import summary, check_state, trash_state %}
+{{ summary(attention_total, first, queue_ok, worker_ok, running, oob=True) }}
+{% for f in found %}{{ check_state(f, oob=True) }}{% endfor %}
+{{ trash_state(trash_count, trash_mb, oob=True) }}

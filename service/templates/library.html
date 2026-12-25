@@ -1,115 +1,51 @@
 {% extends "base.html" %}
+{% from "partials/media.html" import track_cover, menu, icon %}
 {% block title %}Library — audioreap{% endblock %}
-
 {% block heading %}Library{% endblock %}
+{% block app_actions %}
+{% call menu('More') %}
+<button type="button" hx-post="/library/rescan" hx-swap="none" data-feedback-working="Scanning…">Rescan files</button>
+<a href="/library/health">Library health</a>
+{% endcall %}
+{% endblock %}
 {% block content %}
-<div class="page-toolbar" data-ptr-reload>
-    <button class="btn btn-ghost btn-sm"
-            onclick="document.getElementById('enrich-panel').classList.toggle('hidden')"
-            title="Queue MusicBrainz enrichment for tracks missing a Recording ID. Optionally filter by artist or album.">
-      MB Enrich
-    </button>
-    <button class="btn btn-ghost btn-sm" id="rescan-btn"
-            hx-post="/library/rescan"
-            hx-target="#rescan-result"
-            data-feedback-working="Scanning…"
-            data-feedback-success="Library rescan finished."
-            title="Normally not needed — audioreap auto-scans after every change. Use this if you've added or moved files manually outside audioreap.">
-      Rescan
-    </button>
-    <a href="/library/health" class="btn btn-ghost btn-sm">Health <span id="nav-attention-badge" hx-get="/nav/attention-count" hx-trigger="load, every 120s" hx-swap="outerHTML"></span></a>
-</div>
+{% include "partials/library_nav.html" %}
+<div data-ptr-reload></div>
 
-<div id="enrich-panel" class="hidden" style="background:var(--b1);border:1px solid var(--b2);border-radius:8px;padding:12px 16px;margin-bottom:12px">
-  <div style="font-size:12px;font-weight:600;color:var(--t3);margin-bottom:8px">MB Enrichment — targets tracks with no Recording ID</div>
-  <form hx-post="/library/enrich"
-        hx-target="#enrich-result"
-        hx-swap="innerHTML"
-        style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-    <input class="rv-input" name="artist" placeholder="Artist filter (optional)"
-           list="enrich-artist-list" autocomplete="off" style="flex:1;min-width:140px">
-    <datalist id="enrich-artist-list">
-      {% for a in artist_names|default([]) %}<option value="{{ a }}">{% endfor %}
-    </datalist>
-    <input class="rv-input" name="album" placeholder="Album filter (optional)"
-           list="enrich-album-list" autocomplete="off" style="flex:1;min-width:140px">
-    <datalist id="enrich-album-list">
-      {% for a in album_names|default([]) %}<option value="{{ a }}">{% endfor %}
-    </datalist>
-    <button type="submit" class="btn btn-sm">
-      Enrich <span class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
-    <button type="button" class="btn btn-sm btn-ghost"
-            onclick="document.getElementById('enrich-panel').classList.add('hidden')">Cancel</button>
-  </form>
-  <div id="enrich-result" style="margin-top:6px"></div>
-</div>
-
-<div id="rescan-result" style="margin-bottom:8px"></div>
-
-{% if needs_review_count %}
-<div class="review-warning" style="margin-bottom:14px">
-  {{ needs_review_count }} track{% if needs_review_count != 1 %}s{% endif %} awaiting review →
-  <a href="/jobs" style="color:inherit;font-weight:600">Go to Jobs</a>
-</div>
-{% endif %}
-
-<div id="library-stats"
-     hx-get="/library/stats-poll"
-     hx-trigger="every 30s"
-     hx-swap="innerHTML">
+<div id="library-stats" hx-get="/library/stats-poll" hx-trigger="every 30s, libraryChanged from:body" hx-swap="innerHTML">
 {% include "partials/library_stats.html" %}
 </div>
 
-{# ── At-a-glance viz (size, added-per-month, top genres) — lazy, loads once ── #}
-<div id="library-viz" hx-get="/library/viz" hx-trigger="load" hx-swap="innerHTML"></div>
+{% if needs_review_count %}
+<a class="list-row review-strip" href="/jobs">
+  <span class="list-row__text"><span class="list-row__title">{{ needs_review_count }} track{{ '' if needs_review_count == 1 else 's' }} ready to review</span></span>
+  <span class="row-arrow">{{ icon('more') }}</span>
+</a>
+{% endif %}
 
-{# ── In-place view (Tracks / Albums / Artists / Genres / quality filters) ──
-   Loaded here by the stat tiles above instead of navigating to a separate
-   page. Empty until a tile is clicked. #}
-<div id="library-view" style="margin-top:18px"></div>
-
-{# ── Recently added — horizontal cover rail, one card per album ── #}
 {% if recent_rail %}
-<div style="margin-top:20px">
-  <div class="section-title" style="margin-bottom:8px">Recently added</div>
-  <div class="recent-rail">
-    {% for e in recent_rail %}
-    {% if e.kind == 'album' %}
-    <div class="album-card"
-         hx-get="/library/albums?embed=1&open={{ e.album_id|urlencode }}"
-         hx-target="#library-view" hx-swap="innerHTML"
-         hx-push-url="/library/albums?open={{ e.album_id|urlencode }}"
-         hx-on::after-request="document.getElementById('library-view').scrollIntoView({behavior:'smooth'})">
-      <div class="album-card-art">
-        <img src="/library/tracks/{{ e.cover_track_id }}/cover-art?size=256"
-             onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"
-             loading="lazy" alt="">
-        <div class="album-card-ph" style="display:none">♪</div>
-      </div>
-      <div class="album-card-title" title="{{ e.title }}">{{ e.title }}</div>
-      <div class="album-card-meta">{{ e.sub }}</div>
-    </div>
-    {% else %}
-    <div class="album-card"
-         onclick="playTrack('{{ e.track_id }}', '{{ e.title|e }}')">
-      <div class="album-card-art">
-        <img src="/library/tracks/{{ e.cover_track_id }}/cover-art?size=256"
-             onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"
-             loading="lazy" alt="">
-        <div class="album-card-ph" style="display:none">♪</div>
-        <span class="recent-rail-play">▶</span>
-      </div>
-      <div class="album-card-title" title="{{ e.title }}">{{ e.title }}</div>
-      <div class="album-card-meta">{{ e.sub }} · single</div>
-    </div>
-    {% endif %}
-    {% endfor %}
-  </div>
+<h2 class="section-title section-title--spaced">Recently added</h2>
+<div class="tile-rail">
+  {% for e in recent_rail %}
+  {% if e.kind == 'album' %}
+  <a class="album-tile" href="/library/albums/{{ e.album_id }}">
+    {{ track_cover(e.cover_track_id, 'cover--tile') }}
+    <span class="album-tile__title">{{ e.title }}</span>
+    <span class="album-tile__sub">{{ e.sub }}</span>
+  </a>
+  {% else %}
+  <button type="button" class="album-tile" data-title="{{ e.title }}" data-track="{{ e.track_id }}" onclick="playTrack(this.dataset.track, this.dataset.title)" aria-label="Play {{ e.title }} by {{ e.sub }}">
+    {{ track_cover(e.cover_track_id, 'cover--tile') }}
+    <span class="album-tile__title">{{ e.title }}</span>
+    <span class="album-tile__sub">{{ e.sub }} · Single</span>
+  </button>
+  {% endif %}
+  {% endfor %}
 </div>
 {% endif %}
 
-{# ── Play-activity rails from Navidrome — lazy so its latency never blocks
-   the overview; renders nothing when Navidrome is unreachable or silent ── #}
+{# From Navidrome, and after the page: nothing waits for it, and without it there is nothing. #}
 <div hx-get="/library/navidrome-rails" hx-trigger="load" hx-swap="outerHTML"></div>
+<div id="library-viz" hx-get="/library/viz" hx-trigger="load"></div>
 {% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}

@@ -51,17 +51,17 @@ async def test_empty_review_badge_clears_tab_bar() -> None:
 
 
 async def test_attention_badge_stays_out_of_the_navigation() -> None:
-    counts = AsyncMock(return_value={"dupes": 2, "no_cover": 1})
+    counts = AsyncMock(return_value={"dupes": 2, "missing-files": 1, "no-cover": 40})
     with patch.object(health, "_attention_cache", None), \
             patch.object(health, "_library_attention_counts", counts):
         html = (await health.nav_attention_count(session=object())).body.decode()
-    assert 'id="nav-attention-badge" class="nav-badge nav-badge-attention"' in html
+    assert 'id="nav-attention-badge" class="tab__count tab__count--attention"' in html
     assert ">3</span>" in html
     assert html.count("hx-get=") == 1
-    # What could be better is not what is waiting: only Library → Health shows it.
+    # What could be better is not counted, and nothing of it is waiting in the navigation.
     templates = Path(__file__).parents[2] / "service" / "templates"
     assert "attention" not in (templates / "base.html").read_text()
-    assert "nav-attention-badge" in (templates / "library.html").read_text()
+    assert "nav-attention-badge" in (templates / "partials/library_nav.html").read_text()
 
 
 # ── Thumbnail validators ─────────────────────────────────────────────────────

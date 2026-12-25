@@ -1,0 +1,10 @@
+{% from "partials/health_macros.html" import capped %}
+{% if not albums %}<p class="search-note">Every album has a cover.</p>{% endif %}
+{{ capped(albums|length, total) }}
+{% for a in albums %}
+<a class="list-row" href="/library/albums/{{ a.id }}">
+  <span class="cover cover--md" aria-hidden="true"></span>
+  <span class="list-row__text"><span class="list-row__title">{{ a.title }}</span>
+    <span class="list-row__sub">{{ a.artist.name }}{% if not (a.musicbrainz_release_id or a.mb_release_group_id) %} · Not linked to MusicBrainz, so choose one yourself{% endif %}</span></span>
+</a>
+{% endfor %}

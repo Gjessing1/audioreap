@@ -1,38 +1,21 @@
+{# Covers to choose from. A tap uses it at once. #}
 {% if results %}
-<div style="display:flex;flex-wrap:wrap;gap:8px;padding:4px 0">
+<div class="art-choices">
   {% for r in results %}
-  <div style="position:relative;width:80px;cursor:pointer" class="art-choice"
-       {% if apply_url %}
-       hx-post="{{ apply_url }}"
-       hx-trigger="click"
-       hx-target="{{ result_target or 'this' }}"
-       hx-swap="innerHTML"
-       hx-vals='{"art_url": "{{ r.full|e }}"}'
-       hx-indicator="this"
-       {% endif %}
-       title="{{ r.label }} ({{ r.source }})"
-       onclick="this.querySelectorAll('img')[0].style.borderColor='var(--primary)'">
-    <img src="{{ r.thumb|e }}"
-         loading="lazy"
-         style="width:80px;height:80px;object-fit:cover;border-radius:4px;border:2px solid var(--b1);display:block"
-         onerror="this.closest('.art-choice').style.display='none'">
-    <div class="htmx-indicator" style="display:none;position:absolute;inset:0;background:rgba(0,0,0,.4);border-radius:4px;align-items:center;justify-content:center">
-      <span class="spinner"></span>
-    </div>
-    <div style="font-size:11px;color:var(--t3);text-align:center;margin-top:2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">
-      {{ r.source }}
-    </div>
-  </div>
+  <button type="button" class="art-choice" aria-label="Use this cover: {{ r.label }}, from {{ r.source }}" title="{{ r.label }}"
+          {% if apply_url %}hx-post="{{ apply_url }}" hx-target="{{ result_target or 'this' }}" hx-vals='{{ {"art_url": r.full}|tojson }}' data-feedback-working="Saving…"{% endif %}>
+    <span class="cover cover--choice"><img src="{{ r.thumb }}" loading="lazy" alt="" onerror="this.closest('.art-choice').hidden = true"></span>
+    <span class="art-choice__label">{{ r.source }}</span>
+  </button>
   {% endfor %}
 </div>
 {% if next_offset is not none %}
-<div id="art-more-{{ page_key }}" style="text-align:center;margin-top:4px">
-  <button class="btn btn-sm btn-ghost" style="font-size:12px"
+<div id="art-more-{{ page_key }}" class="list-more">
+  <button type="button" class="btn btn-sm btn-ghost"
           hx-get="/art/search?q={{ q|urlencode }}&offset={{ next_offset }}&apply_url={{ apply_url|urlencode }}&result_target={{ result_target|urlencode }}&release_id={{ release_id|urlencode }}&release_group_id={{ release_group_id|urlencode }}&page_key={{ page_key|urlencode }}"
-          hx-target="#art-more-{{ page_key }}"
-          hx-swap="outerHTML">Load more</button>
+          hx-target="#art-more-{{ page_key }}" hx-swap="outerHTML">Show more</button>
 </div>
 {% endif %}
 {% else %}
-<p class="empty" style="font-size:12px;padding:8px 0">No results.</p>
+<p class="search-note">Nothing found.</p>
 {% endif %}

@@ -1,34 +1,9 @@
-{% set grid_id = safe_id | default(artist_id | replace(':', '_')) %}
-{% if offset == 0 %}
-<div id="artist-img-grid-{{ grid_id }}" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+{# Pictures to choose from; a tap saves it (the button carries the address). #}
+{% if not offset %}<div class="art-choices">{% endif %}
+{% for r in results %}
+<button type="submit" class="art-choice" name="image_url" value="{{ r.image_url }}" aria-label="Use this picture of {{ r.name }}"><span class="cover cover--choice"><img src="{{ r.image_url }}" loading="lazy" alt="" onerror="artFallback(this)"></span><span class="art-choice__label">{{ r.name }}</span></button>
+{% endfor %}
+{% if next_offset is not none %}
+<div class="list-more" data-more><button type="button" class="btn btn-sm btn-ghost" hx-get="/library/artists/{{ artist_id }}/image-search?q={{ q|urlencode }}&offset={{ next_offset }}" hx-target="closest [data-more]" hx-swap="outerHTML">Show more</button></div>
 {% endif %}
-  {% for r in results %}
-  <div style="text-align:center">
-    <img src="{{ r.image_url }}" alt="{{ r.name }}"
-         style="width:80px;height:80px;object-fit:cover;border-radius:8px;display:block;cursor:pointer;border:2px solid transparent;transition:border-color .15s"
-         onclick="
-           document.querySelectorAll('#artist-img-grid-{{ grid_id }} img').forEach(i=>i.style.borderColor='transparent');
-           this.style.borderColor='var(--primary)';
-           document.getElementById('artist-img-url-input').value='{{ r.image_url }}'
-         "
-         alt="{{ r.name }}">
-    <div style="font-size:12px;color:var(--t3);margin-top:3px;max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</div>
-  </div>
-  {% endfor %}
-  {% if next_offset is not none %}
-  <div id="artist-img-more-{{ grid_id }}" style="display:flex;align-items:center">
-    <button class="btn btn-sm btn-ghost" style="font-size:12px"
-            hx-get="/library/artists/{{ artist_id }}/image-search?q={{ q|urlencode }}&offset={{ next_offset }}"
-            hx-target="#artist-img-more-{{ grid_id }}"
-            hx-swap="outerHTML">More</button>
-  </div>
-  {% endif %}
-{% if offset == 0 %}
-</div>
-{% if results %}
-<input type="hidden" id="artist-img-url-input" name="image_url" value="">
-<button type="submit" class="btn btn-sm">Save selected image</button>
-{% else %}
-<p class="muted" style="font-size:12px;padding:4px 0">No results for "{{ q }}".</p>
-{% endif %}
-{% endif %}
+{% if not offset %}</div>{% if not results %}<p class="search-note">Nothing found for “{{ q }}”.</p>{% endif %}{% endif %}

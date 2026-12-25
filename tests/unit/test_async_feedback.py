@@ -71,7 +71,7 @@ def test_permanent_file_deletion_requires_typed_confirmation() -> None:
     base = _source("service/templates/base.html")
     app_js = _source("service/static/app.js")
 
-    assert trash.count('data-confirm-require="DELETE"') == 2
+    assert trash.count("hx-delete") == trash.count('data-confirm-require="DELETE"') == 1
     assert 'id="confirm-dialog-require"' in base
     assert "requireText: data.confirmRequire" in app_js
     assert "requireInput.value !== requiredText" in app_js

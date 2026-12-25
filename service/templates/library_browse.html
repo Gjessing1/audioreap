@@ -1,9 +1,30 @@
 {% extends "base.html" %}
-{% block title %}Library — audioreap{% endblock %}
-{% set back_url = "/library" %}
-{% block heading %}Tracks{% endblock %}
+{% from "partials/library_tools.html" import bulk_edit %}
+{% block title %}Tracks — audioreap{% endblock %}
+{% block heading %}Library{% endblock %}
 {% block content %}
+{% include "partials/library_nav.html" %}
 <div data-ptr-reload></div>
-{% include "partials/view_browse.html" %}
-
+<form class="library-tools" id="library-form" action="/library/browse"
+      hx-get="/library/browse/results" hx-target="#library-results" hx-sync="this:replace"
+      hx-trigger="submit, change, input changed delay:300ms from:#library-q">
+  <input id="library-q" class="library-tools__search" name="q" type="search" value="{{ q }}" autocomplete="off"
+         placeholder="Search tracks" aria-label="Search tracks by title, artist or album">
+  <select class="tool-select" name="f" aria-label="Show">
+    <option value="">All tracks</option>
+    {% for key, label in filters.items() %}<option value="{{ key }}"{% if key == f %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <select class="tool-select" name="genre" aria-label="Genre">
+    <option value="">All genres</option>
+    {% for g in genre_list %}<option{% if g == genre %} selected{% endif %}>{{ g }}</option>{% endfor %}
+  </select>
+  <select class="tool-select" name="sort" aria-label="Sort by">
+    {% for key, label in sorts.items() %}<option value="{{ key }}"{% if key == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <button type="button" class="btn btn-sm btn-text" data-select-start>Select</button>
+</form>
+<datalist id="genre-names">{% for g in genre_list %}<option value="{{ g }}">{% endfor %}</datalist>
+<div id="library-results" data-play-scope data-selectable-list>{% include "partials/browse_results.html" %}</div>
+{{ bulk_edit('/library/browse/bulk-edit', 'track') }}
 {% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}

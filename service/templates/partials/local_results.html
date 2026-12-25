@@ -2,8 +2,8 @@
 {% macro library_match(t) %}
 <div class="list-row search-library-card" id="track-{{ t.internal_id }}">
   <span class="cover cover--md"><img src="/library/tracks/{{ t.internal_id }}/cover-art?size=96" loading="lazy" alt="" onerror="artFallback(this)">
-    <button class="play-btn play-btn--over" data-id="{{ t.internal_id }}"
-            onclick="playTrack('{{ t.internal_id }}','{{ t.title|e }}')" aria-label="Play {{ t.title }}"
+    <button class="play-btn play-btn--over" data-id="{{ t.internal_id }}" data-title="{{ t.title }}"
+            onclick="playTrack(this.dataset.id, this.dataset.title)" aria-label="Play {{ t.title }}"
             {% if t.status != 'available' %}disabled title="File missing"{% endif %}>▶</button>
   </span>
   <span class="list-row__text">

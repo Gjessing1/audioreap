@@ -1,68 +1,46 @@
+{% from "partials/media.html" import icon %}
+<div id="genre-list">
 {% if genres %}
-<div id="genre-list" style="display:flex;flex-direction:column;gap:4px">
-
-  {# ── Tag cloud: primary browsing surface, sized by track count ────────── #}
-  {% set max_count = genres|map(attribute='count')|max %}
+  {# The genres by name, larger the more there is of them. The square root keeps the
+     middle ones readable when one genre is most of the library. #}
+  {% set largest = genres|map(attribute='count')|max %}
   <div class="genre-cloud">
     {% for g in genres|sort(attribute='name') %}
-    {# sqrt scale keeps mid-size genres readable despite a skewed distribution #}
-    {% set size = 12 + 16 * ((g.count / max_count) ** 0.5) %}
-    <a class="genre-chip genre-cloud-item" data-genre-name="{{ g.name|lower|e }}"
-       href="/library/browse?f=genre&genre={{ g.name|urlencode }}"
-       style="font-size:{{ '%.1f' % size }}px;font-weight:{{ 600 if g.count / max_count > 0.5 else 500 if g.count / max_count > 0.15 else 400 }}"
-       title="{{ g.count }} track{% if g.count != 1 %}s{% endif %}">{{ g.name }}<span class="genre-chip-count">{{ g.count }}</span></a>
+    <a class="genre-chip" data-genre-name="{{ g.name|lower }}" href="/library/browse?genre={{ g.name|urlencode }}"
+       style="--size:{{ '%.2f'|format((g.count / largest) ** 0.5) }}">{{ g.name }} <span class="genre-chip-count">{{ g.count }}</span></a>
     {% endfor %}
   </div>
-
-  {# ── Management list (rename/remove) behind a disclosure ──────────────── #}
-  <details class="genre-manage">
-  <summary>Manage genres ({{ genres|length }})</summary>
-  {% for g in genres %}
-  <div class="card genre-card-item" data-genre-name="{{ g.name|lower|e }}" style="padding:10px 14px;align-items:flex-start;flex-direction:column;gap:6px" id="genre-card-{{ g.name|replace(' ','_')|e }}">
-    <div style="display:flex;align-items:center;gap:10px;width:100%">
-      <a href="/library/browse?f=genre&genre={{ g.name|urlencode }}" style="flex:1;min-width:0;text-decoration:none;color:inherit">
-        <span style="font-size:14px;font-weight:500">{{ g.name }}</span>
-      </a>
-      <span style="font-size:13px;color:var(--t3);white-space:nowrap">{{ g.count }} track{% if g.count != 1 %}s{% endif %}</span>
-      <button class="btn btn-sm btn-ghost" style="font-size:12px"
-              onclick="(function(el){var p=el.closest('.card').querySelector('.genre-rename-panel');p.classList.toggle('hidden')})(this)">
-        Rename
-      </button>
-      <form hx-post="/library/genres/remove"
-            hx-target="#genre-list"
-            hx-swap="outerHTML"
-            hx-confirm="Remove genre '{{ g.name }}' from all {{ g.count }} track{% if g.count != 1 %}s{% endif %}?"
-            style="display:contents">
-        <input type="hidden" name="genre" value="{{ g.name|e }}">
-        <button type="submit" class="btn btn-sm btn-ghost" style="font-size:12px;color:var(--danger)">Remove</button>
-      </form>
-    </div>
-    <div class="genre-rename-panel hidden" style="display:flex;gap:6px;align-items:center;width:100%;padding-top:4px;border-top:1px solid var(--b1)">
-      <form hx-post="/library/genres/rename"
-            hx-target="#genre-list"
-            hx-swap="outerHTML"
-            style="display:flex;gap:6px;flex:1;align-items:center">
-        <input type="hidden" name="old_genre" value="{{ g.name|e }}">
-        <input type="text" name="new_genre" placeholder="New name…"
-               style="flex:1;font-size:12px"
-               autocomplete="off" required>
-        <button type="submit" class="btn btn-sm">Rename</button>
-      </form>
-    </div>
-  </div>
-  {% endfor %}
-  </details>
   {% if untagged_count %}
-  <a href="/library/browse?f=no_genre" class="genre-untagged-item" style="text-decoration:none;color:inherit">
-  <div class="card" style="padding:10px 14px;align-items:center;gap:12px">
-    <div style="flex:1;min-width:0">
-      <div style="font-size:14px;color:var(--t3)">No genre tag</div>
-    </div>
-    <div style="font-size:13px;color:var(--t3);white-space:nowrap">{{ untagged_count }} track{% if untagged_count != 1 %}s{% endif %}</div>
-  </div>
+  <a href="/library/browse?f=no_genre" class="list-row genre-untagged">
+    <span class="list-row__text"><span class="list-row__title">No genre</span>
+      <span class="list-row__sub">{{ untagged_count }} track{{ '' if untagged_count == 1 else 's' }}</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span>
   </a>
   {% endif %}
-</div>
+
+  <details class="fold">
+    <summary>Rename or remove genres</summary>
+    <ul class="genre-manage">
+      {% for g in genres %}
+      <li data-genre-name="{{ g.name|lower }}">
+        <form hx-post="/library/genres/rename" hx-target="#genre-list" hx-swap="outerHTML">
+          <input type="hidden" name="old_genre" value="{{ g.name }}">
+          <input class="rv-input" type="text" name="new_genre" value="{{ g.name }}" aria-label="New name for {{ g.name }}" autocomplete="off" required>
+          <span class="muted">{{ g.count }}</span>
+          <button type="submit" class="btn btn-sm btn-tonal">Rename</button>
+        </form>
+        <button type="button" class="icon-btn" aria-label="Remove {{ g.name }}"
+                hx-post="/library/genres/remove" hx-vals='{{ {"genre": g.name}|tojson }}' hx-target="#genre-list" hx-swap="outerHTML"
+                hx-confirm="Remove the genre {{ g.name }} from {{ g.count }} track{{ '' if g.count == 1 else 's' }}? The tracks stay.">{{ icon('close') }}</button>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
 {% else %}
-<p class="empty" style="padding:24px 0">No genres tagged yet.</p>
+  <div class="empty-state">
+    <p><strong>No genres yet</strong></p>
+    <p>Genres come with the tracks that are identified.</p>
+    <a class="btn btn-tonal" href="/library/health#check-no-mbid">Identify tracks</a>
+  </div>
 {% endif %}
+</div>

@@ -7,15 +7,19 @@ queue with HTTP 503, others with an inline error badge.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from service.config import settings
 from service.core.models import TrackCandidate
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -29,6 +33,27 @@ async def arq_pool() -> AsyncIterator:
         yield redis
     finally:
         await redis.aclose()
+
+
+async def queue_health() -> tuple[bool, bool]:
+    """(the queue answers, a worker is taking jobs from it)"""
+    import redis.asyncio as aioredis
+
+    try:
+        client = aioredis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2)
+        try:
+            beat = await client.get("audioreap:worker:heartbeat")
+        finally:
+            await client.aclose()
+    except Exception as exc:
+        logger.debug("queue health probe failed: %s", exc)
+        return False, False
+    try:
+        # The worker writes naive UTC, once a minute.
+        age = datetime.now(UTC).replace(tzinfo=None) - datetime.fromisoformat((beat or b"").decode())
+    except ValueError:
+        return True, False
+    return True, age < timedelta(minutes=2)
 
 
 async def enqueue_acquire_track(

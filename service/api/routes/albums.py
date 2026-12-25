@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -24,22 +27,104 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/library/albums")
 
 
+ALBUM_SORTS = {
+    "artist": "By artist", "title": "By title", "year": "Newest first", "quality": "Least complete first",
+}
+
+
+def _albums_url(q: str, sort: str) -> str:
+    params = {"q": q, "sort": "" if sort == "artist" else sort}
+    query = urlencode({k: v for k, v in params.items() if v})
+    return "/library/albums" + (f"?{query}" if query else "")
+
+
+async def _albums_ctx(
+    request: Request, session: AsyncSession, *, q: str, sort: str, view: str, offset: int = 0,
+) -> dict:
+    """One page of Albums, with the singles as a tile of their own in front."""
+    q = q.strip()
+    sort = sort if sort in ALBUM_SORTS else "artist"
+    # Quality sorts in SQL, or each page would only be sorted within itself.
+    quality = (
+        select(func.avg(Track.tag_quality_score)).where(Track.album_id == Album.id).scalar_subquery()
+    )
+    order = {
+        "title": (Album.title, Artist.name),
+        "year": (Album.year.desc().nulls_last(), Album.title, Artist.name),
+        "quality": (func.coalesce(quality, 0.0), Album.title),
+    }.get(sort, (Artist.sort_name, Artist.name, Album.year, Album.title))
+    haystack = Album.title + " " + Artist.name
+    conditions = [haystack.icontains(word, autoescape=True) for word in q.split()[:8]]
+    # An album whose last track was moved away is a leftover row, not an album.
+    conditions.append(Album.tracks.any(Track.file.has()))
+
+    rows = (await session.execute(
+        select(Album).join(Album.artist).where(*conditions)
+        .options(joinedload(Album.artist), joinedload(Album.tracks).joinedload(Track.file))
+        .order_by(*order, Album.id)  # id tiebreak keeps pages disjoint
+        .offset(offset).limit(_LIST_PAGE)
+    )).unique().scalars().all()
+    total = (await session.execute(
+        select(func.count(Album.id)).join(Album.artist).where(*conditions)
+    )).scalar_one()
+
+    albums = []
+    for album in rows:
+        owned = [t for t in album.tracks if t.file]
+        scores = [t.tag_quality_score for t in owned if t.tag_quality_score is not None]
+        albums.append({
+            "id": album.id, "title": album.title, "artist": album.artist.name, "year": album.year,
+            "tracks": len(owned), "track_count": album.track_count,
+            "cover_track_id": owned[0].id if owned else None,
+            "quality": sum(scores) / len(scores) if scores else None,
+        })
+    singles_count, singles_cover = 0, None
+    if not q and not offset:
+        singles_count = (await session.execute(
+            select(func.count(Track.id)).join(Track.file).where(Track.album_id.is_(None))
+        )).scalar_one()
+        singles_cover = (await session.execute(
+            select(Track.id).join(Track.file)
+            .where(Track.album_id.is_(None), TrackFile.has_cover_art == 1).limit(1)
+        )).scalar_one_or_none()
+    shown = offset + len(rows)
+    return {
+        "albums": albums, "q": q, "sort": sort, "view": _layout_view(request, view, "album_view"),
+        "offset": offset, "total": total, "shown": shown,
+        "singles_count": singles_count, "singles_cover_id": singles_cover,
+        "active_filters": [{"label": f"“{q}”", "url": _albums_url("", sort)}] if q else [],
+        "clear_url": _albums_url("", sort),
+        "url": _albums_url(q, sort),
+        "more_url": "/library/albums/list?" + urlencode({"q": q, "sort": sort, "offset": shown})
+        if shown < total else "",
+    }
+
+
+def _cover_saved(embedded: int) -> HTMLResponse:
+    return HTMLResponse(
+        f'<span class="badge badge-done">Cover saved to {embedded} track{"" if embedded == 1 else "s"}</span>',
+        headers={"HX-Refresh": "true"})
+
+
+def _remember_layout(response: HTMLResponse, name: str, view: str) -> HTMLResponse:
+    response.set_cookie(name, view, max_age=365 * 24 * 3600, samesite="lax")
+    return response
+
+
 @router.get("", response_class=HTMLResponse)
 async def library_albums_page(
     request: Request,
     q: str = "",
-    sort: str = "",
+    sort: str = "artist",
     view: str = "",
     open_id: str = Query("", alias="open"),
-    embed: bool = Query(False),
     session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    # `open` makes the drill-down bookmarkable: album rows hx-push-url this
-    # page with ?open=<album id>, so refresh/back restores the open album.
-    ctx = {"active": "library", "q": q, "sort": sort, "open_id": open_id,
-           "view": _layout_view(request, view, "album_view")}
-    tmpl = "partials/view_albums.html" if embed else "library_albums.html"
-    return templates.TemplateResponse(request, tmpl, ctx)
+):
+    if open_id:  # where an album was, before it had a page of its own
+        return RedirectResponse(f"/library/albums/{open_id}", status_code=307)
+    ctx = await _albums_ctx(request, session, q=q, sort=sort, view=view)
+    return _remember_layout(templates.TemplateResponse(request, "library_albums.html", {
+        "active": "library", "library_view": "albums", "sorts": ALBUM_SORTS, **ctx}), "album_view", ctx["view"])
 
 
 @router.get("/merge-candidates", response_class=HTMLResponse)
@@ -49,43 +134,25 @@ async def library_albums_merge_candidates(
     canonical: str = "",
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Return album rows as merge-into-canonical candidates with action buttons."""
-    from sqlalchemy.orm import joinedload as _jl
-    if not q.strip():
-        return HTMLResponse('<p class="muted" style="font-size:12px">Type to search…</p>')
-    pattern = f"%{q.strip()}%"
-    stmt = (
-        select(Album)
-        .join(Album.artist)
-        .options(_jl(Album.artist), _jl(Album.tracks).joinedload(Track.file))
-        .where(Album.title.ilike(pattern) | Artist.name.ilike(pattern))
-        .where(Album.id != canonical)
-        .order_by(Artist.name, Album.year, Album.title)
-        .limit(20)
-    )
-    albums = (await session.execute(stmt)).unique().scalars().all()
-    if not albums:
-        return HTMLResponse('<p class="muted" style="font-size:12px">No matching albums.</p>')
-    lines = []
-    for album in albums:
-        ntracks = len(album.tracks)
-        lines.append(
-            f'<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--b1)">'
-            f'<div style="flex:1;min-width:0">'
-            f'<div style="font-size:13px;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{album.title}</div>'
-            f'<div style="font-size:11px;color:var(--t3)">{album.artist.name}'
-            + (f' · {album.year}' if album.year else '')
-            + f' · {ntracks} track{"s" if ntracks != 1 else ""}</div>'
-            f'</div>'
-            f'<button class="btn btn-sm btn-ghost" style="white-space:nowrap"'
-            f' hx-post="/library/albums/{canonical}/merge/{album.id}"'
-            f' hx-target="#album-list"'
-            f' hx-swap="innerHTML"'
-            f' hx-confirm="Merge \'{album.title}\' into the current album? This moves all its tracks and cannot be undone.">'
-            f'Merge in ←</button>'
-            f'</div>'
-        )
-    return HTMLResponse('<div style="margin-top:4px">' + ''.join(lines) + '</div>')
+    """Albums that could be merged into ``canonical``."""
+    haystack = Album.title + " " + Artist.name
+    rows = (await session.execute(
+        select(Album, func.count(Track.id))
+        .join(Album.artist).join(Track, Track.album_id == Album.id)
+        .options(joinedload(Album.artist))
+        .where(Album.id != canonical, *[haystack.icontains(w, autoescape=True) for w in q.split()[:8]])
+        .group_by(Album.id).order_by(Artist.name, Album.year, Album.title).limit(20)
+    )).unique().all() if q.strip() else []
+    return templates.TemplateResponse(request, "partials/merge_candidates.html", {
+        "q": q.strip(),
+        "candidates": [{
+            "title": album.title,
+            "sub": " · ".join(str(p) for p in (
+                album.artist.name, album.year, f"{n} track{'' if n == 1 else 's'}") if p),
+            "url": f"/library/albums/{canonical}/merge/{album.id}",
+            "confirm": f"Move all tracks of {album.title} into this album? This can't be undone.",
+        } for album, n in rows],
+    })
 
 
 @router.get("/list", response_class=HTMLResponse)
@@ -95,85 +162,35 @@ async def library_albums_list(
     sort: str = "artist",
     view: str = "",
     offset: int = Query(0, ge=0),
-    open_id: str = Query("", alias="open"),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    from sqlalchemy.orm import joinedload as _jl
+    ctx = await _albums_ctx(request, session, q=q, sort=sort, view=view, offset=offset)
+    response = templates.TemplateResponse(request, "partials/album_results.html", ctx)
+    if not offset:
+        response.headers["HX-Replace-Url"] = ctx["url"]
+    return _remember_layout(response, "album_view", ctx["view"])
 
-    # Quality sort happens in SQL (scalar subquery) so offset pagination stays
-    # correct — a Python re-sort would only order each page internally.
-    _quality_sq = (
-        select(func.avg(Track.tag_quality_score))
-        .where(Track.album_id == Album.id)
-        .scalar_subquery()
-    )
-    _album_sort_map = {
-        "artist":  (Artist.sort_name, Artist.name, Album.year, Album.title),
-        "title":   (Album.title, Artist.name),
-        "year":    (Album.year.desc().nulls_last(), Album.title, Artist.name),
-        "quality": (func.coalesce(_quality_sq, 0.0), Album.title),
-    }
-    sort_cols = _album_sort_map.get(sort) or _album_sort_map["artist"]
 
-    stmt = (
+async def _album_ctx(session: AsyncSession, album_id: str) -> dict | None:
+    """The album, fresh, with its tracks in order; None if it is gone."""
+    album = (await session.execute(
         select(Album)
-        .join(Album.artist)
-        .options(_jl(Album.artist), _jl(Album.tracks).joinedload(Track.file))
-        .order_by(*sort_cols, Album.id)  # id tiebreak keeps pages disjoint
-        .offset(offset)
-        .limit(_LIST_PAGE + 1)
-    )
-
-    if q.strip():
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(Album.title.ilike(pattern) | Artist.name.ilike(pattern))
-    albums = (await session.execute(stmt)).unique().scalars().all()
-    has_more = len(albums) > _LIST_PAGE
-    albums = albums[:_LIST_PAGE]
-
-    # A bookmarked ?open= album may live on a later page — fetch and append it
-    # so refresh still restores the expanded detail.
-    if open_id and offset == 0 and not any(a.id == open_id for a in albums):
-        open_album = (await session.execute(
-            select(Album)
-            .options(_jl(Album.artist), _jl(Album.tracks).joinedload(Track.file))
-            .where(Album.id == open_id)
-        )).unique().scalar_one_or_none()
-        if open_album is not None:
-            albums.append(open_album)
-
-    # Compute per-album quality from owned tracks (no extra query needed — tracks already loaded)
-    album_quality: dict[str, float | None] = {}
-    for alb in albums:
-        scores = [t.tag_quality_score for t in alb.tracks if t.tag_quality_score is not None]
-        album_quality[alb.id] = round(sum(scores) / len(scores), 3) if scores else None
-
-    singles_count = 0
-    singles_cover_id: str | None = None
-    if not q.strip() and offset == 0:
-        singles_count = (await session.execute(
-            select(func.count(Track.id)).join(Track.file).where(Track.album_id.is_(None))
-        )).scalar_one()
-        if singles_count:
-            cover_row = (await session.execute(
-                select(Track.id)
-                .join(Track.file)
-                .where(Track.album_id.is_(None), TrackFile.has_cover_art == 1)
-                .limit(1)
-            )).scalar_one_or_none()
-            singles_cover_id = cover_row
-    view = _layout_view(request, view, "album_view")
-    tmpl = "partials/album_grid.html" if view == "grid" else "partials/album_list.html"
-    resp = templates.TemplateResponse(
-        request, tmpl,
-        {"albums": albums, "q": q, "sort": sort, "album_quality": album_quality,
-         "singles_count": singles_count, "singles_cover_id": singles_cover_id,
-         "open_id": open_id, "view": view,
-         "offset": offset, "has_more": has_more,
-         "next_offset": offset + _LIST_PAGE},
-    )
-    resp.set_cookie("album_view", view, max_age=365 * 24 * 3600, samesite="lax")
-    return resp
+        .options(joinedload(Album.artist),
+                 joinedload(Album.tracks).joinedload(Track.file).joinedload(TrackFile.track))
+        .where(Album.id == album_id)
+        .execution_options(populate_existing=True)
+    )).unique().scalar_one_or_none()
+    if album is None:
+        return None
+    # The cover is the first track's whose file is still there (beside it or inside it).
+    cover_track = next((t for t in album.tracks if t.file and Path(t.file.path).exists()), None)
+    owned = [t for t in album.tracks if t.file]
+    seconds = sum(t.duration_seconds or 0 for t in owned)
+    return {
+        "album": album, "cover_track": cover_track, "owned_count": len(owned),
+        "minutes": round(seconds / 60) if seconds else None,
+        "genre": next((t.genre for t in owned if t.genre), ""),
+    }
 
 
 async def render_album_detail(
@@ -183,26 +200,30 @@ async def render_album_detail(
     *,
     saved: bool = False,
 ) -> HTMLResponse | None:
-    """Load an album fresh and render its detail card; None if the album is gone.
+    """The album without the page around it; None if the album is gone.
 
-    Shared by the detail route and by mutations that re-render the open card
-    afterwards (update-meta, MB link, per-track tag save).
+    For what changes the album and shows it again: saving, linking to MusicBrainz, and a
+    track's editor when it closes.
     """
-    album = (await session.execute(
-        select(Album)
-        .options(joinedload(Album.artist),
-                 joinedload(Album.tracks).joinedload(Track.file).joinedload(TrackFile.track))
-        .where(Album.id == album_id)
-    )).unique().scalar_one_or_none()
-    if album is None:
+    ctx = await _album_ctx(session, album_id)
+    if ctx is None:
         return None
-    # Cover art comes from the first track whose file still exists (sidecar or embedded)
-    cover_track = next((t for t in album.tracks if t.file and Path(t.file.path).exists()), None)
-    sorted_tracks = sorted(album.tracks, key=lambda t: (t.track_number is None, t.track_number or 0))
-    ctx = {"album": album, "sorted_tracks": sorted_tracks, "cover_track": cover_track}
+    response = templates.TemplateResponse(request, "partials/album_detail.html", {**ctx, "saved": saved})
     if saved:
-        ctx["saved"] = True
-    return templates.TemplateResponse(request, "partials/album_detail.html", ctx)
+        response.headers["X-Feedback-Message"] = "Saved."
+    return response
+
+
+@router.get("/{album_id}", response_class=HTMLResponse)
+async def album_page(
+    request: Request,
+    album_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    ctx = await _album_ctx(session, album_id)
+    if ctx is None:
+        raise HTTPException(404)
+    return templates.TemplateResponse(request, "album_page.html", {"active": "library", "saved": False, **ctx})
 
 
 @router.get("/{album_id}/detail", response_class=HTMLResponse)
@@ -289,7 +310,7 @@ async def album_set_genre(
 
     label = f'"{genre_val}"' if genre_val else "removed"
     return HTMLResponse(
-        f'<span class="badge badge-done">Genre {label} set on {updated} track(s) ✓</span>'
+        f'<span class="badge badge-done">Genre {html.escape(label)} set on {updated} track{"" if updated == 1 else "s"}</span>'
     )
 
 
@@ -356,7 +377,7 @@ async def albums_bulk_edit(
            f"({tracks_updated} track{'s' if tracks_updated != 1 else ''})")
     if failed:
         msg += f", {failed} failed"
-    return HTMLResponse(f'<span class="badge-ok">{msg} ✓</span>')
+    return HTMLResponse(f'<span class="badge-ok">{msg}</span>', headers={"X-Feedback-Message": msg})
 
 
 async def _fetch_mb_tracklist(album: Album) -> list:
@@ -494,7 +515,7 @@ async def album_tracklist(
         .where(Album.id == album_id)
     )).unique().scalar_one_or_none()
     if album is None:
-        return HTMLResponse('<p class="muted" style="font-size:12px">Album not found.</p>')
+        return HTMLResponse('<p class="search-note">This album is gone.</p>')
 
     local_tracks = sorted(
         album.tracks, key=lambda t: (t.track_number is None, t.track_number or 0)
@@ -520,11 +541,11 @@ async def album_tracklist(
         logger.warning("album_tracklist: MB fetch failed for %s: %s", album_id, exc)
         return _local_only("MusicBrainz unavailable — showing your tracks only.")
     if not mb_tracks:
-        return _local_only("No MusicBrainz tracklist available — showing your tracks only.")
+        return _local_only("MusicBrainz has no track list for it, so these are only your tracks.")
 
     rows, counts = await _reconcile_mb_tracklist(session, local_tracks, mb_tracks)
     if not rows:
-        return HTMLResponse('<p class="muted" style="font-size:12px">No tracks found.</p>')
+        return HTMLResponse('<p class="search-note">No tracks.</p>')
 
     total = len(mb_tracks)
     # Persist the MB track count so the album list can show "N/total" without re-fetching
@@ -720,7 +741,7 @@ async def album_fix_discs(
         return _error_badge(f"MusicBrainz unavailable: {exc}")
 
     if not any(t.disc for t in mb_tracks):
-        return HTMLResponse('<span class="badge badge-done">MusicBrainz lists a single disc — nothing to fix ✓</span>')
+        return HTMLResponse('<span class="badge badge-done">MusicBrainz lists one disc, so there is nothing to do</span>')
 
     matches = _match_local_to_mb_slots(album, mb_tracks)
     if not matches:
@@ -729,10 +750,8 @@ async def album_fix_discs(
     fixed, moved = await _apply_disc_numbers(album, matches)
     await session.commit()
     await _do_scans()
-    return HTMLResponse(
-        f'<span class="badge badge-done">Disc numbers written to {fixed} track(s), '
-        f'{moved} file(s) renamed ✓ — reopen the album to see discs</span>'
-    )
+    logger.info("fix-discs: %d tracks numbered, %d files renamed in %s", fixed, moved, album_id)
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 async def _embed_album_art(session: AsyncSession, album_id: str, art: bytes) -> int:
@@ -790,7 +809,7 @@ async def apply_art_to_album(
         return err
 
     embedded = await _embed_album_art(session, album_id, art)
-    return HTMLResponse(f'<span class="badge badge-done">Art applied to {embedded} track(s) ✓</span>')
+    return _cover_saved(embedded)
 
 
 @router.post("/{album_id}/cover/upload", response_class=HTMLResponse)
@@ -813,16 +832,20 @@ async def upload_album_cover(
         return _error_badge("Image too small — must be at least 300×300 px")
 
     embedded = await _embed_album_art(session, album_id, art)
-    return HTMLResponse(f'<span class="badge badge-done">Cover saved to {embedded} track(s) ✓</span>')
+    return _cover_saved(embedded)
 
 
 @router.delete("/{album_id}", response_class=HTMLResponse)
 async def delete_album(
     request: Request,
     album_id: str,
+    leave: bool = False,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Trash all files in an album and remove its DB records."""
+    """Trash all files in an album and remove its DB records.
+
+    ``leave`` is for the album's own page, which has nothing left to show.
+    """
     from sqlalchemy.orm import joinedload as _jl
 
     album = (await session.execute(
@@ -854,7 +877,7 @@ async def delete_album(
 
     await _do_scans()
 
-    return HTMLResponse("")
+    return HTMLResponse("", headers={"HX-Redirect": "/library/albums"} if leave else None)
 
 
 @router.post("/{album_id}/cover/fetch", response_class=HTMLResponse)
@@ -928,7 +951,7 @@ async def fetch_album_cover(
     await session.commit()
     await _do_scans()
 
-    return HTMLResponse(f'<span class="badge-ok">Cover saved to {embedded} track(s) ✓</span>')
+    return _cover_saved(embedded)
 
 
 @router.post("/{canonical_id}/merge/{source_id}", response_class=HTMLResponse)
@@ -936,15 +959,15 @@ async def merge_album(
     request: Request,
     canonical_id: str,
     source_id: str,
+    stay: bool = False,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Move source album files into canonical album folder and reassign all DB records.
 
     Thin route over :func:`service.library.cohesion.merge_albums`, which does the
-    filesystem move + tag normalization + DB merge. Returns the refreshed album list.
+    filesystem move + tag normalization + DB merge. Shows the merged album, unless the
+    caller has a list to go on with (``stay``: Library → Health).
     """
-    from sqlalchemy.orm import joinedload as _jl
-
     from service.library.cohesion import merge_albums as _merge_albums
 
     await _merge_albums(
@@ -955,22 +978,5 @@ async def merge_album(
 
     await _do_scans()
 
-    # Return the refreshed album list so the UI updates immediately
-    stmt2 = (
-        select(Album)
-        .join(Album.artist)
-        .options(_jl(Album.artist), _jl(Album.tracks).joinedload(Track.file))
-        .order_by(Artist.name, Album.year, Album.title)
-        .limit(300)
-    )
-    albums = (await session.execute(stmt2)).unique().scalars().all()
-    album_quality: dict[str, float | None] = {}
-    for alb in albums:
-        scores = [t.tag_quality_score for t in alb.tracks if t.tag_quality_score is not None]
-        album_quality[alb.id] = round(sum(scores) / len(scores), 3) if scores else None
-    view = _layout_view(request, "", "album_view")
-    tmpl = "partials/album_grid.html" if view == "grid" else "partials/album_list.html"
-    return templates.TemplateResponse(
-        request, tmpl,
-        {"albums": albums, "q": "", "album_quality": album_quality, "view": view},
-    )
+    return HTMLResponse("", headers={"X-Feedback-Message": "Albums merged."} if stay
+                        else {"HX-Redirect": f"/library/albums/{canonical_id}"})

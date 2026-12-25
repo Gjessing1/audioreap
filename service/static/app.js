@@ -161,11 +161,11 @@ if (playerArtImg) {
 }
 if (audio) {
   audio.addEventListener("play", () => {
-    playerPlayBtn && (playerPlayBtn.textContent = "⏸");
+    _showPlaying(true);
     updatePlayBtns();
   });
   audio.addEventListener("pause", () => {
-    playerPlayBtn && (playerPlayBtn.textContent = "▶");
+    _showPlaying(false);
     updatePlayBtns();
   });
   audio.addEventListener("timeupdate", () => {
@@ -188,6 +188,12 @@ if (playerProgress) {
   playerProgress.addEventListener("input", () => {
     if (audio.duration) audio.currentTime = (playerProgress.value / 100) * audio.duration;
   });
+}
+
+function _showPlaying(playing) {
+  if (!playerPlayBtn) return;
+  playerPlayBtn.textContent = playing ? "⏸" : "▶";
+  playerPlayBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
 }
 
 function updatePlayBtns() {
@@ -844,26 +850,6 @@ function applyPersistedDetails(root) {
 }
 document.addEventListener('DOMContentLoaded', function() { applyPersistedDetails(document); });
 document.body.addEventListener('htmx:afterSettle', function(e) { applyPersistedDetails(e.target); });
-
-/* ── Library: remember last in-place view, default to Tracks on entry ────────
- * Stat tiles load a view into #library-view via embed=1. We persist the last
- * tile's URL so revisiting /library reopens it; first-ever visit defaults to
- * the Tracks (browse) view instead of an empty pane.
- */
-document.body.addEventListener('click', function(e) {
-  const link = e.target.closest && e.target.closest('.stat-link');
-  if (link) {
-    const u = link.getAttribute('hx-push-url') || link.getAttribute('href');
-    if (u) localStorage.setItem('library:lastView', u);
-  }
-});
-document.addEventListener('DOMContentLoaded', function() {
-  const view = document.getElementById('library-view');
-  if (!view || view.children.length || typeof htmx === 'undefined') return;
-  const last = localStorage.getItem('library:lastView') || '/library/browse';
-  const url = last + (last.indexOf('?') >= 0 ? '&' : '?') + 'embed=1';
-  htmx.ajax('GET', url, { target: '#library-view', swap: 'innerHTML' });
-});
 
 /* ── Service worker registration ─────────────────────────────────────────── */
 if ("serviceWorker" in navigator) {

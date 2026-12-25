@@ -1,0 +1,10 @@
+{# What could be merged into the album or artist that is open. #}
+{% if candidates %}
+{% for c in candidates %}
+<div class="fix-row">
+  <span class="list-row__text"><span class="list-row__title">{{ c.title }}</span><span class="list-row__sub">{{ c.sub }}</span></span>
+  <button type="button" class="btn btn-sm btn-tonal" hx-post="{{ c.url }}" hx-swap="none" hx-confirm="{{ c.confirm }}"
+          data-confirm-action-label="Merge" data-feedback-working="Merging…">Merge into this</button>
+</div>
+{% endfor %}
+{% elif q %}<p class="search-note">Nothing matches “{{ q }}”.</p>{% endif %}

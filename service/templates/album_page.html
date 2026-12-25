@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ album.title }} — audioreap{% endblock %}
+{% set back_url = "/library/albums" %}
+{% block heading %}Album{% endblock %}
+{% block content %}
+<div data-ptr-reload></div>
+{% include "partials/album_detail.html" %}
+{% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}

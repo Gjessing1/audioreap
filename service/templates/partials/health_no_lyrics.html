@@ -1,0 +1,8 @@
+{% from "partials/health_macros.html" import capped %}
+{% if not tracks %}<p class="search-note">Every track has lyrics.</p>{% endif %}
+{{ capped(tracks|length, total) }}
+{% for t in tracks %}
+<a class="list-row list-row--plain" href="/library/browse?q={{ (t.artist ~ ' ' ~ t.title) | urlencode }}">
+  <span class="list-row__text"><span class="list-row__title">{{ t.title }}</span><span class="list-row__sub">{{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}</span></span>
+</a>
+{% endfor %}

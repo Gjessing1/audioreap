@@ -1,4 +1,4 @@
-"""Library health: dupes, splits, missing data, artist credits, batch fixes."""
+"""Library → Health: the checks, their lists and fixes, and the library's maintenance."""
 from __future__ import annotations
 
 import asyncio
@@ -6,155 +6,92 @@ import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from service.config import settings
-from service.db.schema import Album, Artist, Track, TrackFile
-from service.library.writer import safe_trash
-from service.db.session import get_session
-from service.library.writer import trash_empty_album_dir as _trash_empty_album_dir
 
-from service.acquisition.queue import arq_pool
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
+
+from service.acquisition import queue
 from service.api.shared import _error_badge, _get_track_with_file, templates
+from service.config import settings
+from service.db.schema import Artist, Track, TrackFile
+from service.db.session import get_session
+from service.library import checks, maintenance
+from service.library.writer import safe_trash
+from service.library.writer import trash_empty_album_dir as _trash_empty_album_dir
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-
-async def _album_split_groups(session: AsyncSession) -> list[list[dict]]:
-    """Albums split across multiple rows due to artist/title name variants.
-
-    Each group is sorted most-tracks-first (canonical candidate first).
-    """
-    from collections import defaultdict
-    from service.core.normalize import normalize
-
-    rows = (await session.execute(
-        select(
-            Album.id, Album.title, Album.year, Artist.name,
-            func.count(Track.id).label("ntracks"),
-        )
-        .join(Artist, Artist.id == Album.artist_id)
-        .join(Track, Track.album_id == Album.id)
-        .group_by(Album.id, Album.title, Album.year, Artist.name)
-    )).all()
-
-    key_to_albums: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for album_id, title, year, artist_name, ntracks in rows:
-        key = (normalize(title), normalize(artist_name))
-        key_to_albums[key].append({
-            "id": album_id,
-            "title": title,
-            "year": year,
-            "artist": artist_name,
-            "ntracks": ntracks,
-        })
-
-    split_groups = [albums for albums in key_to_albums.values() if len(albums) > 1]
-    for g in split_groups:
-        g.sort(key=lambda a: a["ntracks"], reverse=True)
-    return split_groups
+# The most a list shows. Its heading says so when there are more.
+_LIST_MAX = 100
+# What Health offers besides the tasks that belong to a check.
+_MAINTENANCE = ("rescan", "replaygain", "replaygain-full", "ytdlp")
 
 
 async def _library_attention_counts(session: AsyncSession) -> dict[str, int]:
-    """Per-category counts of library items needing attention.
-
-    Shared by the Library Health page and the nav attention badge.
-    """
-    dupe_count = (await session.execute(
-        select(func.count()).select_from(
-            select(Track.musicbrainz_recording_id)
-            .join(Track.file)
-            .where(Track.musicbrainz_recording_id.is_not(None))
-            .group_by(Track.musicbrainz_recording_id)
-            .having(func.count(Track.id) > 1)
-            .subquery()
-        )
-    )).scalar_one()
-
-    no_cover_count = (await session.execute(
-        select(func.count(Album.id)).where(
-            ~Album.id.in_(
-                select(Track.album_id)
-                .join(Track.file)
-                .where(TrackFile.has_cover_art == 1)
-                .where(Track.album_id.is_not(None))
-            )
-        ).where(
-            Album.id.in_(
-                select(Track.album_id).where(Track.album_id.is_not(None))
-            )
-        )
-    )).scalar_one()
-
-    no_mbid_count = (await session.execute(
-        select(func.count(Track.id))
-        .join(Track.file)
-        .where(Track.musicbrainz_recording_id.is_(None))
-    )).scalar_one()
-
-    low_bitrate_count = (await session.execute(
-        select(func.count(Track.id))
-        .join(Track.file)
-        .where(
-            TrackFile.bitrate_kbps.isnot(None),
-            TrackFile.bitrate_kbps < settings.min_bitrate_kbps,
-            (Track.bitrate_suppressed.is_(None)) | (Track.bitrate_suppressed == 0),
-        )
-    )).scalar_one()
-
-    return {
-        "dupes": dupe_count,
-        "no_cover": no_cover_count,
-        "no_mbid": no_mbid_count,
-        "low_bitrate": low_bitrate_count,
-        "splits": len(await _album_split_groups(session)),
-        "artist_credits": len(await _artist_credit_mismatches(session)),
-    }
+    """What every check found. Only the ``attention`` ones make it to the badge."""
+    return await checks.counts(session)
 
 
-# (monotonic timestamp, total) — the attention rollup runs several aggregate
-# queries (splits/dupes group-bys scan every album), too heavy to recompute on
-# every nav poll from every open tab.
+def _attention_total(counts: dict[str, int]) -> int:
+    return sum(counts.get(c.key, 0) for c in checks.CHECKS if c.group == "attention")
+
+
+# (monotonic timestamp, total). Counting looks at every album and every file on disk,
+# which is too much for every open tab to ask for every two minutes.
 _attention_cache: tuple[float, int] | None = None
-
-
 _ATTENTION_TTL_S = 300.0
+
+
+def _attention_badge(total: int, *, oob: bool = False) -> str:
+    # Shown on Library → Health and not in the navigation: a badge there means that
+    # something is waiting for you.
+    poll = 'hx-get="/nav/attention-count" hx-trigger="every 120s" hx-swap="outerHTML"'
+    badge = f' class="tab__count tab__count--attention" aria-label="{total} to look at"' if total else ""
+    swap = ' hx-swap-oob="true"' if oob else ""
+    return f'<span id="nav-attention-badge"{badge} {poll}{swap}>{total or ""}</span>'
 
 
 @router.get("/nav/attention-count", response_class=HTMLResponse)
 async def nav_attention_count(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Badge span rolling up every library item needing attention.
-
-    Sum of the Library Health categories (low bitrate, missing covers, no MB
-    ID, duplicates, split albums, artist-credit mismatches). needs_review jobs
-    are deliberately NOT included — the Jobs badge next to it already shows
-    them, and one item counted in two adjacent badges reads as two problems.
-    """
+    """The number on the Health tab: what needs attention, not what could be better."""
     global _attention_cache
     now = time.monotonic()
     if _attention_cache is not None and now - _attention_cache[0] < _ATTENTION_TTL_S:
         total = _attention_cache[1]
     else:
-        counts = await _library_attention_counts(session)
-        total = sum(counts.values())
+        total = _attention_total(await _library_attention_counts(session))
         _attention_cache = (now, total)
+    return HTMLResponse(_attention_badge(total))
 
-    # Shown on Library → Health and not in the navigation: most of these are things
-    # that could be better, and a badge there means something is waiting for you.
-    poll = 'hx-get="/nav/attention-count" hx-trigger="every 120s" hx-swap="outerHTML"'
-    badge = (
-        f' class="nav-badge nav-badge-attention" title="{total} library item(s) need attention — see Library Health"'
-        if total else ""
-    )
-    text = total or ""
-    return HTMLResponse(
-        f'<span id="nav-attention-badge"{badge} {poll}>{text}</span>'
-    )
+
+async def _health_ctx(session: AsyncSession) -> dict:
+    """The page's findings: every check with its count, and what to do first."""
+    global _attention_cache
+    from service.api.routes.library import _list_trash
+
+    counts = await _library_attention_counts(session)
+    total = _attention_total(counts)
+    trash = await asyncio.to_thread(
+        lambda: _list_trash(settings.music_dir / ".trash") + _list_trash(settings.staging_dir / ".trash"))
+    _attention_cache = (time.monotonic(), total)
+    queue_ok, worker_ok = await queue.queue_health()
+    found = [{"check": c, "count": counts[c.key]} for c in checks.CHECKS if c.key in counts]
+    return {
+        "found": found,
+        "attention_total": total,
+        "first": next((f for f in found if f["count"] and f["check"].group == "attention"), None),
+        "queue_ok": queue_ok,
+        "worker_ok": worker_ok,
+        "running": await maintenance.running(),
+        "trash_count": len(trash),
+        "trash_mb": round(sum(item["size_mb"] for item in trash)),
+    }
 
 
 @router.get("/library/health", response_class=HTMLResponse)
@@ -162,25 +99,130 @@ async def library_health_page(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """Library health overview — duplicates, split albums, missing covers."""
-    global _attention_cache
-    counts = await _library_attention_counts(session)
-    # Fresh numbers were just computed — keep the nav badge consistent with
-    # what this page shows instead of waiting out the TTL.
-    _attention_cache = (time.monotonic(), sum(counts.values()))
-
+    ctx = await _health_ctx(session)
+    helpers = {key for f in ctx["found"] for key in f["check"].tasks}
     return templates.TemplateResponse(
         request, "library_health.html",
         {
-            "active": "lib-health",
-            "dupe_count": counts["dupes"],
-            "no_cover_count": counts["no_cover"],
-            "no_mbid_count": counts["no_mbid"],
-            "low_bitrate_count": counts["low_bitrate"],
-            "artist_credit_count": counts["artist_credits"],
-            "min_bitrate_kbps": settings.min_bitrate_kbps,
+            "active": "library",
+            "library_view": "health",
+            **ctx,
+            "tasks": {key: await maintenance.view(key) for key in (*_MAINTENANCE, *helpers)},
+            "maintenance": _MAINTENANCE,
         },
     )
+
+
+@router.get("/library/health/counts", response_class=HTMLResponse)
+async def library_health_counts(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """The numbers and the summary again, each put in its place, after something was fixed."""
+    ctx = await _health_ctx(session)
+    html = templates.get_template("partials/health_counts.html").render(ctx)
+    return HTMLResponse(html + _attention_badge(ctx["attention_total"], oob=True))
+
+
+# ── Maintenance ──────────────────────────────────────────────────────────────
+
+
+async def _task_row(request: Request, key: str, *, message: str = "", level: str = "") -> HTMLResponse:
+    headers = {}
+    if message:  # one line of plain ASCII, whatever an exception says
+        headers["X-Feedback-Message"] = " ".join(message.split()).encode("ascii", "replace").decode()
+    if level:
+        headers["X-Feedback-Level"] = level
+    return templates.TemplateResponse(
+        request, "partials/maintenance_task.html", {"t": await maintenance.view(key)}, headers=headers)
+
+
+@router.get("/library/health/tasks/{key}", response_class=HTMLResponse)
+async def maintenance_task(request: Request, key: str) -> HTMLResponse:
+    """One task's row; it asks for itself while the task is going."""
+    if key not in maintenance.TASKS:
+        raise HTTPException(404)
+    response = await _task_row(request, key)
+    if maintenance.read(key).get("state") not in maintenance.ACTIVE:
+        response.headers["HX-Trigger"] = "healthChanged"  # it just ended: count again
+    return response
+
+
+async def _update_own_ytdlp() -> None:
+    """The web app searches with its own copy; the worker's is the one that is reported."""
+    from service.providers import ytdlp_update
+
+    try:
+        await asyncio.to_thread(ytdlp_update.update)
+    except Exception as exc:
+        logger.warning("yt-dlp update in the web app failed: %s", exc)
+
+
+@router.post("/library/health/tasks/{key}", response_class=HTMLResponse)
+async def start_maintenance_task(
+    request: Request,
+    key: str,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    if key not in maintenance.TASKS:
+        raise HTTPException(404)
+    title = maintenance.TASKS[key].title
+    if key == "rescan":
+        from service.api.routes.library import rescan_library
+
+        try:
+            summary = await rescan_library(session)
+        except Exception as exc:
+            return await _task_row(request, key, message=f"Rescan failed: {exc}", level="error")
+        return await _task_row(request, key, message=f"Rescan finished: {summary}")
+    try:
+        started = await maintenance.enqueue(key)
+    except Exception as exc:
+        logger.warning("maintenance task %s not queued: %s", key, exc)
+        return await _task_row(request, key, message="Could not reach the job queue. See System status.", level="error")
+    if key == "ytdlp" and started:
+        background.add_task(_update_own_ytdlp)
+    response = await _task_row(
+        request, key, message=f"{title}: started." if started else f"{title}: already running.")
+    response.background = background
+    return response
+
+
+# ── Lists ────────────────────────────────────────────────────────────────────
+
+
+def _track_rows(tracks: list[Track]) -> list[dict]:
+    return [
+        {
+            "id": t.id,
+            "title": t.title,
+            "artist": t.artist.name if t.artist else "",
+            "album": t.album.title if t.album else None,
+            "bitrate_kbps": t.file.bitrate_kbps if t.file else None,
+            "codec": t.file.codec if t.file else None,
+            "quality_score": t.tag_quality_score,
+            # Either reference is enough to get it again from where it came from.
+            "provider_ref": (t.file.source_url or t.file.provider_ref) if t.file else None,
+        }
+        for t in tracks
+    ]
+
+
+async def _listed(session: AsyncSession, *conditions: object, order: object) -> tuple[list[dict], int]:
+    """The first tracks that match, and how many there are."""
+    from sqlalchemy import func
+
+    total = (await session.execute(
+        select(func.count(Track.id)).join(Track.file).where(*conditions)
+    )).scalar_one()
+    rows = (await session.execute(
+        select(Track)
+        .options(joinedload(Track.artist), joinedload(Track.album), joinedload(Track.file))
+        .join(Track.file).join(Track.artist)
+        .where(*conditions).order_by(order, Artist.name, Track.title).limit(_LIST_MAX)
+    )).unique().scalars().all()
+    return _track_rows(rows), total
 
 
 @router.get("/library/health/dupes", response_class=HTMLResponse)
@@ -190,21 +232,14 @@ async def library_health_dupes(
 ) -> HTMLResponse:
     """HTMX partial: duplicate tracks (same MB recording_id, multiple files)."""
     from collections import defaultdict
-    from sqlalchemy.orm import joinedload as _jl
 
-    dupe_rids = (await session.execute(
-        select(Track.musicbrainz_recording_id)
-        .join(Track.file)
-        .where(Track.musicbrainz_recording_id.is_not(None))
-        .group_by(Track.musicbrainz_recording_id)
-        .having(func.count(Track.id) > 1)
-    )).scalars().all()
+    dupe_rids = (await session.execute(checks.duplicate_recordings())).scalars().all()
 
     groups: list[dict] = []
     if dupe_rids:
         rows = (await session.execute(
             select(Track)
-            .options(_jl(Track.artist), _jl(Track.album), _jl(Track.file))
+            .options(joinedload(Track.artist), joinedload(Track.album), joinedload(Track.file))
             .join(Track.file)
             .where(Track.musicbrainz_recording_id.in_(dupe_rids))
             .order_by(Track.musicbrainz_recording_id, TrackFile.bitrate_kbps.desc().nulls_last())
@@ -244,11 +279,9 @@ async def dupes_keep_best(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Keep the highest-bitrate copy; trash all lower-quality duplicates."""
-    from sqlalchemy.orm import joinedload as _jl
-
     rows = (await session.execute(
         select(Track)
-        .options(_jl(Track.file))
+        .options(joinedload(Track.file))
         .join(Track.file)
         .where(Track.musicbrainz_recording_id == recording_id)
         .order_by(TrackFile.bitrate_kbps.desc().nulls_last(), Track.tag_quality_score.desc().nulls_last())
@@ -279,11 +312,9 @@ async def library_health_splits(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """HTMX partial: albums split across multiple folders due to artist name variants."""
+    """Albums in several folders because the artist's name varies."""
     return templates.TemplateResponse(
-        request, "partials/health_splits.html",
-        {"groups": await _album_split_groups(session)},
-    )
+        request, "partials/health_splits.html", {"groups": await checks.split_albums(session)})
 
 
 @router.get("/library/health/no-mbid", response_class=HTMLResponse)
@@ -291,32 +322,10 @@ async def library_health_no_mbid(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """HTMX partial: tracks without a MusicBrainz recording ID."""
-    from sqlalchemy.orm import joinedload as _jl
-
-    rows = (await session.execute(
-        select(Track)
-        .options(_jl(Track.artist), _jl(Track.album), _jl(Track.file))
-        .join(Track.file)
-        .where(Track.musicbrainz_recording_id.is_(None))
-        .order_by(Track.tag_quality_score.asc().nulls_first())
-        .limit(50)
-    )).unique().scalars().all()
-
-    tracks = [
-        {
-            "id": t.id,
-            "title": t.title,
-            "artist": t.artist.name,
-            "album": t.album.title if t.album else None,
-            "quality_score": t.tag_quality_score,
-        }
-        for t in rows
-    ]
+    tracks, total = await _listed(
+        session, Track.musicbrainz_recording_id.is_(None), order=Track.tag_quality_score.asc().nulls_first())
     return templates.TemplateResponse(
-        request, "partials/health_no_mbid.html",
-        {"tracks": tracks, "total": len(tracks)},
-    )
+        request, "partials/health_no_mbid.html", {"tracks": tracks, "total": total})
 
 
 @router.get("/library/health/low-bitrate", response_class=HTMLResponse)
@@ -324,40 +333,10 @@ async def library_health_low_bitrate(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """HTMX partial: tracks with bitrate below the configured threshold."""
-    from sqlalchemy.orm import joinedload as _jl
-
-    min_br = settings.min_bitrate_kbps
-    _not_suppressed = (Track.bitrate_suppressed.is_(None)) | (Track.bitrate_suppressed == 0)
-    rows = (await session.execute(
-        select(Track)
-        .options(_jl(Track.artist), _jl(Track.album), _jl(Track.file))
-        .join(Track.file)
-        .where(
-            TrackFile.bitrate_kbps.isnot(None),
-            TrackFile.bitrate_kbps < min_br,
-            _not_suppressed,
-        )
-        .order_by(TrackFile.bitrate_kbps.asc())
-        .limit(100)
-    )).unique().scalars().all()
-
-    tracks = [
-        {
-            "id": t.id,
-            "title": t.title,
-            "artist": t.artist.name,
-            "album": t.album.title if t.album else None,
-            "bitrate_kbps": t.file.bitrate_kbps if t.file else None,
-            "codec": t.file.codec if t.file else None,
-            "bitrate_suppressed": bool(t.bitrate_suppressed),
-        }
-        for t in rows
-    ]
+    tracks, total = await _listed(session, *checks.low_bitrate(), order=TrackFile.bitrate_kbps.asc())
     return templates.TemplateResponse(
         request, "partials/health_low_bitrate.html",
-        {"tracks": tracks, "min_bitrate_kbps": min_br},
-    )
+        {"tracks": tracks, "total": total, "min_bitrate_kbps": settings.min_bitrate_kbps})
 
 
 @router.get("/library/health/low-quality", response_class=HTMLResponse)
@@ -365,37 +344,9 @@ async def library_health_low_quality(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """HTMX partial: tracks with low metadata quality score."""
-    from service.metadata.quality import LOW_QUALITY_THRESHOLD
-    from sqlalchemy.orm import joinedload as _jl
-
-    _not_suppressed = (Track.quality_suppressed.is_(None)) | (Track.quality_suppressed == 0)
-    rows = (await session.execute(
-        select(Track)
-        .options(_jl(Track.artist), _jl(Track.album))
-        .where(
-            Track.tag_quality_score.isnot(None),
-            Track.tag_quality_score < LOW_QUALITY_THRESHOLD,
-            _not_suppressed,
-        )
-        .order_by(Track.tag_quality_score.asc().nullslast())
-        .limit(100)
-    )).unique().scalars().all()
-
-    tracks = [
-        {
-            "id": t.id,
-            "title": t.title,
-            "artist": t.artist.name if t.artist else "",
-            "album": t.album.title if t.album else None,
-            "quality_score": t.tag_quality_score,
-        }
-        for t in rows
-    ]
+    tracks, total = await _listed(session, *checks.low_quality(), order=Track.tag_quality_score.asc())
     return templates.TemplateResponse(
-        request, "partials/health_low_quality.html",
-        {"tracks": tracks},
-    )
+        request, "partials/health_low_quality.html", {"tracks": tracks, "total": total})
 
 
 @router.get("/library/health/missing-files", response_class=HTMLResponse)
@@ -403,77 +354,32 @@ async def library_health_missing_files(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """HTMX partial: tracks indexed in the DB whose file is gone from disk."""
-    from sqlalchemy.orm import joinedload as _jl
-
-    rows = (await session.execute(
-        select(Track)
-        .options(_jl(Track.artist), _jl(Track.album), _jl(Track.file))
-        .join(Track.file)
-        .order_by(Track.title)
-    )).unique().scalars().all()
-
-    def _find_missing() -> list[Track]:
-        return [t for t in rows if t.file and not Path(t.file.path).exists()][:100]
-
-    missing = await asyncio.to_thread(_find_missing)
-    tracks = [
-        {
-            "id": t.id,
-            "title": t.title,
-            "artist": t.artist.name if t.artist else "",
-            "album": t.album.title if t.album else None,
-            # Either reference is enough for one-click re-acquire; the route
-            # prefers source_url when both are present.
-            "provider_ref": (t.file.source_url or t.file.provider_ref) if t.file else None,
-        }
-        for t in missing
-    ]
+    """Tracks in the database whose file is gone from disk."""
+    missing = await checks.tracks_missing_on_disk(session)
     return templates.TemplateResponse(
         request, "partials/health_missing_files.html",
-        {"tracks": tracks},
-    )
+        {"tracks": _track_rows(missing[:_LIST_MAX]), "total": len(missing)})
 
 
-async def _artist_credit_mismatches(session: AsyncSession) -> list[Track]:
-    """Tracks whose per-file ARTIST tag differs from the album artist.
+@router.get("/library/health/no-cover", response_class=HTMLResponse)
+async def library_health_no_cover(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    albums = [album for album, _folder in await checks.albums_without_cover(session)]
+    return templates.TemplateResponse(
+        request, "partials/health_no_cover.html", {"albums": albums[:_LIST_MAX], "total": len(albums)})
 
-    The scanner keys Artist rows on ALBUMARTIST, so these credits are invisible
-    as artists in audioreap — but Subsonic clients read the ARTIST tag directly
-    and surface them as separate artists (e.g. "Vitamin String Quartet" on a
-    Ramin Djawadi album). Featuring credits ("Main feat. Guest") and
-    compilations (Various Artists) are intentional and excluded.
-    """
-    from service.core.normalize import normalize as _norm
-    from service.library.tagger import primary_artist as _primary_artist
-    from sqlalchemy.orm import joinedload as _jl
 
-    rows = (await session.execute(
-        select(Track)
-        .options(_jl(Track.artist), _jl(Track.album), _jl(Track.file))
-        .join(Track.artist)
-        .where(
-            Track.artist_credit.is_not(None),
-            Track.album_id.is_not(None),
-            Track.artist_credit != Artist.name,
-        )
-        .order_by(Artist.name, Track.title)
-    )).unique().scalars().all()
-
-    out: list[Track] = []
-    for t in rows:
-        credit = (t.artist_credit or "").strip()
-        albumartist = (t.artist.name or "").strip() if t.artist else ""
-        if not credit or not albumartist:
-            continue
-        if _norm(albumartist) == "various artists":
-            continue  # compilation — per-track credits are the point
-        if _norm(credit) == _norm(albumartist):
-            continue  # case/punctuation-only difference
-        if _norm(_primary_artist(credit)) == _norm(albumartist):
-            continue  # "Main feat. Guest" under Main — by design
-        out.append(t)
-    return out
+@router.get("/library/health/no-lyrics", response_class=HTMLResponse)
+async def library_health_no_lyrics(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    tracks = await checks.tracks_without_lyrics(session)
+    return templates.TemplateResponse(
+        request, "partials/health_no_lyrics.html",
+        {"tracks": _track_rows(tracks[:_LIST_MAX]), "total": len(tracks)})
 
 
 @router.get("/library/health/artist-credits", response_class=HTMLResponse)
@@ -481,11 +387,8 @@ async def library_health_artist_credits(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    """HTMX partial: tracks whose ARTIST tag credit differs from the album artist."""
-    mismatches = await _artist_credit_mismatches(session)
-    credits_populated = (await session.execute(
-        select(func.count(Track.id)).where(Track.artist_credit.is_not(None))
-    )).scalar_one()
+    """Tracks whose ARTIST tag names somebody else than the album artist."""
+    mismatches = await checks.artist_credit_mismatches(session)
     tracks = [
         {
             "id": t.id,
@@ -497,9 +400,7 @@ async def library_health_artist_credits(
         for t in mismatches
     ]
     return templates.TemplateResponse(
-        request, "partials/health_artist_credits.html",
-        {"tracks": tracks, "credits_populated": credits_populated},
-    )
+        request, "partials/health_artist_credits.html", {"tracks": tracks})
 
 
 async def _fix_artist_credit(session: AsyncSession, track: Track) -> str | None:
@@ -555,9 +456,9 @@ async def fix_artist_credit(
     track = await _get_track_with_file(session, internal_id)
     err = await _fix_artist_credit(session, track)
     if err:
-        return HTMLResponse(
-            f'<div class="card" style="padding:8px 14px"><span style="font-size:12px;color:var(--warn)">Failed: {err}</span></div>'
-        )
+        failed = _error_badge(f"{track.title}: {err}", level="fail")
+        failed.headers["HX-Reswap"] = "none"  # the row stays: nothing was fixed
+        return failed
     await session.commit()
     try:
         from service.navidrome.client import trigger_scan
@@ -573,7 +474,7 @@ async def fix_all_artist_credits(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     """Rewrite the ARTIST tag to the album artist for every mismatched track."""
-    mismatches = await _artist_credit_mismatches(session)
+    mismatches = await checks.artist_credit_mismatches(session)
     fixed, failed = 0, 0
     for t in mismatches:
         if await _fix_artist_credit(session, t) is None:
@@ -591,66 +492,6 @@ async def fix_all_artist_credits(
     return await library_health_artist_credits(request, session)
 
 
-@router.post("/library/health/fetch-missing-covers", response_class=HTMLResponse)
-async def fetch_missing_covers(request: Request, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
-    """Enqueue a background arq job to fetch cover art for all albums missing it."""
-    try:
-        async with arq_pool() as redis:
-            await redis.enqueue_job("fetch_missing_covers")
-    except Exception as exc:
-        return _error_badge(f"Queue unavailable: {exc}")
-    return HTMLResponse('<span class="badge-ok">Cover art fetch queued — check back in a few minutes</span>')
-
-
-@router.post("/library/health/backfill-replaygain", response_class=HTMLResponse)
-async def backfill_replaygain_route(request: Request, full: bool = False, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
-    """Enqueue a background arq job to write ReplayGain tags across the whole library.
-
-    full=True forces every file to be re-analyzed and retagged, even ones that
-    already carry ReplayGain info — use after changing the target loudness.
-    """
-    try:
-        async with arq_pool() as redis:
-            await redis.enqueue_job("backfill_replaygain", full=full)
-    except Exception as exc:
-        return _error_badge(f"Queue unavailable: {exc}")
-    label = "Full ReplayGain retag" if full else "ReplayGain backfill"
-    return HTMLResponse(f'<span class="badge-ok">{label} queued — check back in a few minutes</span>')
-
-
-@router.post("/library/health/fetch-missing-lyrics", response_class=HTMLResponse)
-async def fetch_missing_lyrics(request: Request, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
-    """Enqueue a background arq job to fetch LRCLIB lyrics for tracks missing them."""
-    try:
-        async with arq_pool() as redis:
-            await redis.enqueue_job("fetch_missing_lyrics")
-    except Exception as exc:
-        return _error_badge(f"Queue unavailable: {exc}")
-    return HTMLResponse('<span class="badge-ok">Lyrics fetch queued — runs in the background (large libraries take a while)</span>')
-
-
-@router.post("/library/health/upgrade-plain-lyrics", response_class=HTMLResponse)
-async def upgrade_plain_lyrics(request: Request) -> HTMLResponse:
-    """Enqueue a job that upgrades plain-text .lrc sidecars to synced when LRCLIB has one."""
-    try:
-        async with arq_pool() as redis:
-            await redis.enqueue_job("fetch_missing_lyrics", upgrade_plain=True)
-    except Exception as exc:
-        return _error_badge(f"Queue unavailable: {exc}")
-    return HTMLResponse('<span class="badge-ok">Synced-lyrics upgrade queued — re-checks plain tracks in the background</span>')
-
-
-@router.post("/library/health/add-word-timing", response_class=HTMLResponse)
-async def add_word_timing(request: Request) -> HTMLResponse:
-    """Enqueue a job that adds word timing to synced .lrc sidecars where LRCLIB has it."""
-    try:
-        async with arq_pool() as redis:
-            await redis.enqueue_job("fetch_missing_lyrics", add_word_timing=True)
-    except Exception as exc:
-        return _error_badge(f"Queue unavailable: {exc}")
-    return HTMLResponse('<span class="badge-ok">Word timing queued — re-checks synced tracks in the background</span>')
-
-
 @router.post("/library/health/reset-lyrics-misses", response_class=HTMLResponse)
 async def reset_lyrics_misses(request: Request) -> HTMLResponse:
     """Delete cached LRCLIB miss markers so previously-missed tracks are retried.
@@ -661,8 +502,6 @@ async def reset_lyrics_misses(request: Request) -> HTMLResponse:
     written before transient errors were excluded from caching. Real lyric files
     are left untouched.
     """
-    from pathlib import Path
-
     lyrics_cache = settings.cache_dir / "lyrics"
     cleared = 0
     try:
@@ -681,7 +520,5 @@ async def reset_lyrics_misses(request: Request) -> HTMLResponse:
         cleared = await asyncio.to_thread(_purge)
     except Exception as exc:
         return _error_badge(f"Reset failed: {exc}")
-    return HTMLResponse(
-        f'<span class="badge-ok">Cleared {cleared} cached miss marker'
-        f'{"" if cleared == 1 else "s"} — run “Fetch all” to retry those tracks</span>'
-    )
+    return HTMLResponse("", headers={
+        "X-Feedback-Message": f"{cleared} track{'' if cleared == 1 else 's'} will be looked up again."})

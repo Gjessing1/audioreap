@@ -1,9 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Genres — audioreap{% endblock %}
-{% set back_url = "/library" %}
-{% block heading %}Genres{% endblock %}
+{% block heading %}Library{% endblock %}
 {% block content %}
+{% include "partials/library_nav.html" %}
 <div data-ptr-reload></div>
-{% include "partials/view_genres.html" %}
-
+<div class="library-tools">
+  <input id="genre-search" class="library-tools__search" type="search" placeholder="Filter genres" aria-label="Filter genres by name" autocomplete="off">
+</div>
+<p id="genre-no-match" class="search-note" role="status" hidden>No genres match.</p>
+{% include "partials/genre_list.html" %}
 {% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}

@@ -1,27 +1,13 @@
-{% if offset == 0 %}
+{# The tracks, and above the first page what is shown. A later page is rows only: it
+   replaces the button that asked for it. #}
+{% from "partials/library_tools.html" import list_head, more_button, empty %}
+{% if not offset %}{{ list_head(total, shown, 'track', active_filters, clear_url) }}{% endif %}
 {% if tracks %}
-<div class="browse-header-row">
-  <span style="font-size:12px;color:var(--t3)" id="browse-count">{{ tracks|length }}{% if has_more %}+{% endif %} track{% if tracks|length != 1 %}s{% endif %}</span>
-</div>
-<div class="browse-list" id="browse-list-inner">
-  {% for t in tracks %}
-  {% include "partials/browse_row.html" %}
-  {% endfor %}
-  {% if has_more %}
-  {% include "partials/browse_loadmore.html" %}
-  {% endif %}
-</div>
-{% elif q or f %}
-<p class="empty" style="text-align:left;padding:24px 0">No tracks match this filter.</p>
-{% else %}
-<p class="empty" style="text-align:left;padding:24px 0">No tracks in library yet.</p>
+{% if not offset %}<div class="browse-list">{% endif %}
+{% for t in tracks %}{% include "partials/browse_row.html" %}{% endfor %}
+{{ more_button(more_url, shown, total) }}
+{% if not offset %}</div>{% endif %}
+{% elif not offset %}
+{{ empty('track', active_filters, clear_url) }}
 {% endif %}
-{% else %}
-{# Subsequent page: rows only + new load-more button (outerHTML-swapped into .browse-list) #}
-{% for t in tracks %}
-{% include "partials/browse_row.html" %}
-{% endfor %}
-{% if has_more %}
-{% include "partials/browse_loadmore.html" %}
-{% endif %}
-{% endif %}
+{% if offset %}<span id="shown-count" hx-swap-oob="true">{{ shown }}</span>{% endif %}

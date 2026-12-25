@@ -1,0 +1,24 @@
+{% from "partials/library_tools.html" import list_head, more_button, empty %}
+{% if not offset %}{{ list_head(total, shown, 'artist', active_filters, clear_url) }}{% endif %}
+{% if artists %}
+{% if not offset %}<ul class="releases releases--artists" data-layout="{{ view }}">{% endif %}
+  {% for entry in artists %}
+  {% set a = entry.artist %}
+  <li class="release">
+    <a class="release__open" href="/library/artists/{{ a.id }}">
+      <span class="avatar release__cover" aria-hidden="true">{{ a.name[:1]|upper }}<img src="/library/artists/{{ a.id }}/image?size=256" loading="lazy" alt="" onerror="artFallback(this)"></span>
+      <span class="release__text">
+        <span class="release__title">{{ a.name }}</span>
+        <span class="release__sub">
+          {%- if entry.album_count %}{{ entry.album_count }} album{{ '' if entry.album_count == 1 else 's' }} · {% endif -%}
+          {{ entry.track_count }} track{{ '' if entry.track_count == 1 else 's' }}</span>
+      </span>
+    </a>
+  </li>
+  {% endfor %}
+  {{ more_button(more_url, shown, total, 'li') }}
+{% if not offset %}</ul>{% endif %}
+{% elif not offset %}
+{{ empty('artist', active_filters, clear_url) }}
+{% endif %}
+{% if offset %}<span id="shown-count" hx-swap-oob="true">{{ shown }}</span>{% endif %}

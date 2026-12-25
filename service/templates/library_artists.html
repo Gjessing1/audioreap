@@ -1,9 +1,20 @@
 {% extends "base.html" %}
+{% from "partials/library_tools.html" import layout_toggle %}
 {% block title %}Artists — audioreap{% endblock %}
-{% set back_url = "/library" %}
-{% block heading %}Artists{% endblock %}
+{% block heading %}Library{% endblock %}
 {% block content %}
+{% include "partials/library_nav.html" %}
 <div data-ptr-reload></div>
-{% include "partials/view_artists.html" %}
-
+<form class="library-tools" id="library-form" action="/library/artists"
+      hx-get="/library/artists/list" hx-target="#library-results" hx-sync="this:replace"
+      hx-trigger="submit, change, input changed delay:300ms from:#library-q">
+  <input id="library-q" class="library-tools__search" name="q" type="search" value="{{ q }}" autocomplete="off"
+         placeholder="Search artists" aria-label="Search artists by name">
+  <select class="tool-select" name="sort" aria-label="Sort by">
+    {% for key, label in sorts.items() %}<option value="{{ key }}"{% if key == sort %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  {{ layout_toggle(view) }}
+</form>
+<div id="library-results">{% include "partials/artist_results.html" %}</div>
 {% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}

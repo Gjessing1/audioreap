@@ -1,0 +1,37 @@
+{% from "partials/library_tools.html" import list_head, more_button, empty %}
+{% from "partials/media.html" import track_cover %}
+{% if not offset %}{{ list_head(total, shown, 'album', active_filters, clear_url) }}{% endif %}
+{% if albums or singles_count %}
+{% if not offset %}<ul class="releases" data-layout="{{ view }}">{% endif %}
+  {% if singles_count %}
+  <li class="release">
+    <a class="release__open" href="/library/browse?f=singles">
+      {{ track_cover(singles_cover_id, 'release__cover') }}
+      <span class="release__text">
+        <span class="release__title">Singles</span>
+        <span class="release__sub">{{ singles_count }} track{{ '' if singles_count == 1 else 's' }} without an album</span>
+      </span>
+    </a>
+  </li>
+  {% endif %}
+  {% for a in albums %}
+  <li class="release" data-selectable>
+    <a class="release__open" href="/library/albums/{{ a.id }}">
+      {{ track_cover(a.cover_track_id, 'release__cover') }}
+      <span class="release__text">
+        <span class="release__title">{{ a.title }}</span>
+        <span class="release__sub">{{ a.artist }}{% if a.year %} · {{ a.year }}{% endif %}</span>
+        {% if a.track_count and a.track_count > a.tracks %}<span class="release__sub">{{ a.tracks }} of {{ a.track_count }} tracks</span>
+        {% elif view == 'list' %}<span class="release__sub">{{ a.tracks }} track{{ '' if a.tracks == 1 else 's' }}</span>{% endif %}
+        {% if a.quality is not none and a.quality < 0.7 %}<span class="release__sub {{ 'text-warn' if a.quality >= 0.4 else 'text-danger' }}" title="{{ '%.0f'|format(a.quality * 100) }}% of the details are filled in">Details missing</span>{% endif %}
+      </span>
+    </a>
+    <input type="checkbox" class="lib-check release__check" name="album_id" value="{{ a.id }}" aria-label="Select {{ a.title }}">
+  </li>
+  {% endfor %}
+  {{ more_button(more_url, shown, total, 'li') }}
+{% if not offset %}</ul>{% endif %}
+{% elif not offset %}
+{{ empty('album', active_filters, clear_url) }}
+{% endif %}
+{% if offset %}<span id="shown-count" hx-swap-oob="true">{{ shown }}</span>{% endif %}

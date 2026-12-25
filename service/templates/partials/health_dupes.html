@@ -1,59 +1,22 @@
-{% if not groups %}
-<p class="empty">No duplicate tracks found.</p>
-{% else %}
+{# The list is asked for again after every change: with one copy left it is no duplicate,
+   and there must never be a button for the last one. #}
+{% from "partials/media.html" import play_button %}
+{% if not groups %}<p class="search-note">Nothing is stored twice.</p>{% endif %}
 {% for g in groups %}
-<div class="card" id="dupe-{{ g.recording_id[:8] }}" style="flex-direction:column;align-items:stretch;gap:10px">
-  <div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-    <span style="flex:1;min-width:0">{{ g.title }}
-      <span style="color:var(--muted);font-weight:400;font-size:13px"> · {{ g.artist }}</span>
-    </span>
-    <span style="color:var(--muted);font-size:12px;white-space:nowrap">{{ g.tracks|length }} copies</span>
-    <button class="btn btn-sm"
-            hx-post="/library/health/dupes/keep-best"
-            hx-vals='{"recording_id": "{{ g.recording_id }}"}'
-            hx-target="#dupe-{{ g.recording_id[:8] }}"
-            hx-swap="outerHTML swap:0.2s"
-            hx-confirm="Keep the highest-bitrate copy and trash the rest?"
-            hx-indicator="#dupe-ind-{{ g.recording_id[:8] }}">
-      Keep best
-      <span id="dupe-ind-{{ g.recording_id[:8] }}" class="htmx-indicator"><span class="spinner"></span></span>
-    </button>
+<section class="fix-group" data-play-scope>
+  <div class="fix-row">
+    <span class="list-row__text"><span class="list-row__title">{{ g.title }}</span><span class="list-row__sub">{{ g.artist }} · {{ g.tracks|length }} copies</span></span>
+    <button type="button" class="btn btn-sm btn-tonal" hx-post="/library/health/dupes/keep-best" hx-vals='{{ {"recording_id": g.recording_id}|tojson }}' hx-swap="none" data-reload-list
+            hx-confirm="Keep the copy with the highest bitrate, and move the other{{ '' if g.tracks|length == 2 else 's' }} to Trash?" data-confirm-action-label="Move to Trash" data-feedback-success="Moved to Trash.">Keep the best</button>
   </div>
   {% for t in g.tracks %}
-  {% set safe_tid = t.id | replace(':', '_') %}
-  <div id="browse-{{ safe_tid }}" style="padding:8px 0;border-top:1px solid var(--border)">
-    <div style="display:flex;align-items:center;gap:10px">
-      <div style="flex:1;min-width:0">
-        <button class="track-name"
-                hx-get="/library/tracks/{{ t.id }}/edit-card"
-                hx-target="#browse-{{ safe_tid }}"
-                hx-swap="outerHTML"
-                style="background:none;border:none;padding:0;text-align:left;cursor:pointer;color:var(--t1);font-size:13px;font-weight:500">{{ t.title }}</button>
-        <div style="font-size:12px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.path }}</div>
-        <div style="font-size:12px;margin-top:2px">
-          <span style="color:var(--text)">{{ t.codec }}</span>
-          {% if t.bitrate_kbps %} · <span>{{ t.bitrate_kbps }} kbps</span>{% endif %}
-          {% if t.has_cover_art %} · <span style="color:var(--success)">cover ✓</span>{% endif %}
-          {% if t.quality_score is not none %} · <span title="Metadata quality: {{ "%.0f"|format(t.quality_score * 100) }}%">{% if t.quality_score >= 0.7 %}Verified{% elif t.quality_score >= 0.4 %}Probable{% else %}Needs Review{% endif %}</span>{% endif %}
-        </div>
-      </div>
-      <div style="display:flex;gap:6px;flex-shrink:0">
-        <button class="btn btn-sm btn-ghost"
-                hx-get="/library/tracks/{{ t.id }}/edit-card"
-                hx-target="#browse-{{ safe_tid }}"
-                hx-swap="outerHTML"
-                style="font-size:12px">Edit</button>
-        <button class="btn btn-sm"
-                hx-delete="/library/tracks/{{ t.id }}"
-                hx-target="#dupe-{{ g.recording_id[:8] }}"
-                hx-swap="outerHTML swap:0.2s"
-                hx-confirm="Delete this copy and keep the others?">
-          Delete
-        </button>
-      </div>
-    </div>
+  <div class="fix-row fix-row--sub">
+    {{ play_button(t.id, t.title) }}
+    <span class="list-row__text"><span class="fix-row__path">{{ t.path }}</span>
+      <span class="list-row__sub">{{ t.codec }}{% if t.bitrate_kbps %} {{ t.bitrate_kbps }} kbps{% endif %}{% if t.has_cover_art %} · has a cover{% endif %}{% if loop.first %} · the best{% endif %}</span></span>
+    <button type="button" class="btn btn-sm btn-ghost" hx-delete="/library/tracks/{{ t.id }}" hx-swap="none" data-reload-list
+            hx-confirm="Move this copy to Trash and keep the other{{ '' if g.tracks|length == 2 else 's' }}?" data-confirm-action-label="Move to Trash" data-feedback-working="Moving…" data-feedback-success="Moved to Trash.">Move to Trash</button>
   </div>
   {% endfor %}
-</div>
+</section>
 {% endfor %}
-{% endif %}

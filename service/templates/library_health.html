@@ -1,270 +1,72 @@
 {% extends "base.html" %}
-{% block title %}Library Health — audioreap{% endblock %}
-
-{% set back_url = "/library" %}
-{% block heading %}Library health{% endblock %}
+{% from "partials/health_macros.html" import summary, check_state, trash_state %}
+{% from "partials/media.html" import icon %}
+{% block title %}Library health — audioreap{% endblock %}
+{% block heading %}Library{% endblock %}
+{% macro check_row(f) %}
+{% set c = f.check %}
+<details class="check" id="check-{{ c.key }}">
+  <summary>
+    <span class="check__text"><span class="check__title">{{ c.title }}</span><span class="check__why">{{ c.impact }}</span></span>
+    {{ check_state(f) }}
+    <span class="row-arrow">{{ icon('more') }}</span>
+  </summary>
+  <div class="check__body">
+    {% for key in c.tasks %}{% with t = tasks[key] %}{% include "partials/maintenance_task.html" %}{% endwith %}{% endfor %}
+    {% if c.key == 'no-lyrics' %}
+    <p class="check__note">Tracks LRCLIB had nothing for are not asked about again.
+      <button type="button" class="link-btn" hx-post="/library/health/reset-lyrics-misses" hx-swap="none">Ask again next time</button></p>
+    {% elif c.key == 'no-mbid' %}{% include "partials/identify_form.html" %}{% endif %}
+    <div data-check-list hx-get="/library/health/{{ c.key }}" hx-trigger="toggle from:closest details once, reload">
+      <p class="search-note" role="status"><span class="spinner"></span> Loading…</p>
+    </div>
+    {% if c.suppressed %}<p class="check__note"><a href="/library/browse?f={{ c.suppressed }}">Tracks you marked as fine</a></p>{% endif %}
+  </div>
+</details>
+{% endmacro %}
 {% block content %}
-<div class="page-toolbar">
-  <a href="/health" class="btn btn-ghost btn-sm" title="Service status: Navidrome, Redis, worker, disk">System status</a>
-</div>
+{% include "partials/library_nav.html" %}
+<div data-health data-ptr-reload>
+{# On its own: what is in it would inherit its hx-swap. #}
+<span hidden hx-get="/library/health/counts" hx-trigger="healthChanged from:body delay:400ms" hx-swap="none"></span>
+{{ summary(attention_total, first, queue_ok, worker_ok, running) }}
 
-<div class="stats" style="margin-bottom:24px">
-  <div class="stat">
-    <div class="stat-val" style="color:{% if dupe_count == 0 %}var(--success){% else %}var(--warn){% endif %}">{{ dupe_count }}</div>
-    <div class="stat-label">Duplicate tracks</div>
-  </div>
-  <div class="stat">
-    <div class="stat-val" style="color:{% if no_cover_count == 0 %}var(--success){% else %}var(--muted){% endif %}">{{ no_cover_count }}</div>
-    <div class="stat-label">Albums without cover</div>
-  </div>
-  <div class="stat">
-    <div class="stat-val" style="color:{% if no_mbid_count == 0 %}var(--success){% else %}var(--muted){% endif %}">{{ no_mbid_count }}</div>
-    <div class="stat-label">Tracks without MB ID</div>
-  </div>
-  <div class="stat">
-    <div class="stat-val" style="color:{% if low_bitrate_count == 0 %}var(--success){% else %}var(--warn){% endif %}">{{ low_bitrate_count }}</div>
-    <div class="stat-label">Low bitrate (&lt;{{ min_bitrate_kbps }}k)</div>
-  </div>
-  <div class="stat">
-    <div class="stat-val" style="color:{% if artist_credit_count == 0 %}var(--success){% else %}var(--warn){% endif %}">{{ artist_credit_count }}</div>
-    <div class="stat-label">Artist credit mismatches</div>
-  </div>
-</div>
+{% set wrong = found|selectattr('count')|selectattr('check.group', 'equalto', 'attention')|list %}
+{% set better = found|selectattr('count')|selectattr('check.group', 'equalto', 'improve')|list %}
+{% set clear = found|rejectattr('count')|list %}
+{% if wrong %}
+<h2 class="section-title section-title--spaced">Needs attention</h2>
+<div class="checks">{% for f in wrong %}{{ check_row(f) }}{% endfor %}</div>
+{% endif %}
+{% if better %}
+<h2 class="section-title section-title--spaced">Could be better</h2>
+<div class="checks">{% for f in better %}{{ check_row(f) }}{% endfor %}</div>
+{% endif %}
+{% if clear %}
+<details class="fold" id="all-clear">
+  <summary>All clear: {{ clear|length }} check{{ '' if clear|length == 1 else 's' }}</summary>
+  <div class="checks">{% for f in clear %}{{ check_row(f) }}{% endfor %}</div>
+</details>
+{% endif %}
 
-<div class="section-title">Duplicate tracks
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/dupes"
-          hx-target="#health-dupes"
-          hx-swap="innerHTML"
-          hx-indicator="#dupes-spinner">
-    Show <span id="dupes-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
+<h2 class="section-title section-title--spaced">Maintenance</h2>
+<div class="checks">
+  {% for key in maintenance %}{% with t = tasks[key] %}{% include "partials/maintenance_task.html" %}{% endwith %}{% endfor %}
+  <details class="check" id="check-trash">
+    <summary>
+      <span class="check__text"><span class="check__title">Trash</span><span class="check__why">Files you removed or replaced. They take up space until they are deleted here.</span></span>
+      {{ trash_state(trash_count, trash_mb) }}
+      <span class="row-arrow">{{ icon('more') }}</span>
+    </summary>
+    <div class="check__body"><div data-check-list hx-get="/library/trash" hx-trigger="toggle from:closest details once, reload">
+      <p class="search-note" role="status"><span class="spinner"></span> Loading…</p>
+    </div></div>
+  </details>
+  <a class="check check--link" href="/health">
+    <span class="check__text"><span class="check__title">System status</span><span class="check__why">Navidrome, the job queue, the worker and disk space.</span></span>
+    <span class="row-arrow">{{ icon('more') }}</span>
+  </a>
 </div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Tracks with the same MusicBrainz recording ID in multiple files. Shows a list — you choose which copy to keep. Nothing is deleted automatically.
-</p>
-<div id="health-dupes"></div>
-
-<div class="section-title" style="margin-top:24px">Split albums
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/splits"
-          hx-target="#health-splits"
-          hx-swap="innerHTML"
-          hx-indicator="#splits-spinner">
-    Show <span id="splits-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
 </div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Albums that appear to be the same release stored in different folders (e.g. "The Beatles" vs "Beatles, The").
-  You approve every merge — nothing happens automatically.
-</p>
-<div id="health-splits"></div>
-
-<div class="section-title" style="margin-top:24px">yt-dlp
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-post="/admin/update-ytdlp"
-          hx-target="#ytdlp-result"
-          hx-swap="innerHTML"
-          hx-indicator="#ytdlp-spinner"
-          data-feedback-working="Updating…"
-          data-feedback-success="yt-dlp update finished."
-          hx-confirm="Run pip install -U yt-dlp inside the container?">
-    Update now
-    <span id="ytdlp-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  yt-dlp breaks when YouTube changes. Update to the latest version without restarting the container.
-</p>
-<div id="ytdlp-result"></div>
-
-<div class="section-title" style="margin-top:24px">Missing cover art
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-post="/library/health/fetch-missing-covers"
-          hx-target="#covers-result"
-          hx-swap="innerHTML"
-          data-feedback-success="Cover art fetch queued."
-          hx-indicator="#covers-spinner">
-    {# The request only queues the background task; don't imply it finished. #}
-    Fetch all
-    <span id="covers-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Fetch cover art from MusicBrainz Cover Art Archive for albums that have a MB release ID but no cover.jpg sidecar.
-  Saves as cover.jpg alongside the tracks — does not modify audio file tags. Runs in the background.
-</p>
-<div id="covers-result"></div>
-
-<div class="section-title" style="margin-top:24px">ReplayGain
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-post="/library/health/backfill-replaygain"
-          hx-target="#replaygain-result"
-          hx-swap="innerHTML"
-          data-feedback-success="ReplayGain backfill queued."
-          hx-indicator="#replaygain-spinner">
-    Backfill all
-    <span id="replaygain-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-post="/library/health/backfill-replaygain?full=true"
-          hx-target="#replaygain-result"
-          hx-swap="innerHTML"
-          data-feedback-success="Full ReplayGain retag queued."
-          hx-indicator="#replaygain-spinner-full"
-          hx-confirm="Re-analyze and retag every track in the library, including ones already tagged? This takes much longer than Backfill all.">
-    Full retag
-    <span id="replaygain-spinner-full" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Analyze loudness (via <a href="https://github.com/complexlogic/rsgain" target="_blank" rel="noopener">rsgain</a>, EBU R128) and write REPLAYGAIN_TRACK_GAIN/PEAK and REPLAYGAIN_ALBUM_GAIN/PEAK tags for every track that doesn't have them yet.
-  New acquisitions are tagged automatically — this catches tracks from before ReplayGain support existed. Safe to re-run; already-tagged files are skipped. Runs in the background.
-  <strong>Full retag</strong> ignores existing tags and re-analyzes every file — use this after changing the target loudness so the whole library is recomputed against it.
-</p>
-<div id="replaygain-result"></div>
-
-<div class="section-title" style="margin-top:24px">Missing lyrics
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-post="/library/health/fetch-missing-lyrics"
-          hx-target="#lyrics-result"
-          hx-swap="innerHTML"
-          data-feedback-success="Lyrics fetch queued."
-          hx-indicator="#lyrics-spinner">
-    Fetch all
-    <span id="lyrics-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-  <button class="btn btn-ghost btn-sm" style="margin-left:4px"
-          hx-post="/library/health/upgrade-plain-lyrics"
-          hx-target="#lyrics-result"
-          hx-swap="innerHTML"
-          data-feedback-success="Synced-lyrics upgrade queued."
-          hx-indicator="#lyrics-upgrade-spinner"
-          hx-confirm="Re-check tracks that only have plain lyrics and upgrade them to synced where LRCLIB now has a timestamped version?">
-    Upgrade to synced
-    <span id="lyrics-upgrade-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-  <button class="btn btn-ghost btn-sm" style="margin-left:4px"
-          hx-post="/library/health/add-word-timing"
-          hx-target="#lyrics-result"
-          hx-swap="innerHTML"
-          data-feedback-success="Word timing queued."
-          hx-indicator="#lyrics-words-spinner"
-          hx-confirm="Re-check every synced track and add word-by-word timing where LRCLIB has it for the same text?">
-    Add word timing
-    <span id="lyrics-words-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-  <button class="btn btn-ghost btn-sm" style="margin-left:4px"
-          hx-post="/library/health/reset-lyrics-misses"
-          hx-target="#lyrics-result"
-          hx-swap="innerHTML"
-          data-feedback-success="Cached lyrics misses cleared."
-          hx-indicator="#lyrics-reset-spinner"
-          hx-confirm="Clear cached LRCLIB miss markers so missed tracks are retried on the next Fetch all?">
-    Reset misses
-    <span id="lyrics-reset-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Fetch synced (or plain) lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>
-  for every track without a .lrc sidecar. Saves a .lrc file alongside each track — does not modify audio
-  file tags. Navidrome serves these to any Subsonic client (Symfonium, etc.). Runs in the background.
-  <br><strong>Upgrade to synced</strong> re-checks tracks that only have plain text and replaces them with
-  a timestamped (karaoke-scrolling) version when LRCLIB now has one — leaves already-synced tracks alone.
-  <br><strong>Add word timing</strong> re-checks synced tracks and adds the time of each word where LRCLIB
-  has it, for players that highlight word by word. Keeps timing you adjusted and text you changed.
-  <br><strong>Reset misses</strong> clears cached “no lyrics” results so tracks that previously came up
-  empty are looked up again on the next Fetch all.
-</p>
-<div id="lyrics-result"></div>
-
-<div class="section-title" style="margin-top:24px">Tracks without MB ID
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/no-mbid"
-          hx-target="#health-no-mbid"
-          hx-swap="innerHTML"
-          hx-indicator="#no-mbid-spinner">
-    Show <span id="no-mbid-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Tracks with no MusicBrainz recording ID. Re-enrich to run AcoustID fingerprinting and MB text search — results appear as review suggestions in the Jobs queue.
-</p>
-<div id="health-no-mbid"></div>
-
-<div class="section-title" style="margin-top:24px">Low metadata quality tracks
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/low-quality"
-          hx-target="#health-low-quality"
-          hx-swap="innerHTML"
-          hx-indicator="#low-quality-spinner">
-    Show <span id="low-quality-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-  <a href="/library/browse?f=quality_suppressed" class="btn btn-ghost btn-sm" style="margin-left:4px;font-size:12px;color:var(--t3)" title="Tracks you marked OK — quality warning suppressed">Suppressed ↗</a>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Tracks with a low metadata quality score (missing title, artist, album, year, track number, MB ID, or cover art). Press OK in the browse view to suppress the warning if the track is acceptable as-is.
-</p>
-<div id="health-low-quality"></div>
-
-<div class="section-title" style="margin-top:24px">Low bitrate tracks
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/low-bitrate"
-          hx-target="#health-low-bitrate"
-          hx-swap="innerHTML"
-          hx-indicator="#low-bitrate-spinner">
-    Show <span id="low-bitrate-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-  <a href="/library/browse?f=low_bitrate_suppressed" class="btn btn-ghost btn-sm" style="margin-left:4px;font-size:12px;color:var(--t3)" title="Tracks you marked OK — bitrate suppressed">Suppressed ↗</a>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Tracks with bitrate below {{ min_bitrate_kbps }} kbps. Use "Find →" to open the library and replace the source, or press OK to suppress the warning if the bitrate is acceptable.
-</p>
-<div id="health-low-bitrate"></div>
-
-<div class="section-title" style="margin-top:24px">Missing files
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/missing-files"
-          hx-target="#health-missing-files"
-          hx-swap="innerHTML"
-          hx-indicator="#missing-files-spinner">
-    Show <span id="missing-files-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Tracks indexed in the database whose audio file is no longer on disk (moved or deleted outside audioreap). Re-acquire re-downloads from the original source; Remove from DB drops the stale index entry.
-</p>
-<div id="health-missing-files"></div>
-
-<div class="section-title" style="margin-top:24px">Artist credit mismatches
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/health/artist-credits"
-          hx-target="#health-artist-credits"
-          hx-swap="innerHTML"
-          hx-indicator="#credits-spinner">
-    Show <span id="credits-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Tracks whose per-file ARTIST tag names a different performer than the album artist (e.g. a
-  guest performer on one album track). Subsonic clients like Symfonium show these as separate
-  artists even though audioreap groups the album correctly. "Set to album artist" rewrites only
-  the ARTIST tag — ALBUMARTIST and album grouping are never touched. Featuring credits
-  ("Main feat. Guest") and Various Artists compilations are intentionally excluded.
-</p>
-<div id="health-artist-credits"></div>
-
-<div class="section-title" style="margin-top:24px">Trash
-  <button class="btn btn-ghost btn-sm" style="margin-left:8px"
-          hx-get="/library/trash"
-          hx-target="#health-trash"
-          hx-swap="innerHTML"
-          hx-indicator="#trash-spinner">
-    Show <span id="trash-spinner" class="htmx-indicator"><span class="spinner"></span></span>
-  </button>
-</div>
-<p style="font-size:13px;color:var(--muted);margin-bottom:10px">
-  Files moved to trash instead of being permanently deleted. Restore to their original location or delete permanently.
-</p>
-<div id="health-trash"></div>
 {% endblock %}
+{% block scripts %}<script src="/static/library.js?v=20261225-library"></script>{% endblock %}
