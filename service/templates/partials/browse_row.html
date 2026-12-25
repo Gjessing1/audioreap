@@ -4,7 +4,7 @@
   <input type="checkbox" class="lib-check" name="track_id" value="{{ t.id }}" aria-label="Select {{ t.title }}">
   {{ track_cover(t.id if t.file else none, 'cover--md', 96) }}
   {# The whole text opens the editor for a finger or a mouse; the pencil is there for a keyboard. #}
-  <div class="browse-info" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML">
+  <div class="browse-info" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#track-sheet-body" data-sheet-open="track-sheet">
     <div class="browse-title">{{ t.title }}</div>
     <div class="browse-meta">
       <a href="/library/artists/{{ t.artist_id }}" onclick="event.stopPropagation()">{{ t.artist.name }}</a>
@@ -20,7 +20,7 @@
     </div>
   </div>
   <div class="browse-actions">
-    {% if t.file %}{{ play_button(t.id, t.title) }}{% endif %}
-    <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#browse-{{ safe_id }}" hx-swap="outerHTML" aria-label="Edit {{ t.title }}">{{ icon('edit') }}</button>
+    {% if t.file %}{{ play_button(t.id, t.title, artist=t.artist.name) }}{% endif %}
+    <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#track-sheet-body" data-sheet-open="track-sheet" aria-label="Edit {{ t.title }}">{{ icon('edit') }}</button>
   </div>
 </div>

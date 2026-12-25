@@ -1,0 +1,12 @@
+{# One track on its artist's page. #}
+{% from "partials/media.html" import play_button, icon %}
+{% set safe_tid = t.id | replace(':', '_') %}
+<div class="track-row" id="browse-{{ safe_tid }}">
+  <span class="track-row__number">{{ t.track_number or '' }}</span>
+  <span class="track-row__text"><span class="track-row__title">{{ t.title }}</span>
+    {% if t.file and t.file.bitrate_kbps %}<span class="track-row__sub">{{ t.file.codec }} {{ t.file.bitrate_kbps }}k</span>{% endif %}</span>
+  <span class="track-row__end">
+    {% if t.file %}{{ play_button(t.id, t.title, artist=t.artist.name) }}{% endif %}
+    <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card?row=artist" hx-target="#track-sheet-body" data-sheet-open="track-sheet" aria-label="Edit {{ t.title }}">{{ icon('edit') }}</button>
+  </span>
+</div>

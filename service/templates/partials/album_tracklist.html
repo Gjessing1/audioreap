@@ -39,8 +39,8 @@
     </span>
     <span class="track-row__end">
     {% if r.status in ('here', 'extra', 'plain') and t %}
-      {% if t.file %}{{ play_button(t.id, t.title) }}{% endif %}
-      <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card?album_id={{ album.id }}" hx-target="#altrack-{{ safe_id }}" hx-swap="outerHTML" aria-label="Edit {{ r.title }}">{{ icon('edit') }}</button>
+      {% if t.file %}{{ play_button(t.id, t.title, artist=album.artist.name if album.artist else "") }}{% endif %}
+      <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card?album_id={{ album.id }}" hx-target="#track-sheet-body" data-sheet-open="track-sheet" aria-label="Edit {{ r.title }}">{{ icon('edit') }}</button>
     {% elif r.status == 'elsewhere' and r.owner_track_id %}
       <button type="button" class="btn btn-sm btn-tonal" aria-label="Move {{ r.title }} here" hx-post="/library/tracks/{{ r.owner_track_id }}/move-to-album/{{ album.id }}" hx-target="closest .track-row__end">Move here</button>
     {% elif r.status == 'missing' and r.recording_id %}

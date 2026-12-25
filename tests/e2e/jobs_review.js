@@ -1,8 +1,6 @@
 // Drives the Jobs page in a browser against the isolated preview server.
 //
-//   .venv/bin/python -m uvicorn tests.e2e.acquisition_preview:app --port 8018
-//   docker run --rm --network host -v "$PWD/tests/e2e:/work" -w /tmp mcr.microsoft.com/playwright:v1.61.1-noble \
-//     sh -c "npm i --no-audit --no-fund playwright-core@1.61.1 >/dev/null && NODE_PATH=/tmp/node_modules node /work/jobs_review.js"
+//   scripts/browser-tests.sh jobs_review
 //
 // Start the server fresh for every run: this approves and rejects its sample tracks.
 const { chromium } = require('playwright-core');
@@ -96,8 +94,8 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
   await step('reject', async () => {
     await m.click('.review-actions .btn-reject'); await m.waitForSelector('dialog.confirm-dialog[open]');
     await m.click('dialog.confirm-dialog button:has-text("Move to Trash")'); await m.waitForSelector('#review-demo-long-5');
-    const undo = m.locator('.status-toast button:has-text("Undo")'); ok('undo is offered', await undo.count() === 1); await undo.click(); await m.waitForTimeout(W + 300);
-    ok('undo brings it back', await m.locator('#job-demo-long-4').count() === 1);
+    const undo = m.locator('.status-toast button:has-text("Undo")'); ok('undo is offered', await undo.count() === 1); await undo.click(); await m.waitForSelector('#job-demo-long-4', { state: 'attached' });
+    ok('undo brings it back', true);
     await m.click('[data-review-close]'); await m.waitForTimeout(200);
   });
   await step('select', async () => {
@@ -146,7 +144,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     await d.click('#open-demo-flagged'); await d.waitForSelector('#review-demo-flagged');
     await d.click('text=Replace source'); await d.waitForSelector('.source-option');
     ok('sources load on demand', await d.locator('.source-option').count() >= 1);
-    await d.locator('.source-option button:has-text("Use this")').first().click(); await d.locator('.source-option button:has-text("Confirm")').first().click();
+    await d.locator('.source-option button:has-text("Use this")').first().click(); await d.click('#confirm-dialog-accept');
     await d.waitForFunction(() => !document.getElementById('review-demo-flagged')); await d.waitForTimeout(900);
     ok('a new source sends it back to downloading and opens the next', await d.locator('#job-demo-flagged').count() === 0 && await d.locator('.review-detail').count() === 1);
     await d.click('#open-demo-probable'); await d.waitForSelector('#review-demo-probable');

@@ -54,8 +54,8 @@
 {% endmacro %}
 
 {# The title travels as data: in the code itself, an apostrophe would end it. #}
-{% macro play_button(track_id, title, cls='') %}
-<button type="button" class="play-btn {{ cls }}" data-id="{{ track_id }}" data-title="{{ title }}" onclick="playTrack(this.dataset.id, this.dataset.title)" aria-label="Play {{ title }}">▶</button>
+{% macro play_button(track_id, title, cls='', artist='') %}
+<button type="button" class="play-btn {{ cls }}" data-id="{{ track_id }}" data-title="{{ title }}" data-artist="{{ artist }}" onclick="playTrack(this.dataset.id, this.dataset.title)" aria-label="Play {{ title }}">▶</button>
 {% endmacro %}
 
 {% macro icon(name) %}

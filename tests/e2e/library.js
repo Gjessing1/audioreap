@@ -1,8 +1,6 @@
 // Drives the Library and its Health page in a browser against the isolated preview server.
 //
-//   .venv/bin/python -m uvicorn tests.e2e.acquisition_preview:app --port 8018
-//   docker run --rm --network host -v "$PWD/tests/e2e:/work" -w /tmp mcr.microsoft.com/playwright:v1.61.1-noble \
-//     sh -c "npm i --no-audit --no-fund playwright-core@1.61.1 >/dev/null && NODE_PATH=/tmp/node_modules node /work/library.js"
+//   scripts/browser-tests.sh library
 //
 // It fixes things, so start the server fresh. SHOTS=/some/folder also saves screenshots.
 // PART=lists, pages, health or phone runs only that; each needs a server of its own when run together.
@@ -73,9 +71,9 @@ const ok = (name, passed, got) => {
   await step('editing a track', async () => {
     await d.goto(U + '/library/browse?q=dreams'); await settle(d);
     await d.locator('[aria-label="Edit Dreams"]').focus(); await d.keyboard.press('Enter');
-    await d.waitForSelector('#library-results button:has-text("Cancel")'); await shot(d, 'track-edit');
-    await d.locator('#library-results button:has-text("Cancel")').first().click(); await d.waitForSelector('.browse-row');
-    ok('Cancel puts the row back', await d.locator('.browse-row').count() === 1);
+    await d.waitForSelector('#track-sheet[open] #track-editor');
+    await d.keyboard.press('Escape');
+    ok('Escape goes back to the pencil', await d.evaluate(() => document.activeElement.getAttribute('aria-label')) === 'Edit Dreams' && !(await d.locator('dialog[open]').count()));
   });
   await step('selecting', async () => {
     await d.goto(U + '/library/browse?q=sigur'); await settle(d);
@@ -110,9 +108,10 @@ const ok = (name, passed, got) => {
     await d.locator('.album .edit-form button[type=submit]').first().click();
     await d.waitForFunction(() => document.querySelector('.album-head').innerText.includes('1978'));
     ok('a new year is saved and shown', true);
-    await d.locator('[aria-label="Edit Dreams"]').click(); await d.waitForSelector('.album form:has(input[name=title]) >> text=Cancel');
-    await d.locator('.album button:has-text("Cancel")').first().click(); await d.waitForFunction(() => document.querySelectorAll('.track-row').length === 4);
-    ok('a track is edited in its album and back', true);
+    await d.locator('[aria-label="Edit Dreams"]').click(); await d.waitForSelector('#track-editor');
+    await d.fill('#track-editor [name=title]', 'Dreams (Remastered)'); await d.keyboard.press('Enter');
+    await d.waitForSelector('.track-row:has-text("Dreams (Remastered)")');
+    ok('a track is edited in its album, which follows', await d.locator('.track-row').count() === 4 && !(await d.locator('dialog[open]').count()));
     await d.click('[aria-label="Change cover"]'); await shot(d, 'album-cover');
     ok('the cover has its own sheet', await d.locator('dialog[open]').count() === 1);
     await d.keyboard.press('Escape');

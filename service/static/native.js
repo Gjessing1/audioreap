@@ -132,7 +132,9 @@
     // Anything opened over the page: a confirmation, or a sheet in a track's review.
     var dialogs = document.querySelectorAll('dialog[open]');
     if (dialogs.length) {
-      dialogs[dialogs.length - 1].close('cancel');
+      var top = dialogs[dialogs.length - 1];
+      if (window.audioreapCloseSheet) window.audioreapCloseSheet(top);
+      else top.close('cancel');
       return true;
     }
     if (window.audioreapStopSelecting && window.audioreapStopSelecting()) return true;

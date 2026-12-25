@@ -553,28 +553,37 @@ def _edit_ctx(**over: Any) -> dict:
         "bitrate_kbps": 96,
         "min_bitrate_kbps": 128,
         "source_album_id": "",
-        "open_art": False,
-        "saved": False,
+        "row": "",
+        "row_id": "browse-track_edit",
         "lyrics_status": None,
     }
     ctx.update(over)
     return ctx
 
 
-def test_track_edit_card_renders() -> None:
-    html = _render("partials/track_edit_card.html", _edit_ctx())
-    assert "Edit Me" in html
-    # Low quality + low bitrate → both suppression controls present in the card
-    assert "Quality OK" in html
-    assert "Bitrate OK" in html
+def test_track_editor_renders() -> None:
+    html = _render("partials/track_editor.html", _edit_ctx())
+    assert 'value="Edit Me"' in html
+    # Low quality + low bitrate → both suppression controls present
+    assert "Details are fine" in html
+    assert "Bitrate is fine" in html
     assert "from_edit=true" in html
+    # Save answers with the row it was opened from
+    assert 'hx-target="#browse-track_edit"' in html
 
 
-def test_track_edit_card_suppressed() -> None:
-    html = _render("partials/track_edit_card.html",
+def test_track_editor_suppressed() -> None:
+    html = _render("partials/track_editor.html",
                    _edit_ctx(track=_edit_track(quality_suppressed=True, bitrate_suppressed=True)))
-    assert "Re-flag quality" in html
-    assert "Re-flag bitrate" in html
+    assert "Check the details again" in html
+    assert "Check the bitrate again" in html
+
+
+def test_every_editor_field_has_a_label() -> None:
+    html = _render("partials/track_editor.html", _edit_ctx())
+    for name in ("title", "artist", "album", "year", "track_number", "genre", "mb_recording_id"):
+        field = html[:html.index(f'name="{name}"')]
+        assert field.rindex("<label") > field.rfind("</label>"), name
 
 
 def test_dest_preview_single() -> None:
@@ -639,8 +648,7 @@ def test_dest_preview_visibility_locked() -> None:
 
 def _lyrics_ctx(**over: Any) -> dict:
     ctx: dict[str, Any] = {
-        "track": _Obj({"id": "track:lyr"}),
-        "safe_id": "track_lyr",
+        "track": _Obj({"id": "track:lyr", "title": "Lyr", "duration_seconds": 200}),
         "lyrics_status": "synced",
         "lyrics_text": "[00:12.00] First line\n[00:15.50] Second line",
         "message": "",
@@ -653,23 +661,22 @@ def _lyrics_ctx(**over: Any) -> dict:
 
 def test_lyrics_panel_synced_has_sync_preview() -> None:
     html = _render("partials/lyrics_panel.html", _lyrics_ctx())
-    assert "Adjust sync" in html
-    assert "/library/tracks/track:lyr/stream" in html
+    assert "Adjust the timing" in html
+    assert 'data-scrubber="track:lyr"' in html   # the page's own player, not a second one
     assert 'name="offset"' in html
-    assert 'value="offset"' in html  # Apply offset submit button
-    # closed by default
-    assert 'id="lyr-sync-track_lyr" class="hidden"' in html
+    assert 'value="offset"' in html  # Apply
+    assert "data-lyrics-sync>" in html  # closed by default
 
 
 def test_lyrics_panel_sync_open_after_offset() -> None:
     html = _render("partials/lyrics_panel.html", _lyrics_ctx(sync_open=True))
-    assert 'id="lyr-sync-track_lyr" class=""' in html
+    assert "data-lyrics-sync open>" in html
 
 
-def test_lyrics_panel_no_lyrics_hides_sync() -> None:
-    html = _render("partials/lyrics_panel.html",
-                   _lyrics_ctx(lyrics_status=None, lyrics_text=""))
-    assert "Adjust sync" not in html
+@pytest.mark.parametrize("status", [None, "plain"])
+def test_lyrics_panel_without_times_hides_sync(status: str | None) -> None:
+    html = _render("partials/lyrics_panel.html", _lyrics_ctx(lyrics_status=status, lyrics_text=""))
+    assert "Adjust the timing" not in html
     assert "Save lyrics" in html
 
 

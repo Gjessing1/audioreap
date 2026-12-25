@@ -9,8 +9,9 @@
     {% if best.is_official %}Official audio · {% endif -%}
     <span class="{{ '' if best.score >= 0.60 else 'text-warn' if best.score >= 0.35 else 'text-danger' }}" title="From its title, artist, length and whether it looks live or a cover">{{ 'Good match' if best.score >= 0.60 else 'Uncertain match' if best.score >= 0.35 else 'Poor match' }}</span></p>
   <div class="source-preview-actions">
-    <button class="play-btn play-btn--wide" data-id="preview:{{ best.provider_ref|e }}" data-play-label="Listen"
-            onclick="playPreview('{{ best.provider_ref|e }}','{{ best.title|e }}')" aria-label="Preview {{ best.title }}">▶ Listen</button>
+    <button class="play-btn play-btn--wide" data-id="preview:{{ best.provider_ref }}" data-play-label="Listen"
+            data-ref="{{ best.provider_ref }}" data-title="{{ best.title }}" data-artist="{{ best.artist or '' }}"
+            onclick="playPreview(this.dataset.ref, this.dataset.title)" aria-label="Preview {{ best.title }}">▶ Listen</button>
     <a class="btn btn-sm btn-text" href="{{ best.provider_ref|e }}" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
   </div>
   {% else %}

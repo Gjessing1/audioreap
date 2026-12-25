@@ -13,9 +13,10 @@
 <div class="list-row search-track-card" id="{{ row }}">
   <input type="checkbox" class="cloud-check" aria-label="Select {{ c.title }}">
   <span class="cover cover--md">{% if c.thumbnail_url %}<img src="{{ c.thumbnail_url }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}
-    <button class="play-btn play-btn--over" data-id="preview:{{ c.provider_ref|e }}"
-            {% if c.thumbnail_url %}data-art="{{ c.thumbnail_url|e }}"{% endif %}
-            onclick="playPreview('{{ c.provider_ref|e }}','{{ c.title|e }}')" title="Preview" aria-label="Preview {{ c.title }}">▶</button>
+    <button class="play-btn play-btn--over" data-id="preview:{{ c.provider_ref }}"
+            {% if c.thumbnail_url %}data-art="{{ c.thumbnail_url }}"{% endif %}
+            data-ref="{{ c.provider_ref }}" data-title="{{ c.title }}" data-artist="{{ c.artist or '' }}"
+            onclick="playPreview(this.dataset.ref, this.dataset.title)" title="Preview" aria-label="Preview {{ c.title }}">▶</button>
   </span>
   <span class="list-row__text">
     <span class="list-row__title">{{ c.title }}</span>

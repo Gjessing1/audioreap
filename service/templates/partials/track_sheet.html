@@ -1,0 +1,12 @@
+{# Where a track is edited, over the page it was opened from: partials/track_editor.html,
+   loaded by the pencil on its row. The bar stays put, so Save is always in reach.
+   static/editor.js. #}
+{% from "partials/media.html" import icon %}
+<dialog class="sheet" id="track-sheet" aria-labelledby="track-sheet-title">
+  <header class="sheet__bar">
+    <button type="button" class="icon-btn" data-sheet-close aria-label="Close">{{ icon('close') }}</button>
+    <h2 id="track-sheet-title">Edit track</h2>
+    <button type="submit" class="btn btn-sm" form="track-editor" data-editor-save disabled>Save</button>
+  </header>
+  <div class="sheet__body" id="track-sheet-body"></div>
+</dialog>

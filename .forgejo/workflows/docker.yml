@@ -60,6 +60,13 @@ jobs:
               -t "$PUSH_IMAGE/$target:latest" -t "$PUSH_IMAGE/$target:$SHA_TAG" .
           done
 
+      # The image just built, driven in a real browser: the pages, the track editor and an
+      # accessibility scan. Before the push on purpose, so that what fails here is neither
+      # published nor deployed. Runs on the host daemon without bind mounts.
+      - name: Browser tests
+        timeout-minutes: 15
+        run: API_IMAGE="$IMAGE/api:${GITHUB_SHA::7}" scripts/browser-tests.sh
+
       - name: Push images
         run: |
           SHA_TAG="${GITHUB_SHA::7}"

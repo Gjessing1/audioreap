@@ -8,6 +8,8 @@ const playerArt    = document.getElementById("player-art");
 const playerArtImg = document.getElementById("player-art-img");
 const playerPrev   = document.getElementById("player-prev");
 const playerNext   = document.getElementById("player-next");
+const playerMute   = document.getElementById("player-mute");
+const playerSub    = document.getElementById("player-sub");
 
 let currentId = null;
 
@@ -68,11 +70,12 @@ function _setPlayerArt(url) {
   }
 }
 
-function _setMediaSession(title, artUrl) {
+function _setMediaSession(title, artist, artUrl) {
   if (!("mediaSession" in navigator)) return;
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: title,
+      artist: artist,
       artwork: artUrl ? [{ src: artUrl }] : [],
     });
     navigator.mediaSession.setActionHandler("previoustrack", () => playerSkip(-1));
@@ -80,12 +83,16 @@ function _setMediaSession(title, artUrl) {
   } catch (e) { /* metadata is best-effort */ }
 }
 
-function _startPlayback(key, src, title, artUrl) {
+/* Who it is by is on the button that was pressed. */
+function _startPlayback(key, src, title, artUrl, artist) {
   if (currentId === key) {
     togglePlay();
     return;
   }
+  const btn = _btnFor(key);
   currentId = key;
+  playerArtist = artist || (btn && btn.dataset.artist) || "";
+  playerState = "loading";
   audio.src = src;
   playerTitle.textContent = title;
   _setPlayerArt(artUrl);
@@ -93,13 +100,35 @@ function _startPlayback(key, src, title, artUrl) {
   audio.play().catch(() => {});
   updatePlayBtns();
   _updateSkipBtns();
-  _setMediaSession(title, artUrl);
+  _setMediaSession(title, playerArtist, artUrl);
 }
 
-window.playTrack = function(internalId, title) {
+window.playTrack = function(internalId, title, artist) {
   _startPlayback(internalId, "/api/stream/" + internalId, title,
-    "/library/tracks/" + internalId + "/cover-art?size=144");
+    "/library/tracks/" + internalId + "/cover-art?size=144", artist);
 };
+
+/* What the player is doing besides playing or not: "loading" while it waits for sound (a
+ * preview from YouTube takes seconds), "error" when there will be none. */
+let playerState = "";
+let playerArtist = "";
+
+function _setPlayerState(state) {
+  if (playerState === state) return;
+  playerState = state;
+  syncScrubber();
+  updatePlayBtns();
+}
+
+function _closePlayer() {
+  currentId = null;
+  playerState = "";
+  audio.pause();
+  audio.removeAttribute("src");   // or it goes on downloading
+  audio.load();
+  updatePlayBtns();
+  syncScrubber();
+}
 
 /* ── A track's own player ─────────────────────────────────────────────────────
  * A [data-scrubber="<id>"] on the page (the review has one) controls the same audio
@@ -114,13 +143,22 @@ function _scrubber() {
 function syncScrubber() {
   const el = _scrubber();
   playerBar.classList.toggle("hidden", currentId === null || Boolean(el));
-  if (!el) return;
-  const range = el.querySelector("input");
+  if (currentId === null) return;
   const known = Number.isFinite(audio.duration) && audio.duration > 0;
   const now = _clock(audio.currentTime || 0);
+  const range = el ? el.querySelector("input") : playerProgress;
   if (!range.matches(":active")) range.value = known ? (audio.currentTime / audio.duration) * range.max : 0;
-  range.setAttribute("aria-valuetext", now);
-  el.querySelector("[data-scrubber-now]").textContent = now;
+  range.setAttribute("aria-valuetext", known ? now + " of " + _clock(audio.duration) : now);
+  const failed = playerState === "error";
+  if (el) {
+    el.querySelector("[data-scrubber-now]").textContent = failed ? "Can’t play this" : now;
+    return;
+  }
+  const said = failed ? "Can’t play this. Press play to try again."
+    : playerState === "loading" ? "Loading…"
+    : [known ? now + " / " + _clock(audio.duration) : now, playerArtist].filter(Boolean).join(" · ");
+  if (playerSub.textContent !== said) playerSub.textContent = said;
+  playerBar.dataset.state = playerState;
 }
 
 /* Moving the handle of a track that isn't playing starts it there. */
@@ -139,15 +177,15 @@ document.addEventListener("change", (event) => {
 
 /* The preview of a track that has been left, or saved, is over. */
 window.audioreapStopPreview = function(id) {
-  if (currentId !== id) return;
-  audio.pause();
-  currentId = null;
-  updatePlayBtns();
-  syncScrubber();
+  if (currentId === id) _closePlayer();
 };
 
 function togglePlay() {
-  if (audio.paused) audio.play().catch(() => {});
+  if (playerState === "error") {
+    _setPlayerState("loading");
+    audio.load();
+    audio.play().catch(() => {});
+  } else if (audio.paused) audio.play().catch(() => {});
   else audio.pause();
 }
 
@@ -156,6 +194,11 @@ if (playerPlayBtn) {
 }
 if (playerPrev) playerPrev.addEventListener("click", () => playerSkip(-1));
 if (playerNext) playerNext.addEventListener("click", () => playerSkip(1));
+document.getElementById("player-close").addEventListener("click", _closePlayer);
+playerMute.addEventListener("click", () => { audio.muted = !audio.muted; });
+audio.addEventListener("volumechange", () => {
+  playerMute.setAttribute("aria-pressed", String(audio.muted));
+});
 if (playerArtImg) {
   playerArtImg.addEventListener("error", () => playerArt.classList.add("hidden"));
 }
@@ -165,46 +208,49 @@ if (audio) {
     updatePlayBtns();
   });
   audio.addEventListener("pause", () => {
+    if (playerState === "loading") _setPlayerState("");
     _showPlaying(false);
     updatePlayBtns();
   });
-  audio.addEventListener("timeupdate", () => {
-    if (audio.duration && playerProgress) {
-      playerProgress.value = (audio.currentTime / audio.duration) * 100;
-    }
-    syncScrubber();
-  });
+  audio.addEventListener("timeupdate", syncScrubber);
+  audio.addEventListener("loadedmetadata", syncScrubber);
+  audio.addEventListener("waiting", () => _setPlayerState("loading"));
+  audio.addEventListener("playing", () => _setPlayerState(""));
+  audio.addEventListener("error", () => { if (currentId !== null) _setPlayerState("error"); });
   audio.addEventListener("ended", () => {
     // Under review it is this one track that is listened to, not the list.
     if (_scrubber()) { audio.currentTime = 0; syncScrubber(); return; }
-    if (playerSkip(1)) return;   // advance within the current context
-    currentId = null;
-    updatePlayBtns();
-    _updateSkipBtns();
+    playerSkip(1);   // on to the next in the list; after the last, play starts it again
   });
 }
 
 if (playerProgress) {
   playerProgress.addEventListener("input", () => {
-    if (audio.duration) audio.currentTime = (playerProgress.value / 100) * audio.duration;
+    if (Number.isFinite(audio.duration)) audio.currentTime = (playerProgress.value / playerProgress.max) * audio.duration;
   });
 }
 
 function _showPlaying(playing) {
   if (!playerPlayBtn) return;
-  playerPlayBtn.textContent = playing ? "⏸" : "▶";
+  playerBar.classList.toggle("is-playing", playing);
   playerPlayBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
 }
 
+const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L18.5 12Z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6v12M15.5 6v12" stroke-width="3"/></svg>';
 function updatePlayBtns() {
   document.querySelectorAll(".play-btn[data-id]").forEach((btn) => {
     btn.classList.toggle("playing", btn.dataset.id === currentId);
+    btn.classList.toggle("loading", btn.dataset.id === currentId && playerState === "loading");
     const playing = btn.dataset.id === currentId && !audio.paused;
-    btn.textContent = playing ? "⏸" : "▶";
-    if (btn.dataset.playLabel) btn.textContent += ' ' + (playing ? 'Pause' : btn.dataset.playLabel);
+    // Drawn, because phones have their own idea of what these two characters look like.
+    btn.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+    if (btn.dataset.playLabel) btn.append(playing ? 'Pause' : btn.dataset.playLabel);
     btn.setAttribute('aria-pressed', String(playing));
   });
 }
+
+updatePlayBtns();
 
 /* Re-attach after HTMX swaps */
 document.body.addEventListener("htmx:afterSwap", () => {
@@ -236,18 +282,14 @@ document.addEventListener('click', function (event) {
     return;
   }
   const closer = event.target.closest('[data-sheet-close]');
-  if (closer) closer.closest('dialog').close();
-  else if (event.target.matches('dialog.sheet')) event.target.close();   // the backdrop
+  if (closer) audioreapCloseSheet(closer.closest('dialog'));
+  else if (event.target.matches('dialog.sheet')) audioreapCloseSheet(event.target);   // the backdrop
 });
 
-/* ── Toggle panels mutually exclusive ───────────────────────────────────── */
-window.togglePanel = function(showId, ...hideIds) {
-  const show = document.getElementById(showId);
-  hideIds.forEach(function(id) {
-    const el = document.getElementById(id);
-    if (el) el.classList.add('hidden');
-  });
-  if (show) show.classList.toggle('hidden');
+/* Every way out of a sheet asks it first, as Escape does by itself: one with unsaved
+ * changes can say no (static/editor.js). */
+window.audioreapCloseSheet = function (sheet) {
+  if (sheet.dispatchEvent(new Event('cancel', { cancelable: true }))) sheet.close('cancel');
 };
 
 /* ── Confirmation dialog, shared by HTMX requests and the swipe gesture ─────── */
@@ -462,25 +504,6 @@ document.body.addEventListener('change', function (e) {
   if (button) button.disabled = !form.querySelector('.acquisition-failed-check:checked');
 });
 
-/* ── Library MB apply (fills edit form fields without full page swap) ─────── */
-window.applyMbToLibraryEditor = function(trackId, recordingId, title, artist, album, year) {
-  const card = document.getElementById('browse-' + trackId);
-  if (!card) return;
-  const set = (name, val) => {
-    const el = card.querySelector('[name="' + name + '"]');
-    if (el && val) el.value = val;
-  };
-  set('mb_recording_id', recordingId);
-  set('title', title);
-  set('artist', artist);
-  set('album', album);
-  set('year', year);
-  // Close the MB panel
-  const panel = document.getElementById('mb-edit-panel-' + trackId);
-  if (panel) panel.classList.add('hidden');
-};
-
-
 /* ── Unified search palette (Ctrl/Cmd+K or "/" outside inputs) ────────────────
  * The overlay lives in base.html. The initial GET /nav/jump returns local
  * matches immediately and fans out to provider fragments. This block owns
@@ -574,6 +597,10 @@ window.closeJumpPalette = function () {
   const statusRegion = document.getElementById('feedback-status');
   const errorRegion = document.getElementById('feedback-errors');
   if (!statusRegion || !errorRegion) return;
+  const stack = document.getElementById('feedback-stack');
+  document.addEventListener('close', function (event) {
+    if (event.target.contains(stack)) document.body.appendChild(stack);
+  }, true);
 
   const requests = new WeakMap();
   let toastSequence = 0;
@@ -642,6 +669,10 @@ window.closeJumpPalette = function () {
     close.setAttribute('aria-label', 'Dismiss message');
     toast.appendChild(close);
 
+    // An open sheet covers the page, messages included, so they are shown in it instead.
+    const sheets = document.querySelectorAll('dialog.sheet[open]');
+    const host = sheets[sheets.length - 1] || document.body;
+    if (stack.parentElement !== host) host.appendChild(stack);
     (state === 'error' ? errorRegion : statusRegion).appendChild(toast);
     if (state === 'success' || state === 'info') {
       window.setTimeout(function () { dismiss(toast); }, options.duration || 5500);

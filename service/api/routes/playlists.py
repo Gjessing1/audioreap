@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import contains_eager, joinedload
 
 from service.acquisition.queue import arq_pool, enqueue_acquire_track
 from service.api.shared import _acquire_ctx, _acquisition_batch_receipt, templates
@@ -116,6 +116,7 @@ async def resolve_playlist(
             if norm_title and norm_artist:
                 fuzzy = (await session.execute(
                     select(Track)
+                    .options(contains_eager(Track.artist))
                     .join(Track.artist)
                     .join(Track.file)
                     .where(

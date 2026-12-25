@@ -15,8 +15,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import Depends, FastAPI, Form, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from service.acquisition import queue
@@ -53,7 +55,10 @@ settings.tmp_acquire_dir = AUDIT_DIR / "tmp"
 settings.navidrome_url = ""
 settings.private_subdir = ""
 settings.lyrics_enabled = False
-engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+# A file, as in the service. In memory every request shares one connection, and one that
+# ends rolls back what another has not saved yet.
+engine = create_async_engine(f"sqlite+aiosqlite:///{AUDIT_DIR / 'preview.db'}", connect_args={"timeout": 30})
+event.listen(engine.sync_engine, "connect", lambda connection, _: connection.execute("PRAGMA journal_mode=WAL"))
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 
 ARTISTS = [
@@ -175,6 +180,29 @@ musicbrainz.get_release_group_tracks = lambda *args: SimpleNamespace(
 )
 
 
+musicbrainz.search_recordings_free = lambda q, limit=10, *args: [] if "nothing" in q else [musicbrainz.MBRecording(
+    recording_id=_id(300 + i), title=title, artist="Fleetwood Mac", album=album, year=year, track_number=None, score=score,
+) for i, (title, album, year, score) in enumerate([
+    ("Dreams", "Rumours", 1977, .98), ("Dreams (Live at Alpine Valley)", "The Dance", 1997, .81),
+    ("Don't Dream It's Over", None, None, .52)])]
+
+
+async def provider_search(self, query):
+    for item in candidates():
+        yield TrackCandidate.model_validate_json(item["candidate_json"]).model_copy(update={"duration_seconds": 223})
+
+
+async def playlist(self, url):
+    songs = [("Dreams", "Fleetwood Mac")] + [(f"Playlist song {n}", "Someone New") for n in range(1, 13)]
+    return "Sunday Morning, Slowly", "YouTube", [TrackCandidate(
+        provider="ytdlp", provider_ref=f"https://youtu.be/list{n}", title=title, artist=artist, duration_seconds=213 + n,
+    ) for n, (title, artist) in enumerate(songs)]
+
+
+ytdlp.YtdlpProvider.search = provider_search
+ytdlp.YtdlpProvider.resolve_playlist = playlist
+
+
 async def cover(release_mbid=None, thumbnail_url=None, cache_dir=None):
     """A plain colour per release; nothing for releases named "bare", as in real life."""
     if not release_mbid or release_mbid.startswith("bare"):
@@ -206,7 +234,7 @@ async def no_scan(*args, **kwargs):
 
 # Approving really tags and files the track, in the temporary folders, and stops there.
 jobs._approval_redis = no_redis
-jobs.arq_pool = queue.arq_pool = no_queue
+jobs.arq_pool = tracks.arq_pool = queue.arq_pool = no_queue
 navidrome.trigger_scan = no_scan
 albums._do_scans = artists._do_scans = library._do_scans = tracks._do_scans = no_scan
 
@@ -279,6 +307,10 @@ async def _library(session, now):
             session.add(TrackFile(track=track, path=str(path), codec="opus", container="ogg", created_at=when,
                                   bitrate_kbps=64 if song == "Strange Fruit" else 160,
                                   has_cover_art=int(n not in (4, 5))))
+    # "Dreams" is the one that is edited: timed lyrics, and a real length to play.
+    dreams = settings.music_dir / "4"
+    (dreams / "1.lrc").write_text("[00:01.00] Now here you go again\n[00:03.00] You say you want your freedom\n[00:05.00] Well who am I to keep you down\n")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=20", str(dreams / "1.wav")], check=True)
     trash = settings.music_dir / ".trash" / "20261224T101500"
     trash.mkdir(parents=True)
     (trash / "Old copy.ogg").write_bytes(b"0" * 3_000_000)
@@ -397,6 +429,21 @@ app.dependency_overrides[get_session] = session_dep
 @app.get("/__audit__")
 async def audit_marker():
     return {"isolated_acquisition_fixture": True}
+
+
+@app.get("/api/stream/{track_id}")
+async def stream(track_id: str, session: AsyncSession = Depends(get_session)):
+    file = await session.scalar(select(TrackFile).where(TrackFile.track_id == track_id))
+    if not Path(file.path).exists():
+        raise HTTPException(404)
+    return FileResponse(file.path)
+
+
+@app.get("/api/preview")
+async def preview():
+    """A preview is slow to start, as YouTube is."""
+    await asyncio.sleep(1)
+    return FileResponse(ROOT / "tests/fixtures/audio/tone_1s.wav")
 
 
 @app.post("/api/acquire")

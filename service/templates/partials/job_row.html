@@ -37,7 +37,7 @@
       {{ tone_icon(match.tone) }}<span class="sr-only">{{ match.label }}, </span>{{ match.chip }}
     </span>
   </a>
-  <button type="button" class="play-btn" data-id="staged:{{ job.id }}" data-title="{{ job.track_ref.title }}"
+  <button type="button" class="play-btn" data-id="staged:{{ job.id }}" data-title="{{ job.track_ref.title }}" data-artist="{{ job.track_ref.artist or '' }}"
           onclick="playJobStaged('{{ job.id }}', this.dataset.title)"
           aria-label="Listen to {{ job.track_ref.title }}">▶</button>
 </div>

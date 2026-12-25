@@ -49,16 +49,7 @@
   {% if entry.album %}<a class="btn btn-sm btn-tonal owned-album__open" href="/library/albums/{{ entry.album.id }}">Open album</a>{% endif %}
   <div class="track-list">
     {% for t in entry.tracks %}
-    {% set safe_tid = t.id | replace(':', '_') %}
-    <div class="track-row" id="browse-{{ safe_tid }}">
-      <span class="track-row__number">{{ t.track_number or '' }}</span>
-      <span class="track-row__text"><span class="track-row__title">{{ t.title }}</span>
-        {% if t.file and t.file.bitrate_kbps %}<span class="track-row__sub">{{ t.file.codec }} {{ t.file.bitrate_kbps }}k</span>{% endif %}</span>
-      <span class="track-row__end">
-        {% if t.file %}{{ play_button(t.id, t.title) }}{% endif %}
-        <button type="button" class="icon-btn" hx-get="/library/tracks/{{ t.id }}/edit-card" hx-target="#browse-{{ safe_tid }}" hx-swap="outerHTML" aria-label="Edit {{ t.title }}">{{ icon('edit') }}</button>
-      </span>
-    </div>
+    {% include "partials/artist_track_row.html" %}
     {% endfor %}
   </div>
 </details>
@@ -100,6 +91,7 @@
   </div>
 </dialog>
 
+{% include "partials/track_sheet.html" %}
 <dialog class="sheet" id="picture-sheet" aria-labelledby="picture-sheet-title">
   <div class="sheet__bar"><h2 id="picture-sheet-title">Picture</h2>
     <button type="button" class="icon-btn" data-sheet-close aria-label="Close">{{ icon('close') }}</button></div>
@@ -119,4 +111,5 @@
 {% block scripts %}
 <script src="/static/library.js?v=20261225-library"></script>
 <script src="/static/discography.js?v=20261225-music"></script>
+<script src="/static/editor.js?v=20261225-editor"></script>
 {% endblock %}

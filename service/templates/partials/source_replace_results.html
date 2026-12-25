@@ -1,92 +1,28 @@
+{# Other sources for a downloaded track that waits in review, or whose download failed. #}
+{% from "partials/source_option.html" import source_option, source_url_form %}
 {% if source_codec or source_bitrate_kbps %}
-<div style="font-size:12px;color:var(--t3);margin-bottom:8px;padding:5px 8px;background:var(--b1);border-radius:4px">
-  Current source:
-  {% if source_codec %}<strong>{{ source_codec }}</strong>{% endif %}
-  {% if source_bitrate_kbps %}
-  <strong style="color:{% if source_bitrate_kbps >= 200 %}var(--success){% elif source_bitrate_kbps >= 128 %}var(--t2){% else %}var(--danger){% endif %}">
-    {{ source_bitrate_kbps }}k
-  </strong>
-  {% endif %}
-  {% if source_bitrate_kbps and source_bitrate_kbps < 128 %}<span style="color:var(--danger)">— low bitrate</span>{% endif %}
-</div>
+<p class="field__help">Downloaded now: {{ source_codec or '' }}
+  {% if source_bitrate_kbps %}<span class="{{ 'text-danger' if source_bitrate_kbps < 128 }}">{{ source_bitrate_kbps }} kbps{{ ', which is low' if source_bitrate_kbps < 128 }}</span>{% endif %}</p>
 {% endif %}
-
 {% if candidates %}
 <div data-play-scope>
   {% for c in candidates %}
-  <div class="source-option">
-    {% if c.thumbnail_url %}
-    <img class="result-thumb" src="{{ c.thumbnail_url }}" alt="" loading="lazy">
-    {% else %}
-    <div class="result-thumb result-thumb-empty">♪</div>
-    {% endif %}
-    <div class="card-info">
-      <div class="card-title" style="font-size:13px">{{ c.title }}</div>
-      <div class="card-sub">
-        {{ c.artist }}{% if c.duration_seconds %} · {{ c.duration_seconds // 60 }}:{{ '%02d' % (c.duration_seconds % 60) }}{% endif %}
-        {% if c.abr %}
-        <span style="color:{% if c.abr >= 200 %}var(--success){% elif c.abr >= 128 %}var(--t3){% else %}var(--danger){% endif %};margin-left:4px">
-          {{ c.abr }}k
-        </span>
-        {% endif %}
-        {% if c.is_official %}<span class="badge badge-done" style="font-size:11px;padding:1px 5px;margin-left:4px" title="Official audio channel — Topic / VEVO / Official">official</span>{% endif %}
-        {% if c.score is not none %}<span style="font-family:var(--font-mono);color:var(--primary);margin-left:4px" title="source match score (same scorer the auto-picker used)">{{ '%.2f'|format(c.score) }}</span>{% endif %}
-      </div>
-    </div>
-    <div class="card-actions">
-      <button class="play-btn" data-id="preview:{{ c.provider_ref|e }}"
-              {% if c.thumbnail_url %}data-art="{{ c.thumbnail_url|e }}"{% endif %}
-              data-title="{{ c.title }}"
-              onclick="playPreview('{{ c.provider_ref|e }}', this.dataset.title)" title="Preview">▶</button>
-      <a href="{{ c.provider_ref|e }}" target="_blank" class="btn btn-sm btn-ghost" title="Open on YouTube">↗</a>
-      {% if c.is_current %}
-      <span class="badge badge-done" style="font-size:12px" title="The source currently staged for this job">✓ used</span>
-      {% else %}
-      {# Two-step confirm #}
-      <span id="src-use-{{ job_id }}-{{ loop.index }}">
-        <button type="button" class="btn btn-sm btn-ghost"
-                onclick="document.getElementById('src-use-{{ job_id }}-{{ loop.index }}').style.display='none';
-                         document.getElementById('src-cfm-{{ job_id }}-{{ loop.index }}').style.display='flex'">
-          Use this
-        </button>
-      </span>
-      <span id="src-cfm-{{ job_id }}-{{ loop.index }}" style="display:none;align-items:center;gap:6px">
-        <span style="font-size:12px;color:var(--t3)">Replace staged file?</span>
-        <form hx-post="/jobs/{{ job_id }}/replace-source"
-              hx-target="closest [data-job-id]"
-              hx-swap="outerHTML"
-              hx-indicator="#src-confirm-ind-{{ job_id }}-{{ loop.index }}"
-              style="display:contents">
-          <input type="hidden" name="provider_ref" value="{{ c.provider_ref|e }}">
-          <button type="submit" class="btn btn-sm">
-            Confirm
-            <span id="src-confirm-ind-{{ job_id }}-{{ loop.index }}" class="htmx-indicator"><span class="spinner"></span></span>
-          </button>
-        </form>
-        <button type="button" class="btn btn-sm btn-ghost"
-                onclick="document.getElementById('src-cfm-{{ job_id }}-{{ loop.index }}').style.display='none';
-                         document.getElementById('src-use-{{ job_id }}-{{ loop.index }}').style.display='inline'">
-          Cancel
-        </button>
-      </span>
-      {% endif %}
-    </div>
-  </div>
+  {% call source_option(c) %}
+  {% if c.is_current %}
+  <span class="owned" title="This is the one that was downloaded">In use</span>
+  {% else %}
+  <form hx-post="/jobs/{{ job_id }}/replace-source" hx-target="closest [data-job-id]" hx-swap="outerHTML"
+        hx-confirm="Download this version instead?" data-confirm-title="Use this source?"
+        data-confirm-message="Download “{{ c.title }}” instead. The track’s details stay as they are."
+        data-confirm-action-label="Use this">
+    <input type="hidden" name="provider_ref" value="{{ c.provider_ref }}">
+    <button type="submit" class="btn btn-sm btn-tonal" aria-label="Use this: {{ c.title }}">Use this</button>
+  </form>
+  {% endif %}
+  {% endcall %}
   {% endfor %}
 </div>
 {% elif q %}
-<p class="muted" style="font-size:12px;padding:4px 0">No results for "{{ q }}".</p>
+<p class="search-note">No results for “{{ q }}”.</p>
 {% endif %}
-
-<div class="source-url">
-  <div class="field__label">Or paste a URL</div>
-  <form hx-post="/jobs/{{ job_id }}/replace-source"
-        hx-target="closest [data-job-id]"
-        hx-swap="outerHTML"
-        style="display:flex;gap:6px">
-    <input class="rv-input" name="provider_ref" type="url"
-           placeholder="YouTube or YouTube Music URL…"
-           style="flex:1;font-size:12px" autocomplete="off" required>
-    <button type="submit" class="btn btn-sm">Use URL</button>
-  </form>
-</div>
+{{ source_url_form('/jobs/' ~ job_id ~ '/replace-source', 'closest [data-job-id]', 'provider_ref', extra='hx-swap="outerHTML"') }}

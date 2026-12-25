@@ -1,8 +1,6 @@
 // Drives the Find page's search bar in a browser against the isolated preview server.
 //
-//   .venv/bin/python -m uvicorn tests.e2e.acquisition_preview:app --port 8018
-//   docker run --rm --network host -v "$PWD/tests/e2e:/work" -w /tmp mcr.microsoft.com/playwright:v1.61.1-noble \
-//     sh -c "npm i --no-audit --no-fund playwright-core@1.61.1 >/dev/null && NODE_PATH=/tmp/node_modules node /work/find.js"
+//   scripts/browser-tests.sh find
 //
 // SHOTS=/some/folder also saves screenshots.
 const { chromium } = require('playwright-core');

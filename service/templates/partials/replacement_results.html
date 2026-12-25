@@ -1,51 +1,20 @@
-{% set safe_id = track.id | replace(':', '_') %}
+{# Other sources for a track in the library. Used by the track editor, and in Jobs for a
+   song marked in the player, whose id travels along with hx-vals. #}
+{% from "partials/source_option.html" import source_option, source_url_form %}
+{% set status = '#replace-status-' ~ track.id | replace(':', '_') %}
 {% if candidates %}
 <div data-play-scope>
-{% for c in candidates %}
-<div class="card" style="gap:10px" id="replace-candidate-{{ loop.index }}">
-  {% if c.thumbnail_url %}
-  <img class="result-thumb" src="{{ c.thumbnail_url }}" alt="" loading="lazy">
-  {% else %}
-  <div class="result-thumb result-thumb-empty">♪</div>
-  {% endif %}
-  <div class="card-info">
-    <div class="card-title" style="font-size:13px">{{ c.title }}</div>
-    <div class="card-sub">
-      {{ c.artist }}{% if c.duration_seconds %} · {{ c.duration_seconds // 60 }}:{{ '%02d' % (c.duration_seconds % 60) }}{% endif %}
-    </div>
-  </div>
-  <div class="card-actions">
-    <button class="play-btn" data-id="preview:{{ c.provider_ref|e }}"
-            {% if c.thumbnail_url %}data-art="{{ c.thumbnail_url|e }}"{% endif %}
-            onclick="playPreview('{{ c.provider_ref|e }}','{{ c.title|e }}')" title="Preview">▶</button>
-    <a href="{{ c.provider_ref|e }}" target="_blank" class="btn btn-sm btn-ghost" title="Open on YouTube" style="font-size:12px">↗</a>
-    <form hx-post="/library/tracks/{{ track.id }}/queue-replacement"
-          hx-target="#replace-status-{{ safe_id }}"
-          hx-swap="innerHTML"
-          style="display:contents">
-      <input type="hidden" name="provider_ref" value="{{ c.provider_ref|e }}">
-      <input type="hidden" name="candidate_json" value="{{ c.candidate_json|e }}">
-      <button type="submit" class="btn btn-sm">Replace</button>
-    </form>
-  </div>
-</div>
-{% endfor %}
+  {% for c in candidates %}
+  {% call source_option(c) %}
+  <form hx-post="/library/tracks/{{ track.id }}/queue-replacement" hx-target="{{ status }}">
+    <input type="hidden" name="provider_ref" value="{{ c.provider_ref }}">
+    <input type="hidden" name="candidate_json" value="{{ c.candidate_json }}">
+    <button type="submit" class="btn btn-sm btn-tonal" aria-label="Use this: {{ c.title }}" data-feedback-working="Queuing…">Use this</button>
+  </form>
+  {% endcall %}
+  {% endfor %}
 </div>
 {% elif q %}
-<p class="muted" style="font-size:13px;padding:8px 0">No results for "{{ q }}".</p>
+<p class="search-note">No results for “{{ q }}”.</p>
 {% endif %}
-
-<div style="margin-top:12px;border-top:1px solid var(--b1);padding-top:10px">
-  <div style="font-size:12px;font-weight:600;color:var(--t3);margin-bottom:6px">
-    Or enter a URL directly
-  </div>
-  <form hx-post="/library/tracks/{{ track.id }}/queue-url-replacement"
-        hx-target="#replace-status-{{ safe_id }}"
-        hx-swap="innerHTML"
-        style="display:flex;gap:6px">
-    <input class="rv-input" name="url" type="url"
-           placeholder="YouTube or YouTube Music URL…"
-           style="flex:1;font-size:12px" autocomplete="off" required>
-    <button type="submit" class="btn btn-sm">Queue</button>
-  </form>
-</div>
+{{ source_url_form('/library/tracks/' ~ track.id ~ '/queue-url-replacement', status, 'url') }}

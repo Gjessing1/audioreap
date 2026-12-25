@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import time
 from pathlib import Path
+from typing import NamedTuple
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from sqlalchemy import delete as sa_delete, func, select
@@ -237,6 +240,10 @@ async def track_cover_art(
                 headers={"Cache-Control": "no-cache"})
 
 
+# In place of the button, or beside it: what was asked for is a job now.
+_QUEUED = '<p class="text-ok">Queued. <a href="/jobs">Follow it in Jobs</a></p>'
+
+
 async def _suppression_response(
     request: Request,
     session: AsyncSession,
@@ -247,14 +254,14 @@ async def _suppression_response(
 ) -> HTMLResponse:
     """Render the appropriate partial after a (un)suppress toggle.
 
-    from_health → empty (row drops out of the health list); from_edit → re-render
-    the edit card so the user stays in it; otherwise the browse row.
+    from_health → empty (row drops out of the health list); from_edit → the track
+    editor, which takes the part it needs from it; otherwise the browse row.
     """
     if from_health:
         return HTMLResponse("")
     if from_edit:
         ctx = await _edit_card_ctx(session, row)
-        return templates.TemplateResponse(request, "partials/track_edit_card.html", ctx)
+        return templates.TemplateResponse(request, "partials/track_editor.html", ctx)
     return templates.TemplateResponse(request, "partials/browse_row.html", {"t": row})
 
 
@@ -336,38 +343,17 @@ async def track_unsuppress_quality(
     return await _suppression_response(request, session, row, from_health=False, from_edit=from_edit)
 
 
-@router.get("/{internal_id}/browse-row", response_class=HTMLResponse)
-async def track_browse_row(
-    request: Request,
-    internal_id: str,
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Return a single browse-list row for a track (used by edit-card Cancel button)."""
-    stmt = (
-        select(Track)
-        .options(joinedload(Track.artist), joinedload(Track.album), joinedload(Track.file))
-        .where(Track.id == internal_id)
-    )
-    row = (await session.execute(stmt)).unique().scalar_one_or_none()
-    if row is None:
-        raise HTTPException(404)
-    return templates.TemplateResponse(
-        request, "partials/browse_row.html",
-        {"t": row},
-    )
-
-
 async def _edit_card_ctx(
     session: AsyncSession,
     row: Track,
     *,
     source_album_id: str = "",
-    open_art: bool = False,
+    kind: str = "",
 ) -> dict:
-    """Build the template context for track_edit_card.html.
+    """Build the template context for track_editor.html.
 
-    Shared by the edit-card route and the suppression handlers (which re-render
-    the edit card so quality/bitrate-OK toggles keep the user in the card).
+    Shared by the edit-card route and the suppression handlers. ``kind`` is what sort
+    of row the editor was opened from: "artist" on an artist's page, else empty.
     """
     from sqlalchemy import distinct as _distinct
 
@@ -412,7 +398,9 @@ async def _edit_card_ctx(
         "bitrate_kbps": row.file.bitrate_kbps if row.file else None,
         "min_bitrate_kbps": settings.min_bitrate_kbps,
         "source_album_id": source_album_id,
-        "open_art": open_art,
+        "row": kind,
+        # The row that saving or trashing replaces, wherever it was opened from.
+        "row_id": ("altrack-" if source_album_id else "browse-") + row.id.replace(":", "_"),
         "lyrics_status": lyrics_status,
     }
 
@@ -422,7 +410,7 @@ async def track_edit_card(
     request: Request,
     internal_id: str,
     album_id: str = Query(""),
-    open_art: bool = Query(False),
+    kind: str = Query("", alias="row"),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     stmt = (
@@ -433,8 +421,8 @@ async def track_edit_card(
     row = (await session.execute(stmt)).unique().scalar_one_or_none()
     if row is None:
         raise HTTPException(404)
-    ctx = await _edit_card_ctx(session, row, source_album_id=album_id, open_art=open_art)
-    return templates.TemplateResponse(request, "partials/track_edit_card.html", ctx)
+    ctx = await _edit_card_ctx(session, row, source_album_id=album_id, kind=kind)
+    return templates.TemplateResponse(request, "partials/track_editor.html", ctx)
 
 
 async def _apply_tag_edit_to_db(
@@ -528,6 +516,40 @@ async def _prune_emptied_rows(
             await session.commit()
 
 
+class _TagEdit(NamedTuple):
+    title: str
+    artist: str
+    album: str | None
+    year: int | None
+    track_number: int | None
+    mb_recording_id: str | None
+    genre: str | None
+
+
+def _parse_tag_edit(
+    row: Track, *, title: str, artist: str, album: str, year: str,
+    track_number: str, mb_recording_id: str, genre: str,
+) -> _TagEdit:
+    """What saving the editor's form would make of a track.
+
+    An empty field keeps the current value: ``write_tags`` leaves the tag of an omitted
+    field alone, so a cleared one would only be gone from the database, until the next
+    scan reads it from the file again. The preview and the save share this.
+    """
+    def number(text: str, current: int | None) -> int | None:
+        return int(text) if text.strip().isdigit() else current
+
+    return _TagEdit(
+        title=title.strip() or row.title,
+        artist=artist.strip() or row.artist.name,
+        album=album.strip() or (row.album.title if row.album else None),
+        year=number(year, row.album.year if row.album else None),
+        track_number=number(track_number, row.track_number),
+        mb_recording_id=mb_recording_id.strip() or row.musicbrainz_recording_id,
+        genre=genre.strip() or row.genre,
+    )
+
+
 @router.post("/{internal_id}/save-tags", response_class=HTMLResponse)
 async def save_track_tags(
     request: Request,
@@ -540,6 +562,7 @@ async def save_track_tags(
     mb_recording_id: str = Form(""),
     genre: str = Form(""),
     source_album_id: str = Form(""),
+    kind: str = Form("", alias="row"),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     from service.library.tagger import write_tags as _write_tags
@@ -557,44 +580,38 @@ async def save_track_tags(
     if not file_path.exists():
         raise HTTPException(404, "File not found on disk")
 
-    # Parse inputs — empty fields keep the current value
-    year_val: int | None = int(year) if year.strip().isdigit() else None
-    track_num_val: int | None = int(track_number) if track_number.strip().isdigit() else None
-    title_val = title.strip() or row.title
-    artist_val = artist.strip() or row.artist.name
-    album_val = album.strip() or (row.album.title if row.album else None)
-    mbid_val = mb_recording_id.strip() or None
-    genre_val = genre.strip() or None
+    new = _parse_tag_edit(row, title=title, artist=artist, album=album, year=year,
+                          track_number=track_number, mb_recording_id=mb_recording_id, genre=genre)
 
     # Write tags to file
     try:
         await asyncio.to_thread(
             _write_tags,
             file_path,
-            title=title_val,
-            artist=artist_val,
-            albumartist=artist_val,
-            album=album_val,
-            year=year_val,
-            track_number=track_num_val,
-            mb_recording_id=mbid_val,
-            genre=genre_val,
+            title=new.title,
+            artist=new.artist,
+            albumartist=new.artist,
+            album=new.album,
+            year=new.year,
+            track_number=new.track_number,
+            mb_recording_id=new.mb_recording_id,
+            genre=new.genre,
         )
     except Exception as exc:
         # Do NOT update the DB when the file write failed — a partial "save" would
         # leave DB and on-disk tags silently disagreeing from then on.
         logger.warning("save-tags write failed for %s: %s", file_path, exc)
-        import html as _html
+        # Beside the fields, not in place of the row: the edits are still there to try again.
         return HTMLResponse(
-            f'<div style="color:var(--danger);font-size:12px;padding:6px 0">'
-            f'✗ Tag write failed — nothing was saved: {_html.escape(str(exc))}</div>'
+            f'<p class="notice notice--danger">Nothing was saved, because the file could not be written: {html.escape(str(exc))}</p>',
+            headers={"HX-Retarget": "#editor-error", "HX-Reswap": "innerHTML", "X-Feedback-Level": "error"},
         )
 
     old_artist_id, old_album_id = await _apply_tag_edit_to_db(
         session, row,
-        title_val=title_val, artist_val=artist_val, album_val=album_val,
-        year_val=year_val, track_num_val=track_num_val,
-        mbid_val=mbid_val, genre_val=genre_val, file_path=file_path,
+        title_val=new.title, artist_val=new.artist, album_val=new.album,
+        year_val=new.year, track_num_val=new.track_number,
+        mbid_val=new.mb_recording_id, genre_val=new.genre, file_path=file_path,
     )
     await _prune_emptied_rows(session, old_artist_id, old_album_id)
     await _do_scans()
@@ -610,7 +627,7 @@ async def save_track_tags(
             resp.headers["HX-Reswap"] = "outerHTML"
             return resp
 
-    # Reload fresh row, collapse back to browse-row in library context
+    # Reload fresh, and answer with the row it was opened from
     stmt2 = (
         select(Track)
         .options(joinedload(Track.artist), joinedload(Track.album), joinedload(Track.file))
@@ -618,7 +635,7 @@ async def save_track_tags(
     )
     updated = (await session.execute(stmt2)).unique().scalar_one_or_none()
     return templates.TemplateResponse(
-        request, "partials/browse_row.html",
+        request, "partials/artist_track_row.html" if kind == "artist" else "partials/browse_row.html",
         {"t": updated},
     )
 
@@ -670,49 +687,41 @@ async def preview_track_tags(
             cur_genre = tagged.genre
     cur_mbid = row.musicbrainz_recording_id
 
-    # Proposed ("after") state — same parsing as save-tags
-    year_val: int | None = int(year) if year.strip().isdigit() else None
-    track_num_val: int | None = int(track_number) if track_number.strip().isdigit() else None
-    new_title = title.strip() or cur_title
-    new_artist = artist.strip() or cur_artist
-    new_album = album.strip() or None
-    new_mbid = mb_recording_id.strip() or None
-    new_genre = genre.strip() or None
+    new = _parse_tag_edit(row, title=title, artist=artist, album=album, year=year,
+                          track_number=track_number, mb_recording_id=mb_recording_id, genre=genre)
 
     changes: list[dict] = []
 
-    def _add(field: str, before: object, after: object, structural: bool) -> None:
+    def _add(field: str, before: object, after: object) -> None:
         if str(before or "") != str(after or ""):
             changes.append({
                 "field": field,
-                "before": before if (before is not None and before != "") else "—",
-                "after": after if (after is not None and after != "") else "—",
-                "structural": structural,
+                "before": before if (before is not None and before != "") else "Empty",
+                "after": after,
             })
 
-    _add("Title", cur_title, new_title, False)
-    _add("Artist", cur_artist, new_artist, True)
-    _add("Album", cur_album, new_album, True)
-    _add("Year", cur_year, year_val, False)
-    _add("Track #", cur_track, track_num_val, False)
-    _add("Genre", cur_genre, new_genre, False)
-    _add("MB Recording ID", cur_mbid, new_mbid, True)
+    _add("Title", cur_title, new.title)
+    _add("Artist", cur_artist, new.artist)
+    _add("Album", cur_album, new.album)
+    _add("Year", cur_year, new.year)
+    _add("Track number", cur_track, new.track_number)
+    _add("Genre", cur_genre, new.genre or cur_genre)
+    _add("Recording ID", cur_mbid, new.mb_recording_id)
 
-    structural = any(c["structural"] for c in changes)
     warnings: list[str] = []
     notes: list[str] = []
 
-    artist_changed = new_artist != cur_artist
-    album_changed = (new_album or None) != (cur_album or None)
+    artist_changed = new.artist != cur_artist
+    album_changed = new.album != cur_album
 
     if artist_changed:
         existing_artist = (await session.execute(
-            select(Artist).where(Artist.name == new_artist)
+            select(Artist).where(Artist.name == new.artist)
         )).scalars().first()
         if existing_artist:
-            notes.append(f"Artist “{new_artist}” already exists — track merges into it.")
+            notes.append(f"It joins the other music by {new.artist}.")
         else:
-            notes.append(f"New artist “{new_artist}” will be created.")
+            notes.append(f"{new.artist} is a new artist in your library.")
 
     if album_changed and row.album_id:
         siblings = (await session.execute(
@@ -722,23 +731,16 @@ async def preview_track_tags(
         )).scalar_one()
         if siblings > 0:
             warnings.append(
-                f"Only this track moves. {siblings} other track"
-                f"{'s' if siblings != 1 else ''} stay in “{cur_album}”."
+                f"Only this track changes album. {siblings} other track"
+                f"{'s stay' if siblings != 1 else ' stays'} on {cur_album}."
             )
-    if album_changed:
-        if new_album:
-            notes.append(f"Track regroups under album “{new_album}”.")
-        else:
-            notes.append("Album cleared — track becomes a Single.")
-
-    if structural:
-        notes.append("The audio file is re-tagged in place — it is not moved to a new folder.")
+    if artist_changed or album_changed:
+        notes.append("The file stays in the folder it is in.")
 
     return templates.TemplateResponse(
         request, "partials/edit_preview.html",
         {
             "changes": changes,
-            "structural": structural,
             "warnings": warnings,
             "notes": notes,
         },
@@ -887,13 +889,7 @@ async def reacquire_track(
     except Exception as exc:
         raise HTTPException(503, f"Queue unavailable: {exc}") from exc
 
-    return HTMLResponse(
-        f'<div class="card" style="opacity:0.5">'
-        f'<div class="card-info">'
-        f'<div class="card-title">{row.title}</div>'
-        f'<div class="card-sub">{row.artist.name} · Re-acquisition queued → <a href="/jobs">Jobs</a></div>'
-        f"</div></div>"
-    )
+    return HTMLResponse(_QUEUED)
 
 
 @router.get("/{internal_id}/search-replacement", response_class=HTMLResponse)
@@ -1018,11 +1014,7 @@ async def queue_replacement_track(
     except Exception as exc:
         raise HTTPException(503, f"Queue unavailable: {exc}") from exc
 
-    safe_id = internal_id.replace(":", "_")
-    return HTMLResponse(
-        f'<span class="badge badge-done" id="replace-status-{safe_id}">'
-        f'Queued → <a href="/jobs">Jobs ↗</a></span>'
-    )
+    return HTMLResponse(_QUEUED)
 
 
 @router.post("/{internal_id}/queue-url-replacement", response_class=HTMLResponse)
@@ -1085,10 +1077,15 @@ async def queue_url_replacement(
     except Exception as exc:
         raise HTTPException(503, f"Queue unavailable: {exc}") from exc
 
-    safe_id = internal_id.replace(":", "_")
+    return HTMLResponse(_QUEUED)
+
+
+def _cover_saved(internal_id: str) -> HTMLResponse:
+    """Say so, and show the new cover at the top of the track editor."""
+    src = f"/library/tracks/{html.escape(internal_id)}/cover-art?t={int(time.time())}"
     return HTMLResponse(
-        f'<span class="badge badge-done" id="replace-status-{safe_id}">'
-        f'Queued → <a href="/jobs">Jobs ↗</a></span>'
+        '<span class="text-ok">Cover saved</span>'
+        f'<div hx-swap-oob="innerHTML:#editor-cover"><img src="{src}" alt="" onerror="artFallback(this)"></div>'
     )
 
 
@@ -1128,7 +1125,7 @@ async def fetch_track_art(
         cache_dir=settings.cache_dir,
     )
     if not art:
-        return _error_badge("No artwork found on Cover Art Archive")
+        return _error_badge("MusicBrainz has no cover for it")
 
     await asyncio.to_thread(_write_tags, file_path, artwork_bytes=art)
     hca = await asyncio.to_thread(_has_cover_art, file_path)
@@ -1146,7 +1143,7 @@ async def fetch_track_art(
     await session.commit()
     await _do_scans()
 
-    return HTMLResponse('<span class="badge badge-done">Art embedded ✓</span>')
+    return _cover_saved(internal_id)
 
 
 @router.post("/{internal_id}/apply-art", response_class=HTMLResponse)
@@ -1186,20 +1183,7 @@ async def apply_art_to_track(
     await session.commit()
     await _do_scans()
 
-    # Refresh the cover art preview in the card header via OOB swap.
-    # The card uses id="edit-cover-{safe_id}" where safe_id = track.id.replace(':', '_').
-    import time as _time
-    safe_id = internal_id.replace(":", "_")
-    cache_bust = int(_time.time())
-    oob_img = (
-        f'<img src="/library/tracks/{internal_id}/cover-art?t={cache_bust}" '
-        f'id="edit-cover-{safe_id}" hx-swap-oob="true" '
-        f'onerror="this.style.display=\'none\';'
-        f'var ph=document.getElementById(\'edit-cover-placeholder-{safe_id}\');'
-        f'if(ph)ph.style.display=\'flex\'" '
-        f'style="width:100%;height:100%;object-fit:cover;border-radius:inherit" alt="">'
-    )
-    return HTMLResponse(f'<span class="badge badge-done">Art applied ✓</span>{oob_img}')
+    return _cover_saved(internal_id)
 
 
 @router.post("/{internal_id}/upload-art", response_class=HTMLResponse)
@@ -1235,16 +1219,13 @@ async def upload_track_art(
         return _error_badge("Image too small — must be at least 300×300 px")
 
     await asyncio.to_thread(_write_tags, file_path, artwork_bytes=art)
-    write_cover_jpg(file_path.parent, art)
+    if row.album_id is not None:   # singles share their folder: see apply_art_to_track
+        write_cover_jpg(file_path.parent, art)
     hca = await asyncio.to_thread(_has_cover_art, file_path)
     row.file.has_cover_art = hca
     await session.commit()
 
-    return HTMLResponse(
-        f'<img src="/library/tracks/{internal_id}/cover-art?t={int(asyncio.get_event_loop().time())}"'
-        f' style="width:100%;height:100%;object-fit:cover;border-radius:inherit" alt="">'
-        f'<span class="badge badge-done" style="position:absolute;bottom:4px;left:4px;font-size:10px">Saved ✓</span>'
-    )
+    return _cover_saved(internal_id)
 
 
 @router.post("/{track_id}/enrich", response_class=HTMLResponse)
@@ -1263,26 +1244,7 @@ async def enrich_track_now(
     except Exception as exc:
         return _error_badge(f"Error: {exc}", level="fail")
 
-    return HTMLResponse('<span style="color:var(--success);font-size:12px">✓ Enrichment queued — check the Jobs page</span>')
-
-
-@router.get("/{internal_id}/stream")
-async def stream_library_track(
-    internal_id: str,
-    session: AsyncSession = Depends(get_session),
-) -> Response:
-    """Stream a library track's audio — used by the lyrics sync preview player."""
-    from fastapi.responses import FileResponse
-    track = await _get_track_with_file(session, internal_id)
-    if not track.file:
-        raise HTTPException(404)
-    path = Path(track.file.path)
-    if not path.exists():
-        raise HTTPException(404)
-    ext = path.suffix.lower()
-    media_map = {".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".flac": "audio/flac",
-                 ".opus": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac"}
-    return FileResponse(path, media_type=media_map.get(ext, "audio/ogg"))
+    return HTMLResponse(_QUEUED)
 
 
 @router.get("/{internal_id}/lyrics-panel", response_class=HTMLResponse)
@@ -1399,7 +1361,6 @@ def _lyrics_panel_ctx(
             pass
     return {
         "track": track,
-        "safe_id": track.id.replace(":", "_"),
         "lyrics_status": status,
         "lyrics_text": text,
         "message": message,

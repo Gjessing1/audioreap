@@ -1,0 +1,156 @@
+{# One track's details, in the sheet of partials/track_sheet.html: its tags first, and
+   folded below them what needs a search or changes the file itself. There is one sheet on
+   a page, so nothing here needs the track in its id. `row_id` is the row it was opened
+   from, which Save and Move to Trash replace. #}
+{% macro field(label, name, value, type='text', extra='', help='') %}
+<label class="field">
+  <span class="field__label">{{ label }}</span>
+  <input class="rv-input" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="off" {{ extra|safe }}>
+  {% if help %}<span class="field__help">{{ help }}</span>{% endif %}
+</label>
+{% endmacro %}
+{% macro names(id, values) %}
+<datalist id="{{ id }}">{% for value in values %}<option value="{{ value }}">{% endfor %}</datalist>
+{% endmacro %}
+{% macro allow(kind, allowed, label, why) %}
+<button type="button" class="btn btn-sm btn-tonal" title="{{ why }}" data-feedback-success="Saved."
+        hx-post="/library/tracks/{{ track.id }}/{{ 'un' if allowed }}suppress-{{ kind }}?from_edit=true"
+        hx-target="#editor-flags" hx-select="#editor-flags" hx-swap="outerHTML">{{ label }}</button>
+{% endmacro %}
+{% set file = track.file %}
+{% set album = track.album %}
+{% set search_text = track.artist.name ~ ' - ' ~ track.title %}
+
+<div class="editor-head">
+  <button type="button" class="cover cover--lg" id="editor-cover" data-open="editor-art" aria-label="Change cover">
+    {% if file %}<img src="/library/tracks/{{ track.id }}/cover-art?size=256" alt="" onerror="artFallback(this)">{% endif %}
+  </button>
+  <div class="editor-head__text">
+    {% if file %}
+    <p>{{ file.codec }}{% if file.bitrate_kbps %} {{ file.bitrate_kbps }} kbps{% endif %}</p>
+    <p class="fix-row__path">{{ file.path }}</p>
+    {% else %}
+    <p class="text-warn">The file is missing, so there is nothing to save to.</p>
+    {% endif %}
+  </div>
+</div>
+
+{# Answers with this whole editor; only this part of it is used, so edits stay. #}
+{% set q_low = track.tag_quality_score is not none and track.tag_quality_score < (4/7) %}
+{% set br_low = file and file.bitrate_kbps and min_bitrate_kbps and file.bitrate_kbps < min_bitrate_kbps %}
+<div id="editor-flags" class="editor-flags">
+  {% if track.quality_suppressed %}{{ allow('quality', true, 'Check the details again', 'Health may list this track for missing details again') }}
+  {% elif q_low %}{{ allow('quality', false, 'Details are fine', 'Health stops listing this track for missing details') }}{% endif %}
+  {% if track.bitrate_suppressed %}{{ allow('bitrate', true, 'Check the bitrate again', 'Health may list this track for its bitrate again') }}
+  {% elif br_low %}{{ allow('bitrate', false, 'Bitrate is fine', 'Health stops listing this track for its bitrate') }}{% endif %}
+</div>
+
+<form id="track-editor" class="editor-form" data-keep-edits
+      hx-post="/library/tracks/{{ track.id }}/save-tags"
+      hx-target="#{{ row_id }}" hx-swap="outerHTML">
+  <div id="editor-error" role="alert"></div>
+  {% if source_album_id %}<input type="hidden" name="source_album_id" value="{{ source_album_id }}">{% endif %}
+  {% if row %}<input type="hidden" name="row" value="{{ row }}">{% endif %}
+  {{ field('Title', 'title', track.title) }}
+  {{ field('Artist', 'artist', track.artist.name, extra='list="editor-artists"') }}
+  {{ names('editor-artists', artist_names|default([])) }}
+  {{ field('Album', 'album', album.title if album else '', extra='list="editor-albums"') }}
+  {{ names('editor-albums', album_names|default([])) }}
+  <div class="field-pair">
+    {{ field('Year', 'year', album.year if album and album.year else '', type='number', extra='inputmode="numeric"') }}
+    {{ field('Track number', 'track_number', track.track_number or '', type='number', extra='inputmode="numeric"') }}
+  </div>
+  {{ field('Genre', 'genre', genre or '', extra='list="editor-genres"', help='One clear genre works best.') }}
+  {{ names('editor-genres', genres) }}
+  {{ field('MusicBrainz recording ID', 'mb_recording_id', track.musicbrainz_recording_id or '') }}
+  <p class="field__help">A field you leave empty keeps what is in the file.</p>
+  <div>
+    <button type="button" class="btn btn-sm btn-tonal"
+            hx-post="/library/tracks/{{ track.id }}/save-tags/preview"
+            hx-target="#editor-preview" hx-swap="innerHTML"
+            data-feedback-working="Checking…" data-feedback-success="Shown below the fields.">See what would change</button>
+  </div>
+  <div id="editor-preview" role="status"></div>
+</form>
+
+<div class="editor-folds">
+  <details class="fold" id="editor-match">
+    <summary>MusicBrainz <span class="fold__state">{{ 'Identified' if track.musicbrainz_recording_id else 'Not identified' }}</span></summary>
+    <div class="fold__body">
+      {% if track.musicbrainz_recording_id %}
+      <p><a href="https://musicbrainz.org/recording/{{ track.musicbrainz_recording_id }}" target="_blank" rel="noopener">See the recording on MusicBrainz ↗</a></p>
+      {% else %}
+      <div id="editor-enrich">
+        <button type="button" class="btn btn-tonal" hx-post="/library/tracks/{{ track.id }}/enrich" hx-target="#editor-enrich">Identify it for me</button>
+        <p class="field__help">Listens to the file and searches MusicBrainz. The suggestion waits for you in Jobs.</p>
+      </div>
+      {% endif %}
+      <form class="search-line" hx-get="/library/tracks/{{ track.id }}/mb-search" hx-target="#editor-match-results">
+        <input class="rv-input" name="q" type="search" enterkeyhint="search" value="{{ search_text }}" aria-label="Search MusicBrainz by artist and title" autocomplete="off">
+        <button type="submit" class="btn btn-tonal">Search <span class="htmx-indicator"><span class="spinner"></span></span></button>
+      </form>
+      <div id="editor-match-results" class="mb-results"></div>
+    </div>
+  </details>
+
+  {% if file %}
+  <details class="fold" id="editor-art">
+    <summary>Cover <span class="fold__state">{{ 'In the file' if file.has_cover_art else 'None in the file' }}</span></summary>
+    <div class="fold__body">
+      {% if track.musicbrainz_recording_id %}
+      <button type="button" class="btn btn-tonal" hx-post="/library/tracks/{{ track.id }}/fetch-art" hx-target="#editor-art-status">Get it from MusicBrainz</button>
+      {% endif %}
+      <form hx-post="/library/tracks/{{ track.id }}/upload-art" hx-target="#editor-art-status" hx-encoding="multipart/form-data" hx-trigger="change"
+            data-feedback-success="Cover saved.">
+        <label class="field"><span class="field__label">Your own picture, at least 300×300</span><input type="file" name="cover" accept="image/*"></label>
+      </form>
+      <form class="search-line" hx-get="/art/search" hx-target="#editor-art-results">
+        <input class="rv-input" type="search" name="q" enterkeyhint="search" value="{{ track.artist.name }} {{ album.title if album else track.title }}" aria-label="Search for a cover" autocomplete="off">
+        {% if album and album.musicbrainz_release_id %}<input type="hidden" name="release_id" value="{{ album.musicbrainz_release_id }}">
+        {% elif album and album.mb_release_group_id %}<input type="hidden" name="release_group_id" value="{{ album.mb_release_group_id }}">{% endif %}
+        <input type="hidden" name="apply_url" value="/library/tracks/{{ track.id }}/apply-art">
+        <input type="hidden" name="result_target" value="#editor-art-status">
+        <input type="hidden" name="page_key" value="editor">
+        <button type="submit" class="btn btn-tonal">Search <span class="htmx-indicator"><span class="spinner"></span></span></button>
+      </form>
+      <div id="editor-art-status" role="status"></div>
+      <div id="editor-art-results"></div>
+    </div>
+  </details>
+
+  <details class="fold" id="editor-lyrics">
+    <summary>Lyrics <span class="fold__state" id="editor-lyrics-state">{{ {'synced': 'Synced', 'plain': 'Without timing'}.get(lyrics_status, 'None') }}</span></summary>
+    <div class="fold__body">
+      <div hx-get="/library/tracks/{{ track.id }}/lyrics-panel" hx-trigger="toggle from:closest details once" hx-swap="outerHTML">
+        <p class="search-note" role="status"><span class="spinner"></span> Loading lyrics…</p>
+      </div>
+    </div>
+  </details>
+  {% endif %}
+
+  <details class="fold" id="editor-replace">
+    <summary>Replace the audio</summary>
+    <div class="fold__body">
+      <p class="field__help">Another version of the same song, such as the explicit one or a better recording. Its details and its album stay as they are.</p>
+      {% if provider_ref and br_low %}
+      <div>
+        <button type="button" class="btn btn-tonal" hx-post="/library/tracks/{{ track.id }}/reacquire" hx-target="#replace-status-{{ track.id | replace(':', '_') }}"
+                hx-confirm="Download it again at the best quality there is?"
+                data-confirm-consequence="The file you have goes to Trash when the new one is saved."
+                data-confirm-action-label="Download">Download it again in better quality</button>
+      </div>
+      {% endif %}
+      <form class="search-line" hx-get="/library/tracks/{{ track.id }}/search-replacement" hx-target="#editor-replace-results">
+        <input class="rv-input" name="q" type="search" enterkeyhint="search" value="{{ search_text }}" aria-label="Search for another source" autocomplete="off">
+        <button type="submit" class="btn btn-tonal">Search <span class="htmx-indicator"><span class="spinner"></span></span></button>
+      </form>
+      <div id="replace-status-{{ track.id | replace(':', '_') }}" role="status"></div>
+      <div id="editor-replace-results"></div>
+    </div>
+  </details>
+</div>
+
+<button type="button" class="btn btn-danger" hx-delete="/library/tracks/{{ track.id }}" hx-target="#{{ row_id }}" hx-swap="outerHTML"
+        data-editor-delete data-feedback-working="Moving…" data-feedback-success="Moved to Trash."
+        hx-confirm="Move {{ track.title }} to Trash?" data-confirm-title="Move to Trash?"
+        data-confirm-recovery="You can put it back from Health → Trash." data-confirm-action-label="Move to Trash" data-confirm-variant="danger">Move to Trash</button>

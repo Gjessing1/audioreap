@@ -217,4 +217,23 @@
   // Back can bring this page out of memory, with a list that has since changed.
   window.addEventListener('pageshow', renderRecent);
   renderRecent();
+
+  /* ── A playlist: how many of its tracks are chosen ───────────────────────── */
+  function countPlaylist(playlist) {
+    const boxes = Array.from(playlist.querySelectorAll('[name=candidates]'));
+    const n = boxes.filter((box) => box.checked).length;
+    playlist.querySelector('[data-playlist-count]').textContent = n + ' selected';
+    playlist.querySelector('button[type=submit]').disabled = !n;
+  }
+  document.addEventListener('change', (event) => {
+    if (event.target.matches('[data-playlist] [name=candidates]')) countPlaylist(event.target.closest('[data-playlist]'));
+  });
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('[data-playlist-all]')) return;
+    const playlist = event.target.closest('[data-playlist]');
+    const boxes = Array.from(playlist.querySelectorAll('[name=candidates]'));
+    const all = boxes.every((box) => box.checked);
+    boxes.forEach((box) => { box.checked = !all; });
+    countPlaylist(playlist);
+  });
 })();

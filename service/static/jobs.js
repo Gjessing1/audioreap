@@ -325,7 +325,7 @@
      not: what is selected is put back afterwards. */
   function listInUse() {
     const active = document.activeElement;
-    return Boolean(list.querySelector('.card-review, .replacement-sources[open]') ||
+    return Boolean(list.querySelector('.source-card, .replacement-sources[open]') ||
       (active && list.contains(active) && active.matches('input:not([type="checkbox"]), textarea, select')));
   }
 

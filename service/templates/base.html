@@ -30,12 +30,10 @@
       if (other) img.src = other; else img.remove();
     }
   </script>
-  {# Fonts as their own <link>, not an @import in app.css: an @import is only found
-     once app.css has downloaded and parsed, so first paint waited on a second round. #}
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/static/app.css?v=20261225-library">
+  {# The fonts are ours to serve (static/fonts, declared in app.css). This one is on every
+     page, and would otherwise only be asked for once app.css has been read. #}
+  <link rel="preload" href="/static/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css?v=20261225-editor">
   <title>{% block title %}audioreap{% endblock %}</title>
 </head>
 <body>
@@ -149,28 +147,37 @@
   </form>
 </dialog>
 
-<div id="player-bar" class="hidden">
+{# What it shows and does is all in app.js; the time and the artist share the second line. #}
+<div id="player-bar" class="hidden" role="region" aria-label="Player">
   <div id="player-art" class="hidden">
     <img id="player-art-img" alt="">
   </div>
   <div id="player-info">
-    <span id="player-title">—</span>
+    <span id="player-title"></span>
+    <span id="player-sub"></span>
   </div>
+  <input id="player-progress" type="range" aria-label="Position in the track" min="0" max="1000" value="0" step="1">
   <div id="player-controls">
-    <button id="player-prev" class="player-btn player-skip hidden" title="Previous in list" aria-label="Previous">⏮︎</button>
-    <button id="player-play" class="player-btn" aria-label="Play">▶</button>
-    <button id="player-next" class="player-btn player-skip hidden" title="Next in list" aria-label="Next">⏭︎</button>
-    <input id="player-progress" type="range" aria-label="Position in the track" min="0" max="100" value="0" step="0.1">
+    <button type="button" id="player-prev" class="icon-btn player-skip hidden" title="Previous in list" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M18 6.5v11L10 12Z"/></svg></button>
+    <button type="button" id="player-play" class="icon-btn" aria-label="Play">
+      <svg class="when-paused" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13L18.5 12Z"/></svg>
+      <svg class="when-playing" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6v12M15.5 6v12" stroke-width="3"/></svg>
+    </button>
+    <button type="button" id="player-next" class="icon-btn player-skip hidden" title="Next in list" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6v12M6 6.5v11L14 12Z"/></svg></button>
+    <button type="button" id="player-mute" class="icon-btn" title="Mute" aria-label="Mute" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5v5h3.5l4.5 4v-13L8 9.5Z"/><path class="when-sound" d="M16 9.5a4 4 0 0 1 0 5M18.5 7a7.5 7.5 0 0 1 0 10"/><path class="when-muted" d="m16 10 4.5 4.5M20.5 10 16 14.5"/></svg>
+    </button>
+    <button type="button" id="player-close" class="icon-btn" title="Close" aria-label="Close the player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   </div>
 </div>
 <audio id="audio-el" preload="none"></audio>
 
 <script src="/static/htmx.min.js"></script>
-<script src="/static/app.js?v=20261225-library"></script>
+<script src="/static/app.js?v=20261225-editor"></script>
 {# The Android shell's web half — inert in a browser. Loaded before the theme
    controller below, which announces its resolved theme to it. #}
 <script src="/static/app-updater.js?v=20261121-updater"></script>
-<script src="/static/native.js?v=20261225-music"></script>
+<script src="/static/native.js?v=20261225-editor"></script>
 <script>
   // Theme: auto, dark or light, chosen in Settings → Appearance. "auto" follows the OS.
   (function () {

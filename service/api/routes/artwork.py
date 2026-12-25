@@ -192,7 +192,7 @@ async def art_search(
             results.extend(caa)
 
     if not results and first_page:
-        return HTMLResponse('<p class="empty" style="font-size:12px;padding:8px 0">No results found.</p>')
+        return HTMLResponse('<p class="search-note">Nothing found.</p>')
     if not results:
         return HTMLResponse("")
 

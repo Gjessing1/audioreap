@@ -1,0 +1,34 @@
+{# One upload that could be the audio of a track: listen to it, look at it, use it. What
+   using it does is up to the caller. The reference and the title travel as data: in the
+   code itself, an apostrophe would end it. #}
+{% macro source_option(c) %}
+<div class="source-option">
+  <span class="cover cover--md" aria-hidden="true">{% if c.thumbnail_url %}<img src="{{ c.thumbnail_url }}" alt="" loading="lazy" onerror="artFallback(this)">{% endif %}</span>
+  <div class="list-row__text">
+    <span class="source-option__title">{{ c.title }}</span>
+    <span class="source-option__sub">
+      {{- c.artist }}
+      {%- if c.duration_seconds %} · {{ c.duration_seconds // 60 }}:{{ '%02d' % (c.duration_seconds % 60) }}{% endif %}
+      {%- if c.abr %} · <span class="{{ 'text-danger' if c.abr < 128 }}">{{ c.abr }} kbps</span>{% endif %}
+      {%- if c.is_official %} · Official audio{% endif %}
+      {%- if c.score is not none and c.score is defined %} · <span class="{{ 'text-danger' if c.score < 0.35 else 'text-warn' if c.score < 0.60 }}" title="From its title, artist, length and whether it looks live or a cover">{{ 'Poor match' if c.score < 0.35 else 'Uncertain match' if c.score < 0.60 else 'Good match' }}</span>{% endif -%}
+    </span>
+  </div>
+  <div class="source-option__actions">
+    <button type="button" class="play-btn" data-id="preview:{{ c.provider_ref }}" data-ref="{{ c.provider_ref }}" data-title="{{ c.title }}" data-artist="{{ c.artist or '' }}"
+            {% if c.thumbnail_url %}data-art="{{ c.thumbnail_url }}"{% endif %}
+            onclick="playPreview(this.dataset.ref, this.dataset.title)" aria-label="Listen to {{ c.title }}">▶</button>
+    <a href="{{ c.provider_ref }}" target="_blank" rel="noopener noreferrer" class="icon-btn" aria-label="Open {{ c.title }} at its source" title="Open at its source">↗</a>
+    {{ caller() }}
+  </div>
+</div>
+{% endmacro %}
+
+{# For a version the search didn't find. #}
+{% macro source_url_form(post, target, name) %}
+<form class="source-url" hx-post="{{ post }}" hx-target="{{ target }}" {{ kwargs.extra|default('')|safe }}>
+  <label class="field"><span class="field__label">Or use a link</span>
+    <input class="rv-input" name="{{ name }}" type="url" placeholder="YouTube or YouTube Music" autocomplete="off" required></label>
+  <button type="submit" class="btn btn-tonal">Use link</button>
+</form>
+{% endmacro %}

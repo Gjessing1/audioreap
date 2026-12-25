@@ -34,9 +34,9 @@
     <span class="album-tile__sub">{{ e.sub }}</span>
   </a>
   {% else %}
-  <button type="button" class="album-tile" data-title="{{ e.title }}" data-track="{{ e.track_id }}" onclick="playTrack(this.dataset.track, this.dataset.title)" aria-label="Play {{ e.title }} by {{ e.sub }}">
+  <button type="button" class="album-tile" data-title="{{ e.title }}" data-track="{{ e.track_id }}" data-artist="{{ e.sub }}" onclick="playTrack(this.dataset.track, this.dataset.title, this.dataset.artist)">
     {{ track_cover(e.cover_track_id, 'cover--tile') }}
-    <span class="album-tile__title">{{ e.title }}</span>
+    <span class="album-tile__title"><span class="sr-only">Play </span>{{ e.title }}</span>
     <span class="album-tile__sub">{{ e.sub }} · Single</span>
   </button>
   {% endif %}

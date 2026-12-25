@@ -46,7 +46,7 @@
 
   <div class="job-row__actions">
     {% if job.state == 'done' and job.track_ref.status == 'available' %}
-    <button type="button" class="play-btn" data-id="{{ job.track_ref.internal_id }}" data-title="{{ job.track_ref.title }}"
+    <button type="button" class="play-btn" data-id="{{ job.track_ref.internal_id }}" data-title="{{ job.track_ref.title }}" data-artist="{{ job.track_ref.artist or '' }}"
             aria-label="Play {{ job.track_ref.title }}"
             onclick="playTrack('{{ job.track_ref.internal_id }}', this.dataset.title)">▶</button>
     {% endif %}

@@ -85,6 +85,7 @@
         hx-target="#playlist-preview"
         hx-swap="innerHTML"
         hx-indicator="#resolve-spinner"
+        data-feedback-working="Loading playlist…" data-feedback-success="Playlist loaded."
         {% if playlist_url %}hx-trigger="load"{% endif %}>
     {{ search_field('playlist-url', 'url', 'Playlist link', 'YouTube or Spotify playlist link', playlist_url|default(''),
                     type='url', spinner='resolve-spinner', submit_label='Preview', required=true) }}
@@ -93,7 +94,7 @@
     {% endif %}
   </form>
 
-  <div id="playlist-preview" style="margin-top:12px"></div>
+  <div id="playlist-preview"></div>
 
   {% if imports %}
   <div style="margin-top:20px">
@@ -185,6 +186,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/search.js?v=20261225-music"></script>
+<script src="/static/search.js?v=20261225-editor"></script>
 <script src="/static/discography.js?v=20261225-music"></script>
 {% endblock %}
