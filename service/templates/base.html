@@ -36,7 +36,9 @@
   <link rel="stylesheet" href="/static/app.css?v=20261225-player">
   <title>{% block title %}Audioreap{% endblock %}</title>
 </head>
-<body>
+{# htmx would copy the whole page before every change of address, and load all pictures in the
+   copy, although it keeps none (historyCacheSize 0). #}
+<body hx-history="false">
 {# The bar says where you are and holds what you can do there; the pages have no
    heading of their own. Small screens navigate with the tab bar below instead. #}
 <header id="app-bar">
@@ -173,7 +175,7 @@
 <audio id="audio-el" preload="none"></audio>
 
 <script src="/static/htmx.min.js"></script>
-<script src="/static/pages.js?v=20261225-player"></script>
+<script src="/static/pages.js?v=20261226-covers"></script>
 <script src="/static/app.js?v=20261225-player"></script>
 {# The Android shell's web half — inert in a browser. Loaded before the theme
    controller below, which announces its resolved theme to it. #}

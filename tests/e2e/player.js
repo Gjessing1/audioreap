@@ -14,12 +14,15 @@ const ok = (name, passed, got) => {
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
   let requests = [], d, m;
+  const unanswered = new Map();
   const open = async (options) => {
     const page = await (await browser.newContext(options)).newPage();
     page.setDefaultTimeout(6000);
     page.on('pageerror', (e) => ok('no page error', false, e.message));
     page.on('response', (r) => { if (r.status() >= 500) ok('no server error', false, r.url()); });
     page.on('request', (r) => requests.push(r.method() + ' ' + new URL(r.url()).pathname));
+    page.on('request', (r) => unanswered.set(r, Date.now()));
+    ['requestfinished', 'requestfailed'].forEach((name) => page.on(name, (r) => unanswered.delete(r)));
     return page;
   };
   // What was going on when something didn't come: a timeout alone says nothing about why.
@@ -29,7 +32,7 @@ const ok = (name, passed, got) => {
     said: document.getElementById('feedback-stack').innerText });
   const step = async (name, run) => {
     try { await run(); } catch (e) {
-      ok(name + ' (threw)', false, [e.message.split('\n').slice(0, 8).join(' | '), (e.stack.match(/player\.js:\d+/g) || []).slice(0, 3), requests.slice(-10), await (name === 'phone' ? m : d).evaluate(scene)]);
+      ok(name + ' (threw)', false, [e.message.split('\n').slice(0, 8).join(' | '), (e.stack.match(/player\.js:\d+/g) || []).slice(0, 3), requests.slice(-10), [...unanswered].map(([r, since]) => `${new URL(r.url()).pathname} unanswered for ${Date.now() - since} ms`), await (name === 'phone' ? m : d).evaluate(scene)]);
     }
   };
   const shot = async (page, name) => { if (SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
@@ -94,6 +97,30 @@ const ok = (name, passed, got) => {
     await go(d, top('/settings'), '/settings');
     await d.goBack(); await d.waitForURL('**q=homog**'); await d.waitForSelector('#library-form'); await settle(d);
     ok('a search is still there on the way back', await d.inputValue('#library-form input[type=search]') === 'homog' && await playing(d));
+  });
+  await step('covers of a page that was left', async () => {
+    const fresh = await open({ viewport: { width: 1280, height: 860 } });   // with none of them in its cache
+    const covers = () => [...unanswered.keys()].filter((r) => r.frame().page() === fresh && r.url().includes('/cover-art')).length;
+    await play(fresh);
+    let release; const held = new Promise((done) => { release = done; });
+    await fresh.route('**/cover-art*', async (r) => { await held; await r.abort().catch(() => {}); });
+    await go(fresh, top('/library'), '/library'); await go(fresh, 'main a[href="/library/albums"]', '/library/albums'); await fresh.waitForTimeout(300);
+    const before = covers();
+    await fresh.fill('#library-form input[type=search]', 'homog'); await fresh.waitForURL('**q=homog**'); await settle(fresh); await fresh.waitForTimeout(300);
+    ok('nor are those of a list that was replaced', before > 5 && covers() < 5, [before, covers()]);
+    await go(fresh, top('/settings'), '/settings'); await fresh.waitForTimeout(300);
+    ok('they are not waited for', covers() === 0 && await playing(fresh), covers());
+    release(); await fresh.context().close();
+  });
+  await step('a search that is answered too late', async () => {
+    await go(d, top('/library'), '/library'); await go(d, 'main a[href="/library/albums"]', '/library/albums');
+    let answered = 0;
+    await d.route('**/library/albums/list*', async (r) => { await new Promise((done) => setTimeout(done, 900)); await r.continue().catch(() => {}); answered++; });
+    const asking = d.waitForRequest('**/library/albums/list*');
+    await d.fill('#library-form input[type=search]', 'homog'); await asking;
+    await go(d, top('/settings'), '/settings'); await d.waitForTimeout(1300);
+    ok('it leaves the next page and its address alone', answered > 0 && new URL(d.url()).pathname === '/settings' && await heading(d) === 'Settings' && await playing(d), [answered, d.url()]);
+    await d.unroute('**/library/albums/list*');
   });
   await step('the editor and selecting', async () => {
     await go(d, top('/library'), '/library'); await go(d, 'main a[href^="/library/browse"]', '/library/browse**');

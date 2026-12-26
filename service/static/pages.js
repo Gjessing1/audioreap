@@ -45,6 +45,13 @@
     (el) => el.getAttribute('href') || el.getAttribute('src')).join();
   const scrolled = new Map();
 
+  /* A picture that is taken off the page is loaded all the same. There are six connections
+     to the server, so what comes next would wait for all the covers nobody will see. */
+  const giveUp = (img) => { if (!img.complete) img.removeAttribute('src'); };
+  document.addEventListener('htmx:beforeCleanupElement', (event) => {
+    if (event.target.tagName === 'IMG') giveUp(event.target);
+  });
+
   async function run(old) {
     const script = document.createElement('script');
     if (!old.src) {
@@ -55,12 +62,25 @@
     await new Promise((resolve, reject) => {
       script.onload = resolve;
       script.onerror = () => reject(new Error('script not loaded'));
+      script.fetchPriority = 'high';   // the page waits for it, and not for its covers
       script.src = old.getAttribute('src');
       old.replaceWith(script);
     });
   }
 
+  /* What the page has asked for and not been told yet. An answer that comes after it was left
+     would still change the address, to that of a page that isn't shown. What saves something
+     isn't among them: that goes on, and says how it went. */
+  let asked = [];
+  document.addEventListener('htmx:beforeSend', (event) => {
+    const { elt, xhr, requestConfig } = event.detail;
+    asked = asked.filter((other) => other.readyState !== XMLHttpRequest.DONE);
+    if (requestConfig.verb === 'get' && elt.closest('main')) asked.push(xhr);
+  });
+
   function leave() {
+    asked.forEach((xhr) => xhr.abort());
+    asked = [];
     life.abort();
     life = new AbortController();
     window.audioreapReady = false;
@@ -85,7 +105,9 @@
       link.toggleAttribute('aria-current', same.hasAttribute('aria-current'));
       if (same.hasAttribute('aria-current')) link.setAttribute('aria-current', 'page');
     });
-    document.querySelector('main').replaceWith(next.querySelector('main'));
+    const main = document.querySelector('main');
+    main.querySelectorAll('img').forEach(giveUp);
+    main.replaceWith(next.querySelector('main'));
     document.getElementById('page-scripts').replaceWith(next.getElementById('page-scripts'));
   }
 

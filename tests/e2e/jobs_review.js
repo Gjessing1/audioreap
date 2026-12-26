@@ -162,7 +162,7 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     ok('what waits for its track list is active, what failed is not', await d.locator('#album-demo-fetching').count() === 1 && await d.locator('#album-demo-lost, #album-demo-long').count() === 0);
     ok('list poll follows the tab', (await d.getAttribute('#job-list', 'hx-get')).includes('view=active'));
     await d.goBack(); await d.waitForSelector('[data-jobs-view="review"]'); await d.waitForSelector('.review-detail');
-    await d.click('[data-origin-menu] summary'); await d.click('#jobs-origin-jellysonic'); await d.waitForTimeout(400);
+    await d.click('[data-origin-menu] summary'); await d.click('#jobs-origin-jellysonic'); await d.waitForSelector('#job-list .chip--remove');
     ok('origin filter', await d.locator('#album-demo-long').count() === 1 && await d.locator('#job-demo-flagged').count() === 0);
     ok('the filter can be taken off in the list', await d.locator('#job-list .chip--remove').count() === 1);
     await d.click('[data-origin-menu] summary'); await d.click('#jobs-origin-all'); await d.waitForTimeout(400);
