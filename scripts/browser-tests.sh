@@ -20,15 +20,17 @@ if [ ${#suites[@]} -eq 0 ]; then
   suites=(accessibility editor:editor editor:rest player jobs_review find settings library:lists library:pages library:health library:phone)
 fi
 
-export RUN="audioreap-e2e-$$"
+# Every image is this run's own. CI builds on the same Docker as the developer, and a name
+# they share means that one of them tests with the other's tests.
+export RUN="audioreap-e2e-$$-$RANDOM"
 export SHOTS="${SHOTS:-}"
 server_image="$RUN-server"
-browser_image="audioreap-e2e-browser"
+browser_image="$RUN-browser"
 export server_image browser_image
 
 cleanup() {
   docker ps -aq --filter "label=audioreap-e2e=$RUN" | xargs -r docker rm -f >/dev/null 2>&1 || true
-  docker rmi "$server_image" "$RUN-api" >/dev/null 2>&1 || true
+  docker rmi "$server_image" "$browser_image" "$RUN-api" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -38,6 +40,7 @@ if [ -z "${API_IMAGE:-}" ]; then
 fi
 docker build --quiet -f tests/e2e/Dockerfile --target server --build-arg "API_IMAGE=$API_IMAGE" -t "$server_image" tests >/dev/null
 docker build --quiet -f tests/e2e/Dockerfile --target browser -t "$browser_image" tests >/dev/null
+docker tag "$browser_image" audioreap-e2e-browser   # for driving a page by hand; nothing here uses it
 
 attempt() {   # suite, part, container name
   docker run -d --rm --label "audioreap-e2e=$RUN" --name "$3" "$server_image" >/dev/null
