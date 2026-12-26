@@ -1,153 +1,179 @@
-"""Adaptive, cluster-wide rate gate for yt-dlp / YouTube access.
+"""How fast we may fetch from YouTube, and when to stay away: one gate for every worker.
 
-The goal is a *slow, steady stream* of downloads that stays under YouTube's rate
-limit rather than bursting all queued jobs at once and tripping HTTP 429. State
-lives in Redis so it is shared across the worker's concurrent slots (and any
-future extra workers):
+Being blocked is worse than being slow, so the gate does three things:
 
-  ar:rl:next      — epoch seconds; the earliest the next download may start
-  ar:rl:interval  — current spacing between download starts (adaptive)
-  ar:rl:cooldown  — epoch seconds; a hard "everyone pause until" set after a 429
+  • spaces out the starts of downloads, a little irregularly, whatever is in the queue;
+  • stops *everything* the moment YouTube refuses one download (see ``states.refusal_kind``),
+    and starts again with a single one;
+  • stays away longer each time that wasn't enough.
 
-Reservation is a single atomic Lua step so two slots can't claim the same slot:
-each caller reads ``next``, clamps it to ``max(now, cooldown)``, and writes back
-``start + interval`` for the next caller. The caller then waits until ``start``.
+A refusal is a "throttle" (HTTP 429 or 403: minutes) or a "block" (the "not a bot" check:
+an hour, then two, then four…). State lives in Redis, shared by worker and web app:
 
-Adaptation (AIMD-style, converges near the acceptable rate without manual tuning):
-  • penalize() — on a 429: multiply the interval (capped) and set a cooldown.
-  • reward()   — on a clean success: ease the interval back toward the minimum.
+  ar:rl:next            epoch seconds; the earliest the next download may start
+  ar:rl:interval        spacing between starts; grows on a refusal, shrinks on success
+  ar:rl:cooldown        epoch seconds; nothing is fetched before this
+  ar:rl:strikes:<kind>  pauses in a row; decides how long the next one is
+
+Each step is one Lua script, so that two workers can't claim the same slot.
 """
 from __future__ import annotations
 
 import logging
+import random
 import time
+
+from service.acquisition.states import RefusalKind, refusal_kind
 
 logger = logging.getLogger(__name__)
 
 _K_NEXT = "ar:rl:next"
 _K_INTERVAL = "ar:rl:interval"
 _K_COOLDOWN = "ar:rl:cooldown"
+_K_STRIKES = "ar:rl:strikes:"
 
-# Multiplicative back-off on a 429, multiplicative ease-off on success.
 _BACKOFF_FACTOR = 1.5
 _RECOVER_FACTOR = 0.9
-# Keys self-expire so a long idle period resets the gate to defaults.
-_TTL = 3600
+# Downloads at exactly equal intervals look like what they are.
+_JITTER = (0.7, 1.4)
+# The longest pause of each kind, however often it was refused.
+_LONGEST_PAUSE = {"throttle": 3600.0, "block": 24 * 3600.0}
+# Must outlast the longest pause; after two days without downloads we start afresh.
+_TTL = 48 * 3600
 
-# Atomically reserve the next download slot. Returns {start_epoch, cooldown_flag}.
+# Claim the next slot: returns its start.
 _RESERVE_LUA = """
 local now = tonumber(ARGV[1])
+local interval = tonumber(redis.call('GET', KEYS[2]) or ARGV[2])
 local base = tonumber(ARGV[2])
-local interval = tonumber(redis.call('GET', KEYS[2]))
-if not interval then interval = base end
-local cooldown = tonumber(redis.call('GET', KEYS[3]))
-if not cooldown then cooldown = 0 end
-local nxt = tonumber(redis.call('GET', KEYS[1]))
-if not nxt then nxt = 0 end
-local start = now
-if nxt > start then start = nxt end
-if cooldown > start then start = cooldown end
--- Flag as cooldown whenever we're still inside the 429 penalty window, so the
--- UI shows "paused after a rate-limit" rather than ordinary pacing.
-local cd_flag = 0
-if cooldown > now then cd_flag = 1 end
-redis.call('SET', KEYS[1], start + interval, 'EX', ARGV[3])
-return {tostring(start), tostring(cd_flag)}
+if interval < base then interval = base end
+local start = math.max(now, tonumber(redis.call('GET', KEYS[1]) or 0),
+                       tonumber(redis.call('GET', KEYS[3]) or 0))
+redis.call('SET', KEYS[1], string.format('%.3f', start + interval * tonumber(ARGV[3])), 'EX', ARGV[4])
+return string.format('%.3f', start)
 """
 
-# Grow the interval and arm a cooldown after a 429.
+# Arm the pause and widen the spacing: returns the pause in seconds. A refusal during a pause
+# is a download that was already under way, so it is no new strike.
 _PENALIZE_LUA = """
 local now = tonumber(ARGV[1])
-local factor = tonumber(ARGV[2])
-local base = tonumber(ARGV[3])
-local maxi = tonumber(ARGV[4])
-local cd = tonumber(ARGV[5])
-local ttl = tonumber(ARGV[6])
-local interval = tonumber(redis.call('GET', KEYS[2]))
-if not interval then interval = base end
-interval = interval * factor
-if interval > maxi then interval = maxi end
-redis.call('SET', KEYS[2], interval, 'EX', ttl)
-local until_ = now + cd
-redis.call('SET', KEYS[3], until_, 'EX', math.ceil(cd) + 10)
-local nxt = tonumber(redis.call('GET', KEYS[1]))
-if not nxt then nxt = 0 end
-if until_ > nxt then redis.call('SET', KEYS[1], until_, 'EX', ttl) end
-return tostring(interval)
+local first = tonumber(ARGV[5])
+local ttl = tonumber(ARGV[7])
+local interval = tonumber(redis.call('GET', KEYS[2]) or ARGV[3])
+interval = math.min(interval * tonumber(ARGV[2]), tonumber(ARGV[4]))
+redis.call('SET', KEYS[2], tostring(interval), 'EX', ttl)
+local cooldown = tonumber(redis.call('GET', KEYS[3]) or 0)
+local strikes = tonumber(redis.call('GET', KEYS[4]) or 0)
+if cooldown <= now or strikes == 0 then
+  strikes = strikes + 1
+  redis.call('SET', KEYS[4], strikes, 'EX', ttl)
+end
+local pause = math.min(first * 2 ^ math.min(strikes - 1, 20), math.max(first, tonumber(ARGV[6])))
+local till = math.max(cooldown, now + pause)
+redis.call('SET', KEYS[3], string.format('%.3f', till), 'EX', ttl)
+if till > tonumber(redis.call('GET', KEYS[1]) or 0) then
+  redis.call('SET', KEYS[1], string.format('%.3f', till), 'EX', ttl)
+end
+return string.format('%.3f', till - now)
 """
 
-# Ease the interval back toward the floor after a clean success.
-_RECOVER_LUA = """
+# A download went well: ease the spacing back, and forget one throttle. Blocks are only
+# forgotten with time: one that went well right after a block says little.
+_REWARD_LUA = """
 local base = tonumber(ARGV[1])
-local factor = tonumber(ARGV[2])
-local ttl = tonumber(ARGV[3])
-local interval = tonumber(redis.call('GET', KEYS[1]))
-if not interval then return tostring(base) end
-interval = interval * factor
-if interval < base then interval = base end
-redis.call('SET', KEYS[1], interval, 'EX', ttl)
-return tostring(interval)
+local interval = tonumber(redis.call('GET', KEYS[1]) or 0)
+if interval > 0 then
+  redis.call('SET', KEYS[1], tostring(math.max(interval * tonumber(ARGV[2]), base)), 'EX', ARGV[3])
+end
+if tonumber(redis.call('GET', KEYS[2]) or 0) > 0 then redis.call('DECR', KEYS[2]) end
+return 1
 """
 
 
 class YtdlpRateGate:
-    """Cluster-wide pacing gate backed by Redis.
+    """The gate. ``redis`` is any redis.asyncio client (arq's ``ArqRedis`` works).
 
-    ``redis`` is any redis.asyncio-compatible client (arq's ``ArqRedis`` works).
+    Without Redis it lets everything through: no queue runs without it either.
     """
 
     def __init__(self, redis: object, settings: object) -> None:
         self._redis = redis
-        self._base = float(getattr(settings, "ytdlp_min_download_interval_seconds", 5.0))
-        self._max = float(getattr(settings, "ytdlp_max_download_interval_seconds", 45.0))
-        self._cooldown = float(getattr(settings, "ytdlp_rate_cooldown_seconds", 120.0))
+        self._base = float(getattr(settings, "ytdlp_min_download_interval_seconds", 30.0))
+        self._max = float(getattr(settings, "ytdlp_max_download_interval_seconds", 300.0))
+        self._first_pause: dict[RefusalKind, float] = {
+            "throttle": float(getattr(settings, "ytdlp_rate_cooldown_seconds", 600.0)),
+            "block": float(getattr(settings, "ytdlp_block_cooldown_seconds", 3600.0)),
+        }
 
-    async def reserve(self) -> tuple[float, bool]:
-        """Claim the next slot. Returns (start_epoch, is_cooldown).
-
-        The caller should wait until ``start_epoch`` before downloading. Falls back
-        to "start now" if Redis is unavailable so a broker hiccup never wedges jobs.
-        """
+    async def reserve(self) -> float:
+        """Claim the next slot: the time (epoch seconds) at which the download may start."""
         try:
-            res = await self._redis.eval(
+            return float(_decode(await self._redis.eval(  # type: ignore[attr-defined]
                 _RESERVE_LUA, 3, _K_NEXT, _K_INTERVAL, _K_COOLDOWN,
-                str(time.time()), str(self._base), str(_TTL),
-            )
-            start = float(_decode(res[0]))
-            cd_flag = _decode(res[1]) == "1"
-            return start, cd_flag
+                str(time.time()), str(self._base), str(random.uniform(*_JITTER)), str(_TTL),
+            )))
         except Exception as exc:
-            logger.debug("Rate gate reserve failed (proceeding now): %s", exc)
-            return time.time(), False
+            logger.warning("Rate gate: no slot from Redis, going ahead: %s", exc)
+            return time.time()
 
-    async def penalize(self) -> None:
-        """Back off after a 429: grow the interval and arm a cooldown for all jobs."""
+    async def paused_until(self) -> float:
+        """When the current pause ends (epoch seconds); 0 when there is none."""
         try:
-            new_interval = await self._redis.eval(
-                _PENALIZE_LUA, 3, _K_NEXT, _K_INTERVAL, _K_COOLDOWN,
-                str(time.time()), str(_BACKOFF_FACTOR), str(self._base),
-                str(self._max), str(self._cooldown), str(_TTL),
-            )
-            logger.warning(
-                "yt-dlp 429 — backing off: interval now %ss, %ss cooldown",
-                _decode(new_interval), int(self._cooldown),
-            )
+            until = float(_decode(await self._redis.get(_K_COOLDOWN) or 0))  # type: ignore[attr-defined]
         except Exception as exc:
-            logger.debug("Rate gate penalize failed: %s", exc)
+            logger.debug("Rate gate: pause unknown: %s", exc)
+            return 0.0
+        return until if until > time.time() else 0.0
+
+    async def penalize(self, kind: RefusalKind = "throttle") -> None:
+        """YouTube refused: nobody fetches anything for a while."""
+        try:
+            pause = await self._redis.eval(  # type: ignore[attr-defined]
+                _PENALIZE_LUA, 4, _K_NEXT, _K_INTERVAL, _K_COOLDOWN, _K_STRIKES + kind,
+                str(time.time()), str(_BACKOFF_FACTOR), str(self._base), str(self._max),
+                str(self._first_pause[kind]), str(_LONGEST_PAUSE[kind]), str(_TTL),
+            )
+            logger.warning("YouTube refused (%s): nothing is fetched for %.0f s", kind, float(_decode(pause)))
+        except Exception as exc:
+            logger.warning("Rate gate: could not pause after a refusal: %s", exc)
 
     async def reward(self) -> None:
-        """Ease the interval back toward the minimum after a clean download."""
+        """A download went well."""
         try:
-            await self._redis.eval(
-                _RECOVER_LUA, 1, _K_INTERVAL,
+            await self._redis.eval(  # type: ignore[attr-defined]
+                _REWARD_LUA, 2, _K_INTERVAL, _K_STRIKES + "throttle",
                 str(self._base), str(_RECOVER_FACTOR), str(_TTL),
             )
         except Exception as exc:
             logger.debug("Rate gate reward failed: %s", exc)
 
 
+async def youtube_paused(refused: Exception | None = None) -> bool:
+    """For the web app: is YouTube to be left alone now? ``refused`` is what went wrong with
+    a request made from there; a refusal pauses the downloads as well."""
+    import redis.asyncio as aioredis
+
+    from service.config import settings
+
+    if not settings.ytdlp_rate_limit_enabled:
+        return False
+    kind = refusal_kind(str(refused)) if refused else None
+    if refused and not kind:
+        return False
+    try:
+        client = aioredis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
+        try:
+            gate = YtdlpRateGate(client, settings)
+            if kind:
+                await gate.penalize(kind)
+            return bool(await gate.paused_until())
+        finally:
+            await client.aclose()
+    except Exception as exc:
+        logger.debug("rate gate not reachable: %s", exc)
+        return False
+
+
 def _decode(v: object) -> str:
-    """Redis Lua returns bytes (or str under decode_responses); normalise to str."""
-    if isinstance(v, bytes):
-        return v.decode()
-    return str(v)
+    """Redis answers in bytes, or in str under decode_responses."""
+    return v.decode() if isinstance(v, bytes) else str(v)

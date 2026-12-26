@@ -18,9 +18,23 @@ _STUCK_CUTOFF_MINUTES = 15
 # "waiting" row whose updated_at has gone stale is an orphan: the worker that owned
 # it restarted/died mid-park (e.g. a deploy), leaving a frozen "starting in ~5s"
 # card that nothing else clears. Recover these on a much shorter clock than the
-# generic stuck states — there is no legitimate reason for a live wait to stop
-# heartbeating for minutes, even across the 120s back-off cooldown.
+# generic stuck states. A longer wait isn't held by a worker: the job goes back to arq
+# until its time has come, and _recover_stuck_jobs leaves those alone.
 _WAITING_CUTOFF_MINUTES = 3
+
+
+async def _still_pending(redis: object | None) -> set[str] | None:
+    """The jobs arq will still run by itself; None when Redis can't say."""
+    from service.acquisition.queue import arq_pool, queued_job_ids
+
+    try:
+        if redis is not None:
+            return await queued_job_ids(redis)
+        async with arq_pool() as pool:
+            return await queued_job_ids(pool)
+    except Exception as exc:
+        logger.warning("Queue not readable, leaving waiting jobs alone: %s", exc)
+        return None
 
 
 async def _recover_stuck_jobs(
@@ -44,6 +58,7 @@ async def _recover_stuck_jobs(
     waiting_cutoff = now - timedelta(minutes=_WAITING_CUTOFF_MINUTES)
     # (job_id, provider, provider_ref, candidate_json, delay_seconds)
     requeue: list[tuple[str, str, str, str, int]] = []
+    pending = await _still_pending(redis)
     async with session_factory() as session, session.begin():
         rows = (await session.execute(
             select(AcquisitionJobRow).where(
@@ -61,6 +76,9 @@ async def _recover_stuck_jobs(
         )).scalars().all()
         for row in rows:
             was_state = row.state
+            # Not stuck, only not its turn yet. A second copy would download it twice.
+            if was_state in ("queued", "waiting") and (pending is None or row.id in pending):
+                continue
             cutoff_min = _WAITING_CUTOFF_MINUTES if was_state == "waiting" else _STUCK_CUTOFF_MINUTES
             logger.warning("Resetting stuck job %s (was %s, idle since %s)", row.id, was_state, row.updated_at)
 
@@ -345,9 +363,8 @@ class WorkerSettings:
     # Redis load (the zrangebyscore busy-poll). Job pickup latency rises to at
     # most this many seconds, which is irrelevant for downloads.
     poll_delay = settings.worker_poll_delay_seconds
-    # A download job may now park in the rate gate's "waiting" state (up to a
-    # ~120s 429 cooldown) before the download itself runs, so the arq default of
-    # 300s would prematurely abort a paced job. Give jobs ample headroom.
+    # arq's default of 300 s is too short: a job waits for its slot first (up to
+    # jobs._LONGEST_HELD_WAIT), and an album's sources are searched for one by one.
     job_timeout = 1800
     on_startup = startup
     on_shutdown = shutdown

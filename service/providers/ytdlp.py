@@ -116,9 +116,9 @@ def active_cookies_file() -> str | None:
 def _youtube_auth_opts() -> dict[str, object]:
     """Optional yt-dlp auth so requests look logged-in (cookies / PO-token).
 
-    All blank by default → anonymous access (the adaptive rate gate normally keeps
-    us under the limit without credentials). Set the env vars only if logged-out
-    429s persist. Returns {} when nothing is configured.
+    All blank by default → anonymous access. For age-restricted videos, not against
+    blocks: those are the rate gate's to avoid, and signed in they can cost the account.
+    Returns {} when nothing is configured.
     """
     from service.config import settings
 
@@ -723,7 +723,20 @@ def source_title_hints(video_title: str) -> list[dict[str, str]]:
     return hints
 
 
-def _yt_search_entries(query: str, n_candidates: int) -> list[dict]:
+class YouTubeRefusedError(Exception):
+    """YouTube is turning us away (states.refusal_kind): stop asking."""
+
+
+def _search_failed(query: str, exc: Exception, raise_refused: bool) -> list[dict]:
+    from service.acquisition.states import refusal_kind
+
+    logger.warning("YouTube search failed for %r: %s", query, exc)
+    if raise_refused and refusal_kind(str(exc)):
+        raise YouTubeRefusedError(str(exc)) from exc
+    return []
+
+
+def _yt_search_entries(query: str, n_candidates: int, raise_refused: bool = False) -> list[dict]:
     """Run a flat YouTube search and return the raw entry dicts.
 
     Plain ``ytsearch`` is the primary pool: its flat entries carry the signals the
@@ -737,11 +750,11 @@ def _yt_search_entries(query: str, n_candidates: int) -> list[dict]:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(f"ytsearch{n_candidates}:{query}", download=False)
         return [e for e in ((info or {}).get("entries") or []) if e]
-    except Exception:
-        return []
+    except Exception as exc:
+        return _search_failed(query, exc, raise_refused)
 
 
-def _yt_music_search_entries(query: str, n_candidates: int) -> list[dict]:
+def _yt_music_search_entries(query: str, n_candidates: int, raise_refused: bool = False) -> list[dict]:
     """Flat YouTube Music search via the music.youtube.com search URL.
 
     yt-dlp has **no** ``ytmsearch`` prefix — only the search-URL extractor reaches
@@ -764,8 +777,8 @@ def _yt_music_search_entries(query: str, n_candidates: int) -> list[dict]:
             if e and e.get("title") and len(str(e.get("id") or "")) == 11
         ]
         return entries[:n_candidates]
-    except Exception:
-        return []
+    except Exception as exc:
+        return _search_failed(query, exc, raise_refused)
 
 
 def score_yt_candidate(
@@ -906,12 +919,15 @@ def yt_search_best(
     prefer_ytm: bool = True,
     prefer_explicit: bool = True,
     exclude_ids: set[str] | None = None,
+    raise_refused: bool = False,
 ) -> tuple[str, float]:
     """Search for the best-matching studio version on YouTube (Music).
 
     Scores up to n_candidates results with `score_yt_candidate` and returns
     (url, score). Score < 0.35 = no match. ``exclude_ids`` drops candidates by
     video id — used to pick the next-best source after one age-gates or fails.
+    ``raise_refused`` raises YouTubeRefusedError when YouTube turns us away, for a caller
+    with more searches to do; otherwise that is no result, like any other failure.
 
     Retrieval breadth matters more than score precision here: a wrong pick is usually a
     *missing* correct candidate, so we pull a wide pool (default 10) and let the
@@ -925,7 +941,7 @@ def yt_search_best(
     # right — so scoring gets the same cleaned title the query was built from.
     title = normalize_search_title(title)
     query = f"{artist} {title}"
-    entries = _yt_search_entries(query, n_candidates)
+    entries = _yt_search_entries(query, n_candidates, raise_refused)
     excluded = exclude_ids or set()
 
     best_url = ""
@@ -942,7 +958,7 @@ def yt_search_best(
             best_url = _entry_url(entry)
 
     if prefer_ytm and best_score < _YTM_RESCUE_SCORE:
-        for entry in _yt_music_search_entries(query, n_candidates):
+        for entry in _yt_music_search_entries(query, n_candidates, raise_refused):
             eid = str(entry.get("id") or "")
             if eid in seen_ids or eid in excluded:
                 continue

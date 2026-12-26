@@ -1,7 +1,6 @@
 """Playlist import: resolve Spotify/YouTube playlists, batch acquire."""
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -417,11 +416,11 @@ async def _resolve_spotify_playlist(url: str) -> tuple[str, str, list[TrackCandi
         duration_s = int(duration_ms) // 1000 if duration_ms else None
 
         search_q = f"{artist} {title}"
-        yt_url = await asyncio.to_thread(_yt_search_one, search_q)
-
         candidates.append(TrackCandidate(
             provider="ytdlp",
-            provider_ref=yt_url or f"ytsearch1:{search_q}",
+            # Looked up when it is downloaded, at the pace of the rate gate. One search per
+            # track here, all at once, would be the quickest way to get blocked.
+            provider_ref=f"ytsearch1:{search_q}",
             title=title,
             artist=artist,
             album=album,
@@ -549,15 +548,3 @@ async def _spotify_client_token() -> str:
         )
         r.raise_for_status()
     return str(r.json()["access_token"])
-
-
-def _yt_search_one(query: str) -> str:
-    import yt_dlp
-    opts = {"quiet": True, "no_warnings": True, "extract_flat": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(f"ytsearch1:{query}", download=False)
-    if info and info.get("entries"):
-        entry = info["entries"][0]
-        vid_id = entry.get("id") or ""
-        return str(entry.get("url") or f"https://www.youtube.com/watch?v={vid_id}")
-    return f"ytsearch1:{query}"

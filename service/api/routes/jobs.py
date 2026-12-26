@@ -19,7 +19,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from service.acquisition.album_status import STALLED_AFTER
-from service.acquisition.queue import arq_pool, enqueue_acquire_track
+from service.acquisition.queue import arq_pool, drop_queued, enqueue_acquire_track
 from service.api.comparison import compare_recordings, format_length
 from service.api.review_reasons import explain
 from service.api.routes.artwork import _fetch_user_art
@@ -1107,7 +1107,7 @@ async def cancel_row(session: AsyncSession, row: AcquisitionJobRow) -> None:
     """Cancel a job that has not finished. The worker drops it at its next step."""
     try:
         async with arq_pool() as redis:
-            await redis.zrem("arq:queue", f"acquire:{row.id}")
+            await drop_queued(redis, row.id)
     except Exception as exc:
         logger.debug("best-effort dequeue failed: %s", exc)
 

@@ -453,6 +453,11 @@ async def preview_audio(ref: str = Query(...)) -> Response:
     """Return a redirect to the direct audio stream URL for a provider ref."""
     from fastapi.responses import RedirectResponse
 
+    from service.acquisition.ratelimit import youtube_paused
+
+    if await youtube_paused():
+        raise HTTPException(503, "YouTube is refusing downloads for now. Try again later.")
+
     def _extract() -> str:
         import yt_dlp
 
@@ -469,6 +474,7 @@ async def preview_audio(ref: str = Query(...)) -> Response:
     try:
         direct_url = await asyncio.to_thread(_extract)
     except Exception as exc:
+        await youtube_paused(refused=exc)
         raise HTTPException(502, f"Preview extraction failed: {exc}") from exc
 
     return RedirectResponse(direct_url, status_code=307)

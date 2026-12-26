@@ -71,6 +71,30 @@ async def running_concurrency() -> int | None:
         return None
 
 
+async def queued_job_ids(redis) -> set[str]:
+    """Download jobs that arq still has ahead of it: due later, or waiting for a free worker.
+    One that a worker had started is not among them."""
+    from arq.constants import default_queue_name, in_progress_key_prefix
+
+    keys = [k.decode() if isinstance(k, bytes) else k
+            for k in await redis.zrange(default_queue_name, 0, -1)]
+    keys = [k for k in keys if k.startswith("acquire:")]
+    return {k.split(":")[1] for k in keys if not await redis.exists(in_progress_key_prefix + k)}
+
+
+async def drop_queued(redis, job_id: str) -> None:
+    """Take every waiting attempt at a job out of the queue, so that it can't run twice."""
+    from arq.constants import default_queue_name
+
+    try:
+        for key in await redis.zrange(default_queue_name, 0, -1):
+            name = key.decode() if isinstance(key, bytes) else key
+            if name == f"acquire:{job_id}" or name.startswith(f"acquire:{job_id}:"):
+                await redis.zrem(default_queue_name, key)
+    except Exception as exc:
+        logger.debug("best-effort dequeue failed: %s", exc)
+
+
 async def enqueue_acquire_track(
     redis,
     job_id: str,
@@ -87,6 +111,7 @@ async def enqueue_acquire_track(
     """
     arq_job_id = f"acquire:{job_id}"
     if unique_retry:
+        await drop_queued(redis, job_id)
         arq_job_id += f":{uuid.uuid4().hex[:8]}"
     await redis.enqueue_job(
         "acquire_track",

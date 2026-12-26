@@ -90,16 +90,18 @@ class Settings(BaseSettings):
     # .lrc sidecar next to each track on approval. Navidrome reads these natively.
     lyrics_enabled: bool = True
 
-    # yt-dlp rate limiting — pace downloads to a slow, steady stream that stays
-    # *under* YouTube's rate limit rather than bursting into a 429. Adaptive: the
-    # interval grows after a 429 and relaxes back toward the minimum on success.
+    # How fast to fetch from YouTube (acquisition/ratelimit.py). Slow on purpose: an album at
+    # one track every 6 s was enough for the "not a bot" check (2026-12-26). The spacing grows
+    # and everything pauses when YouTube refuses; each new pause is twice as long. The address
+    # we do this from hardly ever changes, so a ban would stay.
     ytdlp_rate_limit_enabled: bool = True
-    ytdlp_min_download_interval_seconds: float = 5.0   # steady spacing between download starts
-    ytdlp_max_download_interval_seconds: float = 45.0  # cap the interval may back off to
-    ytdlp_rate_cooldown_seconds: float = 120.0         # hard pause after a 429 is seen
+    ytdlp_min_download_interval_seconds: float = 30.0   # between the starts of two downloads
+    ytdlp_max_download_interval_seconds: float = 300.0  # the most that spacing may grow to
+    ytdlp_rate_cooldown_seconds: float = 600.0          # first pause after HTTP 429 or 403
+    ytdlp_block_cooldown_seconds: float = 3600.0        # first pause after the bot check
 
-    # Optional YouTube auth — only needed if logged-out 429s persist (the adaptive
-    # gate normally keeps us under the limit without it). These make yt-dlp's
+    # Optional YouTube auth, for age-restricted videos. No way around a block: YouTube then
+    # knows whose downloads they are, and can suspend the account. These make yt-dlp's
     # requests look authenticated. All blank by default = anonymous access.
     ytdlp_cookies_file: str = ""     # path to a Netscape cookies.txt mounted into the container
     ytdlp_player_client: str = ""    # yt-dlp youtube player_client, comma-sep (e.g. "web_safari,web")

@@ -386,15 +386,20 @@ async def cloud_quality_probe(url: str = "") -> HTMLResponse:
     """
     import html as _html
 
+    from service.acquisition.ratelimit import youtube_paused
     from service.providers.ytdlp import probe_source_quality
 
     url = url.strip()
     if not url.startswith(("http://", "https://")):
         return HTMLResponse('<span class="badge badge-warn" title="Quality probe needs a direct video URL">n/a</span>')
 
+    if await youtube_paused():
+        return HTMLResponse('<span class="badge badge-warn" title="YouTube is refusing requests for now. Try again later">?</span>')
+
     try:
         info = await asyncio.to_thread(probe_source_quality, url, settings.cache_dir)
     except Exception as exc:
+        await youtube_paused(refused=exc)
         logger.debug("Quality probe failed for %s: %s", url, exc)
         info = None
     if not info or not info.get("abr_kbps"):

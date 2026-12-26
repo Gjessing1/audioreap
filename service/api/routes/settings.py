@@ -311,7 +311,8 @@ _READABLE = {
                 "android_app_dir", "private_subdir"),
     "Connections": ("navidrome_url", "redis_url", "db_url"),
     "Download pacing": ("ytdlp_rate_limit_enabled", "ytdlp_min_download_interval_seconds",
-                        "ytdlp_max_download_interval_seconds", "ytdlp_rate_cooldown_seconds"),
+                        "ytdlp_max_download_interval_seconds", "ytdlp_rate_cooldown_seconds",
+                        "ytdlp_block_cooldown_seconds"),
 }
 _SECRET = ("navidrome_user", "navidrome_password", "ui_username", "ui_password", "api_users",
            "acoustid_api_key", "spotify_client_id", "spotify_client_secret",

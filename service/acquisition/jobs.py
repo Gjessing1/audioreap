@@ -3,14 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import random
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from service.acquisition.pipeline import run_acquisition
+from service.acquisition.ratelimit import YtdlpRateGate
+from service.acquisition.states import refusal_kind
 from service.core.models import TrackCandidate
 from service.db.schema import AcquisitionJobRow
 from service.library.maintenance import Run
@@ -177,7 +183,8 @@ async def enrich_track(
     from sqlalchemy.orm import joinedload as _joinedload
 
     from service.config import settings as _settings
-    from service.db.schema import AcquisitionJobRow as _JobRow, Track as _Track
+    from service.db.schema import AcquisitionJobRow as _JobRow
+    from service.db.schema import Track as _Track
     from service.library.cohesion import albumartist_for_existing_file as _albumartist_for_file
     from service.library.tagger import title_with_guests as _title_with_guests
     from service.metadata.musicbrainz import lookup_recording as _lookup
@@ -318,8 +325,11 @@ async def acquire_album_from_mb(
     artist_name: str,
     music_dir: str,
     tmp_acquire_dir: str,
+    sources: dict[str, str] | None = None,
 ) -> None:
     """arq job: acquire all tracks of an MB release group as a coordinated album.
+
+    ``sources`` is what an earlier attempt found before YouTube refused, by "disc-number".
 
     Unlike independent acquire_track jobs, this job:
     - Fetches the definitive track list from MB (title, position, recording ID)
@@ -333,17 +343,26 @@ async def acquire_album_from_mb(
 
     from arq import create_pool
     from arq.connections import RedisSettings
+    from sqlalchemy import select as _select
+
     from service.config import settings as _settings
     from service.db.schema import (
-        AcquisitionJobRow as _JobRow, AlbumAcquisitionJob as _AlbumJob,
-        ImportSession as _ImportSession, Track as _Track,
+        AcquisitionJobRow as _JobRow,
+    )
+    from service.db.schema import (
+        AlbumAcquisitionJob as _AlbumJob,
+    )
+    from service.db.schema import (
+        ImportSession as _ImportSession,
+    )
+    from service.db.schema import (
+        Track as _Track,
     )
     from service.metadata.musicbrainz import (
         VARIOUS_ARTISTS_MBID,
         VARIOUS_ARTISTS_NAME,
         get_release_group_tracks,
     )
-    from sqlalchemy import select as _select
 
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
 
@@ -419,15 +438,57 @@ async def acquire_album_from_mb(
     # yt_search_best takes seconds per track; running it inside the transaction
     # below used to hold SQLite's write lock open for a minute+ on a full album,
     # starving every other writer.
+    from service.providers.ytdlp import YouTubeRefusedError
     from service.providers.ytdlp import is_compound_title as _is_compound
     from service.providers.ytdlp import normalize_search_title as _search_title
     from service.providers.ytdlp import yt_search_best as _yt_search_best
     prefer_explicit: bool = getattr(_settings, "prefer_explicit", True)
 
+    # These searches count towards YouTube's limit as well: a pause between them, and none at
+    # all while it refuses us. The rest of the album is then looked up when that is over.
+    pool = ctx.get("redis") if _settings.ytdlp_rate_limit_enabled else None
+    gate = YtdlpRateGate(pool, _settings) if pool is not None else None
+    found = dict(sources or {})
+
+    async def _continue_later(until: float) -> None:
+        wait = max(until - time.time(), 0) + random.uniform(5, 60)
+        async with session_factory() as session, session.begin():
+            album = await session.get(_AlbumJob, album_job_id)
+            if album:
+                album.updated_at = _now()
+        await pool.enqueue_job(  # type: ignore[union-attr]
+            "acquire_album_from_mb",
+            album_job_id=album_job_id,
+            release_group_id=release_group_id,
+            artist_name=artist_name,
+            music_dir=music_dir,
+            tmp_acquire_dir=tmp_acquire_dir,
+            sources=found,
+            _job_id=f"album:{album_job_id}:{uuid.uuid4().hex[:8]}",
+            _defer_by=_timedelta(seconds=wait),
+        )
+        logger.info(
+            "Album job %s: YouTube is paused, %d sources found so far, continuing in %.0f s",
+            album_job_id, len(found), wait,
+        )
+
+    searched = False
     planned: list[tuple[object, str]] = []  # (mb_track, search_ref)
     for t in mb_tracks:
         if t.recording_id and t.recording_id in owned_recording_ids:
             continue
+        key = f"{t.disc}-{t.number}"
+        if key in found:
+            planned.append((t, found[key]))
+            continue
+        if gate is not None:
+            paused_until = await gate.paused_until()
+            if paused_until:
+                await _continue_later(paused_until)
+                return
+            if searched:
+                await _asyncio.sleep(random.uniform(*_SEARCH_PAUSE_SECONDS))
+        searched = True
         # Search for the track's own PERFORMER. On a compilation the album artist
         # is "Various Artists", which as a search term matches nothing.
         track_artist = t.artist or album_artist
@@ -439,20 +500,27 @@ async def acquire_album_from_mb(
         # nothing findable — better no duration signal than a wrong one.
         search_duration = None if _is_compound(t.title) else t.duration_seconds
         # Score top YouTube Music candidates instead of taking yt-dlp's #1 blindly
-        yt_url, yt_score = await _asyncio.to_thread(
-            _yt_search_best,
-            track_artist,
-            search_title,
-            search_duration,
-            10,
-            True,
-            prefer_explicit,
-        )
+        try:
+            yt_url, yt_score = await _asyncio.to_thread(
+                _yt_search_best,
+                track_artist,
+                search_title,
+                search_duration,
+                10,
+                True,
+                prefer_explicit,
+                raise_refused=gate is not None,
+            )
+        except YouTubeRefusedError as exc:
+            await gate.penalize(refusal_kind(str(exc)) or "throttle")  # type: ignore[union-attr]
+            await _continue_later(await gate.paused_until())  # type: ignore[union-attr]
+            return
         # Fall back to unscored search when no result scored high enough
         if yt_score < 0.35:
             search_ref = f"ytsearch1:{track_artist} {search_title}"
         else:
             search_ref = yt_url
+        found[key] = search_ref
         planned.append((t, search_ref))
 
     # ── 4. Create import session + child jobs, COMMIT, then enqueue ────────────
@@ -525,9 +593,8 @@ async def acquire_album_from_mb(
             album_row.track_count = len(mb_tracks)
 
     # Rows are committed — now hand the children to arq. Reuse the worker's own
-    # pool when available. Stagger download starts so a whole album doesn't hit
-    # YouTube at once (the thundering herd that triggers HTTP 429 / rate-limit
-    # transient failures). First track fires immediately.
+    # pool when available. They come due at the pace the rate gate lets them through, so
+    # that they wait in the queue and not in the worker's few places.
     redis = ctx.get("redis")
     _own_redis = redis is None
     if _own_redis:
@@ -543,7 +610,7 @@ async def acquire_album_from_mb(
                 music_dir=music_dir,
                 tmp_acquire_dir=tmp_acquire_dir,
                 _job_id=f"acquire:{job_id}",
-                _defer_by=_timedelta(seconds=i * _ALBUM_DOWNLOAD_STAGGER_SECONDS),
+                _defer_by=_timedelta(seconds=i * _settings.ytdlp_min_download_interval_seconds),
             )
     finally:
         if _own_redis:
@@ -557,8 +624,14 @@ async def acquire_album_from_mb(
 _RETRY_DELAYS = [30, 120, 600]  # seconds: 30s, 2 min, 10 min
 _MAX_RETRIES = len(_RETRY_DELAYS)
 
-# Seconds to space out successive album-track download starts (anti-rate-limit).
-_ALBUM_DOWNLOAD_STAGGER_SECONDS = 6
+# Between two searches for an album's sources: from, to.
+_SEARCH_PAUSE_SECONDS = (2.0, 5.0)
+# A download due sooner than this waits in the worker, with a countdown. Anything longer goes
+# back to the queue: the worker has two places, and other work to do in a pause of hours.
+_LONGEST_HELD_WAIT = 60.0
+# A slot this long past is void. After a restart every parked download would hold one, and
+# they would all start at once.
+_SLOT_GRACE = 15.0
 
 # A child track job is "terminal" once it can no longer change on its own.
 # needs_review is NOT terminal — it waits on a user decision (approve → done,
@@ -583,7 +656,8 @@ async def reconcile_album_jobs(ctx: dict[str, object]) -> None:
 
     Albums with any child still queued/downloading/needs_review are left as-is.
     """
-    from sqlalchemy import func as _func, select as _select
+    from sqlalchemy import func as _func
+    from sqlalchemy import select as _select
 
     from service.db.schema import AlbumAcquisitionJob as _AlbumJob
 
@@ -634,14 +708,16 @@ async def acquire_track(
     candidate_json: str,
     music_dir: str,
     tmp_acquire_dir: str,
+    slot: float | None = None,
 ) -> None:
-    """arq job: run the full acquisition pipeline for one track."""
+    """arq job: run the full acquisition pipeline for one track.
+
+    ``slot`` is the start this download claimed from the rate gate before it was parked."""
     from datetime import timedelta
 
     from arq import create_pool
     from arq.connections import RedisSettings
 
-    from service.acquisition.ratelimit import YtdlpRateGate
     from service.config import settings as _settings
 
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
@@ -688,13 +764,25 @@ async def acquire_track(
         redis = await create_pool(RedisSettings.from_dsn(_settings.redis_url))
     gate = YtdlpRateGate(redis, _settings)
     try:
-        # ── Rate gate: pace yt-dlp downloads into a slow, steady stream ─────────
-        # Reserve this job's slot and, if it isn't due yet, park it in a visible
-        # "waiting" state with a live countdown so the user sees pacing/back-off
-        # rather than a stuck job. Returns immediately when the slot is due now.
-        if _settings.ytdlp_rate_limit_enabled and provider_name == "ytdlp":
-            cancelled = await _await_rate_slot(session_factory, gate, job_id)
-            if cancelled:
+        # ── Rate gate ──────────────────────────────────────────────────────────
+        paced = _settings.ytdlp_rate_limit_enabled and provider_name == "ytdlp"
+        if paced:
+            outcome = await _await_rate_slot(session_factory, gate, job_id, slot)
+            if outcome == "cancelled":
+                return
+            if outcome != "go":
+                await redis.enqueue_job(
+                    "acquire_track",
+                    job_id=job_id,
+                    provider_name=provider_name,
+                    provider_ref=provider_ref,
+                    candidate_json=candidate_json,
+                    music_dir=music_dir,
+                    tmp_acquire_dir=tmp_acquire_dir,
+                    slot=outcome,
+                    _job_id=f"acquire:{job_id}:slot{uuid.uuid4().hex[:8]}",
+                    _defer_until=datetime.fromtimestamp(outcome, UTC),
+                )
                 return
 
         # run_acquisition manages its own short per-stage transactions — no
@@ -709,14 +797,16 @@ async def acquire_track(
             on_progress=on_progress,
         )
 
-        # ── Feed the outcome back to the gate (adaptive pacing) ────────────────
-        if _settings.ytdlp_rate_limit_enabled and provider_name == "ytdlp":
+        # ── Feed the outcome back to the gate ──────────────────────────────────
+        refused = None
+        if paced:
             async with session_factory() as s:
                 r = await s.get(AcquisitionJobRow, job_id)
                 final_state = r.state if r else None
                 final_err = (r.error or "") if r else ""
-            if final_state == "failed" and _is_rate_limited(final_err):
-                await gate.penalize()
+            refused = refusal_kind(final_err) if final_state == "failed" else None
+            if refused:
+                await gate.penalize(refused)
             elif final_state in ("needs_review", "done"):
                 await gate.reward()
 
@@ -731,7 +821,8 @@ async def acquire_track(
                 logger.warning("Job %s: max retries reached (%d), leaving as failed", job_id, row.retry_count)
                 return
 
-            delay_seconds = _RETRY_DELAYS[row.retry_count]
+            # After a refusal the gate decides when: this one is the first to try again.
+            delay_seconds = 0 if refused else _RETRY_DELAYS[row.retry_count]
             row.retry_count += 1
             retry_attempt = row.retry_count
             row.state = "queued"
@@ -758,49 +849,57 @@ async def acquire_track(
             await redis.aclose()
 
 
-def _is_rate_limited(message: str) -> bool:
-    m = (message or "").lower()
-    return "429" in m or "too many" in m or "rate limit" in m
-
-
 async def _await_rate_slot(
-    session_factory: "async_sessionmaker[AsyncSession]",
-    gate: "object",
+    session_factory: async_sessionmaker[AsyncSession],
+    gate: YtdlpRateGate,
     job_id: str,
-) -> bool:
-    """Wait until this job's reserved download slot is due.
+    slot: float | None = None,
+) -> Literal["go", "cancelled"] | float:
+    """Wait for this download's turn: "go", "cancelled", or, when that is too far off to
+    hold a worker for, the time it is due.
 
-    While waiting, the job sits in a "waiting" state whose message counts down so
-    the UI shows pacing/back-off instead of a frozen job. Returns True if the job
-    was cancelled mid-wait (caller should abort), False when the slot is due.
+    The job is "waiting" meanwhile, with a message that says why.
     """
-    import math
-    import time
-
-    start, is_cooldown = await gate.reserve()  # type: ignore[attr-defined]
+    if slot is not None and slot < time.time() - _SLOT_GRACE:
+        slot = None
     while True:
-        remaining = start - time.time()
+        # Looked at every time: YouTube may refuse another download while this one waits.
+        paused_until = await gate.paused_until()
+        if slot is None or slot < paused_until:
+            slot = await gate.reserve()
+        remaining = slot - time.time()
         if remaining <= 1.0:
-            return False
-        eta = math.ceil(remaining)
-        if is_cooldown:
-            msg = f"⏳ Paused after a YouTube rate-limit (429) — resuming in ~{eta}s"
+            return "go"
+        park = remaining > _LONGEST_HELD_WAIT
+        if paused_until:
+            message = f"YouTube is refusing downloads. Paused, tries again within {_in_words(remaining)}"
+        elif park:
+            message = f"Taking it slowly, so that YouTube doesn't block us. Starts within {_in_words(remaining)}"
         else:
-            msg = f"⏳ Pacing downloads to stay under YouTube's rate limit — starting in ~{eta}s"
-        # Best-effort: the countdown is cosmetic, so a momentary "database is
-        # locked" must not abort the job — skip this tick and try the next one.
+            message = f"Taking it slowly, so that YouTube doesn't block us. Starts in {math.ceil(remaining)} s"
+        # Best-effort: a momentary "database is locked" must not abort the job.
         try:
             async with session_factory() as s, s.begin():
                 r = await s.get(AcquisitionJobRow, job_id)
                 if r is None or r.state == "cancelled":
-                    return True
+                    return "cancelled"
                 r.state = "waiting"
-                r.error = msg
+                r.error = message
                 r.updated_at = _now()
         except Exception as exc:
-            logger.debug("Rate-slot countdown write skipped for %s: %s", job_id, exc)
-        # Re-render cadence ≈ the job card's 3s self-poll, so the countdown ticks.
+            logger.debug("Waiting message skipped for %s: %s", job_id, exc)
+        if park:
+            return slot
+        # The list asks every 3 s, so the countdown moves.
         await asyncio.sleep(min(remaining - 1.0, 3.0))
+
+
+def _in_words(seconds: float) -> str:
+    """How long, rounded up: "1 minute", "12 minutes", "3 hours"."""
+    minutes = math.ceil(seconds / 60)
+    if minutes < 90:
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    return f"{math.ceil(minutes / 60)} hours"
 
 
 _GC_TERMINAL_STATES = frozenset({"done", "failed", "rejected", "cancelled"})
@@ -893,8 +992,10 @@ async def fix_all_album_tags(ctx: dict[str, object]) -> None:
     from sqlalchemy import select as _select
     from sqlalchemy.orm import joinedload as _jl
 
-    from service.config import load_config_overrides, settings as _settings
-    from service.db.schema import Album as _Album, Track as _Track
+    from service.config import load_config_overrides
+    from service.config import settings as _settings
+    from service.db.schema import Album as _Album
+    from service.db.schema import Track as _Track
     from service.library.cohesion import apply_album_tags
 
     # Re-read runtime overrides so a UI toggle takes effect without a worker restart.
@@ -1043,7 +1144,8 @@ async def _backfill_replaygain(ctx: dict[str, object], run: Run, full: bool) -> 
     from sqlalchemy import select as _select
     from sqlalchemy.orm import joinedload as _jl
 
-    from service.db.schema import Album as _Album, Track as _Track
+    from service.db.schema import Album as _Album
+    from service.db.schema import Track as _Track
     from service.library.tagger import run_rsgain
 
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
@@ -1174,19 +1276,33 @@ async def _fetch_missing_lyrics(
 ) -> None:
     from pathlib import Path
 
-    from service.config import settings as _s
-    from service.db.schema import Track as _Track, TrackFile as _TF
-    from service.metadata.lyrics import (
-        fetch_lyrics as _fetch_lyrics,
-        fit_word_timing as _fit_word_timing,
-        has_lyrics_sidecar as _has_sidecar,
-        has_word_marks as _has_word_marks,
-        lrc_sidecar_path as _lrc_path,
-        sidecar_is_synced as _is_synced,
-        write_lrc_sidecar as _write_lrc,
-    )
     from sqlalchemy import select as _select
     from sqlalchemy.orm import joinedload as _jl
+
+    from service.config import settings as _s
+    from service.db.schema import Track as _Track
+    from service.db.schema import TrackFile as _TF
+    from service.metadata.lyrics import (
+        fetch_lyrics as _fetch_lyrics,
+    )
+    from service.metadata.lyrics import (
+        fit_word_timing as _fit_word_timing,
+    )
+    from service.metadata.lyrics import (
+        has_lyrics_sidecar as _has_sidecar,
+    )
+    from service.metadata.lyrics import (
+        has_word_marks as _has_word_marks,
+    )
+    from service.metadata.lyrics import (
+        lrc_sidecar_path as _lrc_path,
+    )
+    from service.metadata.lyrics import (
+        sidecar_is_synced as _is_synced,
+    )
+    from service.metadata.lyrics import (
+        write_lrc_sidecar as _write_lrc,
+    )
 
     session_factory: async_sessionmaker[AsyncSession] = ctx["session_factory"]  # type: ignore[assignment]
 
