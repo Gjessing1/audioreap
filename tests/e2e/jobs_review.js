@@ -160,7 +160,11 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'ok   ' :
     ok('the tab is in the address, the pane is gone', d.url().endsWith('view=active') && !(await d.locator('.review-detail').count()));
     ok('an album shows how far it is', await d.locator('#album-demo-running [role=progressbar]').getAttribute('aria-valuemax') === '3');
     ok('what waits for its track list is active, what failed is not', await d.locator('#album-demo-fetching').count() === 1 && await d.locator('#album-demo-lost, #album-demo-long').count() === 0);
-    ok('list poll follows the tab', (await d.getAttribute('#job-list', 'hx-get')).includes('view=active'));
+    // Failed, because nothing in it makes the list refresh for another reason.
+    await d.click('#jobs-tab-failed'); await d.waitForSelector('[data-jobs-view="failed"]'); await d.waitForTimeout(700);
+    const polled = (await d.waitForRequest('**/jobs/list?**', { timeout: 65000 })).url(); await d.waitForTimeout(500);
+    ok('the poll asks for the tab that is showing, and stays there', polled.endsWith('view=failed') && await d.locator('[data-jobs-view="failed"]').count() === 1, polled);
+    await d.goBack(); await d.waitForSelector('[data-jobs-view="active"]');
     await d.goBack(); await d.waitForSelector('[data-jobs-view="review"]'); await d.waitForSelector('.review-detail');
     await d.click('[data-origin-menu] summary'); await d.click('#jobs-origin-jellysonic'); await d.waitForSelector('#job-list .chip--remove');
     ok('origin filter', await d.locator('#album-demo-long').count() === 1 && await d.locator('#job-demo-flagged').count() === 0);

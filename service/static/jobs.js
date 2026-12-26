@@ -349,6 +349,13 @@
     if (isPoll(event) && listInUse()) event.preventDefault();
   });
 
+  /* The poll asks for the list that is showing. htmx keeps the address the element had when
+     the poll was set up, whatever hx-get says by now, and that is another tab's. */
+  on(document.body, 'htmx:configRequest', (event) => {
+    const { elt, verb, headers } = event.detail;
+    if (elt === list && verb === 'get' && !headers['X-Jobs-Asked']) event.detail.path = '/jobs/list?' + listQuery();
+  });
+
   // A poll can start before the user does something and be answered after.
   on(document.body, 'htmx:beforeSwap', (event) => {
     if (isPoll(event) && listInUse()) event.detail.shouldSwap = false;
@@ -356,10 +363,7 @@
 
   on(document.body, 'htmx:afterSwap', (event) => {
     if (event.detail.target !== list && !list.contains(event.detail.target)) return;
-    // The next poll and pull-to-refresh ask for the view that is showing.
-    const url = '/jobs/list?' + listQuery();
-    list.setAttribute('hx-get', url);
-    list.dataset.ptrUrl = url;
+    list.dataset.ptrUrl = '/jobs/list?' + listQuery();   // pull-to-refresh, as the poll
     if (!queue()) return;
     markOrigin();
     markApproving();
@@ -402,6 +406,7 @@
     shownFor = query;
     if (openId) closeReview({ history: false });
     stopSelecting();
+    htmx.trigger(list, 'htmx:abort');   // a poll on its way is for the list being left
     loadList(query, true);
   }
 
