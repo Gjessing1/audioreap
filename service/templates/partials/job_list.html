@@ -153,10 +153,11 @@
   </header>
   {% for part in section.parts %}
   {# With nothing to look at first, the button above says it all. #}
-  {% if section.parts|length > 1 or part.key == 'waiting' %}
-  <h3 class="job-part job-part--{{ part.key }}" id="part-{{ section.album_job_id|default('singles') }}-{{ part.key }}">{{ part.title }} ({{ part.jobs|length }})</h3>
+  {% set label = ('Disc ' ~ part.disc ~ ' · ' if part.disc else '') ~ part.title %}
+  {% if part.disc or section.parts|length > 1 or part.key == 'waiting' %}
+  <h3 class="job-part job-part--{{ part.key }}" id="part-{{ section.album_job_id|default('singles') }}-{{ part.key }}{% if part.disc %}-{{ part.disc }}{% endif %}">{{ label }} ({{ part.jobs|length }})</h3>
   {% endif %}
-  <div class="job-rows" role="list" aria-label="{{ part.title }}">
+  <div class="job-rows" role="list" aria-label="{{ label }}">
     {% for item in part.jobs %}
     {% with job = item.job, confidence = item.confidence, match = item.match, art = item.art, art_fallback = item.art_fallback, src = item.src,
             track_number = item.track_number, review_reason = item.reason,
@@ -194,11 +195,12 @@
       <div class="progress" role="progressbar" aria-label="{{ batch.title }}" aria-valuemin="0" aria-valuemax="{{ batch.total }}" aria-valuenow="{{ batch.settled }}"><span style="width:{{ percent }}%"></span></div>
     </div>
   </header>
-  {% if batch_jobs[batch.id] %}
-  <div class="job-rows" role="list">
-    {% for job in batch_jobs[batch.id] %}{% with in_batch = true %}{% include "partials/job_card.html" %}{% endwith %}{% endfor %}
+  {% for disc, items in batch_jobs[batch.id].items() %}
+  {% if disc %}<h3 class="job-part">Disc {{ disc }}</h3>{% endif %}
+  <div class="job-rows" role="list" {% if disc %}aria-label="Disc {{ disc }}"{% endif %}>
+    {% for item in items %}{% with job = item.job, in_batch = true %}{% include "partials/job_card.html" %}{% endwith %}{% endfor %}
   </div>
-  {% endif %}
+  {% endfor %}
 </section>
 {% endmacro %}
 

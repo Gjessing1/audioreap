@@ -92,6 +92,27 @@ async def test_only_albums_with_running_tracks_are_active(sessions, client) -> N
     assert "Album waits" not in html and "Album rejected" not in html and "Settled" not in html
 
 
+async def test_album_jobs_show_disc_numbers_even_when_only_disc_two_is_left(sessions, client) -> None:
+    def position(disc, track):
+        return json.dumps({"disc_number": disc, "track_number": track})
+
+    await _add(
+        sessions, _album("set", "running", 5),
+        _track("one", "queued", "set", candidate_json=position(1, 1)),
+        _track("two", "downloading", "set", candidate_json=position(2, 1)),
+        _track("done", "done", "set", resolved_metadata_json=position(1, 2)),
+        _track("later", "needs_review", "set", resolved_metadata_json=position(2, 3)),
+        _track("earlier", "needs_review", "set", candidate_json=position(2, 2)),
+    )
+    active = (await client.get("/jobs/list?view=active")).text
+    assert active.index("Disc 1") < active.index('id="job-one"') < active.index("Disc 2") < active.index('id="job-two"')
+
+    review = (await client.get("/jobs/list?view=review")).text
+    assert "Disc 2 · Needs review (2)" in review
+    assert "Disc 1" not in review
+    assert review.index('id="job-earlier"') < review.index('id="job-later"')
+
+
 async def test_nothing_running_says_so_and_points_to_review(sessions, client) -> None:
     await _add(sessions, _album("waits", "running", 1), _track("e", "needs_review", "waits"))
     html = (await client.get("/jobs/list?view=active")).text

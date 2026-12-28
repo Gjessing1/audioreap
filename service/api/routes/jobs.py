@@ -530,6 +530,37 @@ def _review_item(row: AcquisitionJobRow, meta: dict) -> dict[str, object]:
     }
 
 
+def _album_position(row: AcquisitionJobRow, meta: dict) -> dict:
+    """Running jobs and older reviews can have their position only on the request."""
+    disc = meta.get("disc_number")
+    track = meta.get("track_number")
+    if row.candidate_json and (not disc or not track):
+        try:
+            candidate = json.loads(row.candidate_json)
+        except ValueError:
+            candidate = None
+        if isinstance(candidate, dict):
+            disc = disc or candidate.get("disc_number")
+            track = track or candidate.get("track_number")
+    return {
+        "disc_number": int(disc) if disc and str(disc).isdecimal() else 1,
+        "track_number": int(track) if str(track).isdecimal() else None,
+    }
+
+
+def _album_discs(items: list[dict], *, review: bool = False) -> dict[int | None, list[dict]]:
+    """Keep the usual list for a single disc. A later disc needs its label even
+    when all the earlier tracks have already left this tab."""
+    discs: dict[int, list[dict]] = {}
+    for item in items:
+        discs.setdefault(item["disc_number"] or 1, []).append(item)
+    show_discs = any(disc > 1 for disc in discs)
+    if show_discs or review:
+        for tracks in discs.values():
+            tracks.sort(key=lambda item: item["track_number"] or 999)
+    return dict(sorted(discs.items())) if show_discs else {None: discs[1]}
+
+
 async def _build_review_groups(
     session: AsyncSession,
     review_rows: list[AcquisitionJobRow],
@@ -565,7 +596,6 @@ async def _build_review_groups(
         item = {"job": j, **_review_item(r, meta)}
         item["reason"] = item["review_reason"]
         item["is_flagged"] = item["confidence"] == "flagged"
-        item["disc_number"] = meta.get("disc_number")
         item["from_player"] = r.requested_by is not None
 
         # Safe = confident match + no flags + staging file present.
@@ -575,6 +605,7 @@ async def _build_review_groups(
             safe_ids.append(j.id)
 
         if r.album_job_id:
+            item.update(_album_position(r, meta))
             album_buckets.setdefault(r.album_job_id, []).append(item)
             album_metas.setdefault(r.album_job_id, meta)
         else:
@@ -584,14 +615,14 @@ async def _build_review_groups(
     def _item_rank(it: dict) -> int:
         return {"flagged": 0, "probable": 1}.get(it["confidence"], 2)
 
-    def _track_order(it: dict) -> tuple[int, int, int]:
-        """Flagged tracks first; the rest of an album reads like its track list."""
-        return (0 if it["is_flagged"] else 1, it["disc_number"] or 1, it["track_number"] or 999)
-
     singles.sort(key=_item_rank)
     groups: list[dict] = list(singles)
     for ajid, items in album_buckets.items():
-        items.sort(key=_track_order)
+        parts = []
+        for disc, tracks in _album_discs(items, review=True).items():
+            waiting = [item for item in tracks if item["is_flagged"]]
+            parts.extend(_parts(tracks, waiting, disc))
+        items = [item for part in parts for item in part["jobs"]]
         clean_ids = [it["job"].id for it in items if not it["is_flagged"]]
         album = albums.get(ajid)
         artist = (album.album_artist if album else None) or ""
@@ -607,7 +638,7 @@ async def _build_review_groups(
             "art_fallback": items[0]["art"],
             "from_player": bool(album and album.requested_by),
             "jobs": items,
-            "parts": _parts(items, [it for it in items if it["is_flagged"]]),
+            "parts": parts,
             "clean_ids": clean_ids,
             "clean_count": len(clean_ids),
             "flagged_count": len(items) - len(clean_ids),
@@ -620,12 +651,12 @@ async def _build_review_groups(
     return groups, safe_ids
 
 
-def _parts(items: list[dict], waiting: list[dict]) -> list[dict]:
+def _parts(items: list[dict], waiting: list[dict], disc: int | None = None) -> list[dict]:
     """A group's tracks in the two lists it is shown as: those somebody has to look at, and
     those its button approves. Track 8 before track 1 is then not a sorting mistake."""
     ready = [item for item in items if item not in waiting]
     return [
-        {"key": key, "title": title, "jobs": found}
+        {"key": key, "title": title, "jobs": found, "disc": disc}
         for key, title, found in (("waiting", "Needs review", waiting), ("ready", "Ready to approve", ready))
         if found
     ]
@@ -954,10 +985,18 @@ async def _job_list_ctx(
         r.id: batch_id for r in active_rows
         for batch_id in [r.album_job_id or r.playlist_import_id] if batch_id in headings
     }
+    batches: dict[str, list[dict]] = {batch_id: [] for batch_id in headings}
+    for row, job in zip(active_rows, ctx["active_jobs"]):
+        if row.id in batch_of:
+            item = {"job": job}
+            if row.album_job_id:
+                item.update(_album_position(row, _row_resolved_meta(row)))
+            batches[batch_of[row.id]].append(item)
     ctx["batch_jobs"] = {
-        batch_id: [j for j in ctx["active_jobs"] if batch_of.get(j.id) == batch_id]
-        for batch_id in headings
+        batch["id"]: _album_discs(batches[batch["id"]]) for batch in ctx["album_batches"]
     }
+    for batch in ctx["playlist_batches"]:
+        ctx["batch_jobs"][batch["id"]] = {None: batches[batch["id"]]}
     ctx["loose_jobs"] = [j for j in ctx["active_jobs"] if j.id not in batch_of]
     return ctx
 
